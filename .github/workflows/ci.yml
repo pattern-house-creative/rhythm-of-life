@@ -38,6 +38,8 @@ jobs:
         run: docker compose -f deploy/compose/compose.yaml config -q
       - name: Script tests
         run: npm test
+      - name: Launcher measuring script tests
+        run: python3 -m unittest discover -s apps/android-launcher/tests -p "test_*.py"
 
   app:
     name: App

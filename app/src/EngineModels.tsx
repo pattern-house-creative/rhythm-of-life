@@ -32,7 +32,6 @@ export function EngineModels({
   }, [load]);
   return (
     <section className="capability-note model-status" aria-label="Models">
-      <h3>Models</h3>
       {answer === null ? (
         <p>Reading the engine’s models…</p>
       ) : !answer.available ? (

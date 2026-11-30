@@ -5,7 +5,7 @@ namespace Knowledge.Cli;
 // broken. The host wrappers (rhythm, rhythm.ps1 at the repository root) add up, down, logs, backup, restore, upgrade.
 public static class CliCommands
 {
-    public static readonly string[] Names = ["init", "starter", "connect", "disconnect", "doctor", "preflight", "ready", "token", "person", "family", "share", "scopes", "viewer", "export", "import", "remember", "recall", "list", "release", "capsule", "delete-forever", "forget", "set-status", "link", "unlink", "still-true", "clear-flags", "undismiss", "queues", "duplicates", "contradictions", "insight-candidates", "insights", "resolve", "share-memory", "night", "import-second-brain", "help", "capture"];
+    public static readonly string[] Names = ["init", "starter", "connect", "disconnect", "doctor", "connector", "dispatch", "preflight", "ready", "token", "person", "family", "share", "scopes", "viewer", "export", "import", "remember", "recall", "list", "release", "capsule", "delete-forever", "forget", "set-status", "link", "unlink", "still-true", "clear-flags", "undismiss", "queues", "duplicates", "contradictions", "insight-candidates", "insights", "resolve", "share-memory", "night", "import-second-brain", "help", "capture"];
 
     public static async Task<int> Run(string command, string[] args, CancellationToken ct)
     {
@@ -17,6 +17,10 @@ public static class CliCommands
             case "connect": return await ConnectCommand.Run(deploy, args, ct: ct);
             case "disconnect": return ConnectCommand.Disconnect(deploy, args, Console.Out);
             case "doctor": return await DoctorCommand.Run(deploy, Console.Out, StackCommands.Http, ct: ct, read: StackCommands.Body, mounts: DoctorCommand.EngineMounts.Current());
+            // An installed connector provider's steps (docs/dev/connectors.md); ./rhythm connector install runs them in order.
+            case "connector": return await ConnectorCommand.Run(deploy, args, Console.In, Console.Out, ct);
+            // Dispatch of approved work to project leads (docs/dev/dispatch.md).
+            case "dispatch": return await DispatchCommand.Run(args, Console.In, Console.Out, ct);
             case "preflight": return StackCommands.Preflight(deploy, Console.Out);
             case "ready": return await StackCommands.Ready(deploy, Console.Out, StackCommands.Http, ct: ct);
             case "token": return await TokenCommand.Token(deploy, args, Console.Out, ct: ct);
@@ -170,7 +174,12 @@ public static class CliCommands
                       connect [<adapter>] [--set key=value] [--no-input]   list adapters, or turn one on
                       disconnect <adapter>                                  turn one off
                       doctor                                                check settings, secrets and the running stack
-                      token create <name> [--person <id>] [--out <file>] [--role harness|ingest] [--plugin <name>] [--expires-at <UTC timestamp>]
+                      connector list                                        installed connector providers and every connection: health, data age
+                      connector manifest | token <id> | register <id> --service <name> --port <n> --version <v>
+                                                                           the steps of ./rhythm connector install <folder> (host)
+                      dispatch status | configure .. | pause | resume | off | orchestrator | rules | queue | appoint | end | bind | inbox | pool ..
+                                                                           dispatch of approved work to project leads (--connection <id>)
+                      token create <name> [--person <id>] [--out <file>] [--role harness|ingest|reader] [--plugin <name>] [--project <shared collection UUID> | --read-as <harness name>] [--expires-at <UTC timestamp>]
                                                                            a token file; --person: it speaks for that person
                       token list | token revoke <name> | token revoke --all every enabled token and whom it speaks for; disable
                                                                            one, or every token at once after a leak

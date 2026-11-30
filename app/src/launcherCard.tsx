@@ -5,12 +5,18 @@ import BuiltinGlucosePreview from "./BuiltinGlucosePreview";
 import { createApiSession } from "./apiClient";
 import { loadInstance } from "./instance";
 import { dashboardCache } from "./dashboardCache";
+import { earlyDashboardReads } from "./earlyDashboardReads";
 import "./index.css";
 import "./launcherCard.css";
 
 const id = new URLSearchParams(location.hash.slice(1)).get("dashboard");
 const builtin = new URLSearchParams(location.hash.slice(1)).get("builtin");
-const session = createApiSession(false);
+// The card's version and preview data are asked for now, beside the household's settings below, instead of after
+// them and one after the other (earlyDashboardReads.ts).
+const session =
+  id && builtin !== "glucose"
+    ? earlyDashboardReads(createApiSession(false), id, true).session
+    : createApiSession(false);
 // eslint-disable-next-line react/only-export-components -- This standalone entry mounts its own React root.
 function Card() {
   const [active, setActive] = useState(navigator.onLine);
@@ -35,7 +41,7 @@ function Card() {
   return active && builtin === "glucose" ? (
     <BuiltinGlucosePreview />
   ) : active && id ? (
-    <LauncherPreview id={id} session={session} />
+    <LauncherPreview id={id} session={session} interactive={new URLSearchParams(location.hash.slice(1)).get("actions") === "1"} />
   ) : (
     <p>Dashboard unavailable</p>
   );

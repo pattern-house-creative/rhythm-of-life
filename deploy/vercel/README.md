@@ -56,9 +56,10 @@ fictional data labelled DEMO.
 ## Limits
 
 Each file in `app/api/` deploys as one Vercel Function, and the Hobby plan takes at most twelve in a deployment (a
-deploy with more fails at "Deploying outputs"). The recipe has twelve: `/api/status`, `/api/sync` and `/api/memories`
-share one, `app/api/sources.ts`, through the `rewrites` in `app/vercel.json` (`?route=status`, `?route=sync`,
-`?route=memories`), and answer as their own routes do. Keep those rewrites if you change the file. A new route joins an existing function the same way rather
+deploy with more fails at "Deploying outputs"). The recipe has twelve: `/api/status`, `/api/sync`, `/api/memories` and
+`/api/connections` share one, `app/api/sources.ts`, through the `rewrites` in `app/vercel.json` (`?route=status`,
+`?route=sync`, `?route=memories`, `?route=connections`), and answer as their own routes do; `vercel.json` gives it up to
+60 seconds, since a connection's change may wait 35 on its provider. Keep those rewrites if you change the file. A new route joins an existing function the same way rather
 than adding a thirteenth; `app/tests/vercel-functions.test.ts` counts them and checks that every route of the app's
 server reaches a function.
 

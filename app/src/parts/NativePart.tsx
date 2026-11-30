@@ -45,7 +45,7 @@ export function NativePart({
         <div className="main-hint">
           <MainHint
             dashboards={context.dashboards.list.length > 0}
-            onSources={context.openSources}
+            onSources={context.openHomeSettings}
           />
         </div>
       );

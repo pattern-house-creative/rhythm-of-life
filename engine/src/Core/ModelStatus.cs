@@ -43,6 +43,10 @@ public sealed partial class ModelStatus(Database db, RhythmConfig config, Embedd
     // The engine's version, as its MCP serverInfo gives it, and its schema: the number of the newest migration this
     // build carries (the database holds every one of them whenever the engine answers).
     public static string Version => typeof(ModelStatus).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    // This build of the engine: its module version id, which the compiler makes from the build's inputs, so two images
+    // built from the same source answer the same and any change answers another. The connector host's install and
+    // upgrade checks record it, to show the engine stayed the same build on both sides (docs/dev/connectors.md).
+    public static string Build { get; } = typeof(ModelStatus).Assembly.ManifestModule.ModuleVersionId.ToString("N")[..12];
     public static int Schema { get; } = Database.Migrations().Select(m => MigrationNumber().Match(m.Version))
         .Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
 
@@ -56,6 +60,7 @@ public sealed partial class ModelStatus(Database db, RhythmConfig config, Embedd
         ["embeddings"] = embeddings.Status,
         ["adapters"] = new JsonArray([.. adapters.Enabled.Select(a => (JsonNode?)a.Name)]),
         ["version"] = Version,
+        ["build"] = Build,
         ["schema"] = Schema,
         ["models"] = await Models(ct, wait),
     };

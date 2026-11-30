@@ -2098,7 +2098,7 @@
           "type": "array",
           "minItems": 1,
           "maxItems": 50,
-          "description": "Each memory on its own: conflict stays where it is, changed since the revision given.",
+          "description": "Each memory on its own: conflict stays where it is, changed since the revision given. A ticket something still works on (an approval in force, a live claim, an open check) goes through the Projects card's Delete, which ends that work first and cancels it (forgotten); working: such a ticket the card's Delete won't take now (held for review, marked wrong or ended), which stays where it is.",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -2118,7 +2118,8 @@
                   "forgotten",
                   "unknown",
                   "forbidden",
-                  "conflict"
+                  "conflict",
+                  "working"
                 ]
               },
               "revision": {
@@ -3334,6 +3335,401 @@
       }
     },
     {
+      "description": "op ticket (memory.work on): a work item's controls as its card on Projects has them, read now for this reader from the same functions as the projects feed's card (docs/dev/agent-team.md, A ticket in Memories). Each control is offered where ok and refused in its reason's words, the card's own.",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "ticket"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "ticket": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "revision",
+            "state",
+            "status",
+            "close",
+            "note",
+            "grill",
+            "grillSetUp",
+            "forget"
+          ],
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/uuid"
+            },
+            "revision": {
+              "description": "The revision every control was read at: each write names it as expected.",
+              "$ref": "#/$defs/revision"
+            },
+            "state": {
+              "enum": [
+                "backlog",
+                "ready",
+                "active",
+                "review",
+                "done",
+                "cancelled"
+              ]
+            },
+            "status": {
+              "description": "The status menu and Delete (the card's work.status): ok, or the words a status write is refused with, and what a change would end now; null when it could not be read.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok",
+                    "reason",
+                    "revision",
+                    "ends",
+                    "warning",
+                    "pieces"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "$ref": "#/$defs/revision"
+                    },
+                    "ends": {
+                      "description": "What a change ends now: lead (its approval was handed to a lead that is open; the lead is told), dispatch (handed to a lead before, none open now), approval (approved, never handed: Done, Cancelled and Delete withdraw it), claim (a session's live claim), check (a check under Needs you on it).",
+                      "type": "array",
+                      "maxItems": 5,
+                      "uniqueItems": true,
+                      "items": {
+                        "enum": [
+                          "lead",
+                          "dispatch",
+                          "approval",
+                          "claim",
+                          "check"
+                        ]
+                      }
+                    },
+                    "warning": {
+                      "description": "Those but approval, in Rhythm's words; never the ticket's words or a claim's id.",
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        }
+                      ]
+                    },
+                    "pieces": {
+                      "description": "For a ticket that stops at Review with pieces still open, how many.",
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "close": {
+              "description": "Close (the card's work.close): for a work item in Review, whether the owner may close it, and when not the words a Close is refused with; null in any other state.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok",
+                    "reason",
+                    "revision"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        }
+                      ]
+                    },
+                    "revision": {
+                      "$ref": "#/$defs/revision"
+                    },
+                    "since": {
+                      "description": "When it entered Review this time (the first revision of its newest unbroken run in Review), for how long it has waited; absent before this release.",
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "$ref": "#/$defs/instant"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "note": {
+              "description": "Add a note (the card's work.note): whether this reader may add one, the words it is refused with when not, and whom a note tells and when, or that nobody is told and the note waits on the ticket.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok",
+                    "reason",
+                    "tells",
+                    "revision"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        }
+                      ]
+                    },
+                    "tells": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    },
+                    "revision": {
+                      "$ref": "#/$defs/revision"
+                    }
+                  }
+                }
+              ]
+            },
+            "grill": {
+              "description": "Grill it (the card's work.grill): for a work item in Backlog or Ready while Grill is set up, whether it starts a T3 session now, and when not the words it is refused with, or the words and session of a grill starting or running; null in any other state, while Grill isn't set up, and without the connector host.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok",
+                    "reason",
+                    "session"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        }
+                      ]
+                    },
+                    "session": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "state",
+                            "request",
+                            "thread",
+                            "link"
+                          ],
+                          "properties": {
+                            "state": {
+                              "enum": [
+                                "starting",
+                                "running",
+                                "unknown"
+                              ]
+                            },
+                            "request": {
+                              "$ref": "#/$defs/uuid"
+                            },
+                            "thread": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "link": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "grillSetUp": {
+              "description": "Whether Grill is set up on this install at all (the projects feed's grill), and when not why and the command that sets it up; null when it could not be read.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "ok",
+                    "reason"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 300
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            "forget": {
+              "description": "Forget… is the plain forget: the card's Delete refuses this ticket (held for review, marked wrong or ended) and nothing is left to end, no approval in force, no live claim and no open check. Otherwise its way to the trash is Delete, or none.",
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "A ticket's write (memory.work on): ticket_status, ticket_delete, ticket_close, ticket_note and ticket_grill, the card's own team writes status, status with delete, close, note and grill. state is the write's: confirmed or unchanged; for a grill its launch's (requested, queued, confirmed or unknown) or unchanged when one was starting or running already. summary is Rhythm's words of what it did and what it ended. revision is the ticket's after it (null for a grill), request a grill's request id (null otherwise).",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "op",
+        "id",
+        "state",
+        "summary",
+        "revision",
+        "request"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "op": {
+          "enum": [
+            "ticket_status",
+            "ticket_delete",
+            "ticket_close",
+            "ticket_note",
+            "ticket_grill"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "enum": [
+            "confirmed",
+            "unchanged",
+            "requested",
+            "queued",
+            "unknown"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "revision": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/revision"
+            }
+          ]
+        },
+        "request": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/uuid"
+            }
+          ]
+        }
+      }
+    },
+    {
       "additionalProperties": false,
       "required": [
         "ok",
@@ -3374,7 +3770,7 @@
             "claimed",
             "refused"
           ],
-          "description": "unknown: no such memory the caller reads (one in the trash, of another scope or never made answer alike); forbidden: not this login's to change (the author lock); conflict: changed since expected (revision is the current one); pruned: revision is the oldest still kept; unknown_project: known lists the slugs the caller reads; scopes_off, held and no_author: a share's (with memory.share on), refused while memory scopes are off, for a memory held for review, and for taking back one no current person wrote; unavailable: the map did not answer just now (a dismissal op while the engine is starting), which is not the memory tools going off. retracted: still true's, for a memory marked wrong (deprecated), which is not confirmed as true. too_many_candidates: capsule_status, over 200 canonical memories in a capsule's slots. needs_person: only a person does this; never answered here, since the app is a person's channel, and the words an AI client's call gets. not_offered: the two are not queued as a possible contradiction, or one of them no longer stands. settled: a person settled the pair already. protected: a replacement its rules refuse, with why. limit: past the 50 standing instructions of a scope. not_due: a digest asked for before its time. claimed: a work item another session's claim holds. refused: a check the install added to the database refused the change on purpose, in its own words; nothing was changed, and it is no outage."
+          "description": "unknown: no such memory the caller reads (one in the trash, of another scope or never made answer alike); forbidden: not this login's to change (the author lock); conflict: changed since expected (revision is the current one); pruned: revision is the oldest still kept; unknown_project: known lists the slugs the caller reads; scopes_off, held and no_author: a share's (with memory.share on), refused while memory scopes are off, for a memory held for review, and for taking back one no current person wrote; unavailable: the map did not answer just now (a dismissal op while the engine is starting), which is not the memory tools going off. retracted: still true's, for a memory marked wrong (deprecated), which is not confirmed as true. too_many_candidates: capsule_status, over 200 canonical memories in a capsule's slots. needs_person: only a person does this; never answered here, since the app is a person's channel, and the words an AI client's call gets. not_offered: the two are not queued as a possible contradiction, or one of them no longer stands. settled: a person settled the pair already. protected: a replacement its rules refuse, with why. limit: past the 50 standing instructions of a scope. not_due: a digest asked for before its time. claimed: a work item another session's claim holds. refused: a check the install added to the database refused the change on purpose, in its own words; nothing was changed, and it is no outage; or a ticket's write (ticket_status, ticket_delete, ticket_close, ticket_note, ticket_grill) refused by the card's own write, in its words; or forget, or status deprecated, on a ticket something still works on (an approval in force, a live claim, an open check), in words that point to Delete, which ends that work first."
         },
         "reason": {
           "type": "string",

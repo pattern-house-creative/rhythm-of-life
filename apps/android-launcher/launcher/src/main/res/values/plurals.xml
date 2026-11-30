@@ -1,0 +1,6 @@
+<resources>
+    <plurals name="notification_count">
+        <item quantity="one">%1$d notification</item>
+        <item quantity="other">%1$d notifications</item>
+    </plurals>
+</resources>

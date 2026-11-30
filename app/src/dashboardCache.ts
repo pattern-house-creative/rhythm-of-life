@@ -2,8 +2,9 @@ import type { Dashboard, DashboardData } from "./dashboards";
 
 // The last version and feed data read for each dashboard, in memory only, so
 // reopening one (or opening it from its corner card) draws at once while it is
-// read again. Cleared, like the rest of the app's private state, when the tab
-// is hidden, goes offline or loses access.
+// read again. Kept, like the rest of the app's private state, behind the
+// privacy curtain while the tab is hidden, and cleared when it
+// goes offline or loses access.
 const versions = new Map<string, Dashboard>();
 const reads = new Map<string, DashboardData>();
 const key = (id: string, version?: number) => `${id}:${version ?? "latest"}`;
@@ -26,9 +27,6 @@ export const dashboardCache = {
 
 if (typeof window !== "undefined") {
   const clear = () => dashboardCache.clear();
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) clear();
-  });
-  for (const event of ["pagehide", "offline", "observatory-access-lost"])
+  for (const event of ["offline", "observatory-access-lost"])
     window.addEventListener(event, clear);
 }

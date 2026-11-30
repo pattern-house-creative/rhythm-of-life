@@ -13,6 +13,7 @@ them in the same change and say which in the commit message.
 | `mcp/app_*.output.schema.json` | `structuredContent` of each app tool (section 2.2) |
 | `mcp/capture_request.input.schema.json`, `mcp/capture_webhook.input.schema.json`, `mcp/capture.output.schema.json` | `POST /capture`'s bodies and its answer (section 6) |
 | `adapters/*.json` | what `rhythm connect` asks for each adapter (`adapters/README.md`) |
+| `connectors/README.md` | protocol 1 between the engine and a connector provider installed apart from it (`../docs/dev/connectors.md`) |
 | `fixtures/*.json` | synthetic example payloads; both sides' tests read them |
 | `../app/src/model.ts` | the app's own types: what the app's server hands the browser (section 5) |
 | `../docs/dev/screens.md` | live screens: the commands, the engine's tables and wait, `app_screens`, `/api/screens` |
@@ -176,12 +177,13 @@ has exactly one role. The role decides which tools `tools/list` shows and which 
 | Role | Who | Tools |
 |---|---|---|
 | `harness` | an AI client: ChatGPT, Claude, any MCP client (`rhythm token create <name>`) | every harness tool in 2.1, plus enabled adapters' harness tools |
+| `reader` | an independently revocable external read-only client | With `--read-as`, approved harness read tools and resources use the original harness identity and its current visibility rules. With `--project`, exposes `search_records(query)`, `read_record(id)`, and `rhythm://records/{id}` in one shared collection. |
 | `app` | the app's facade (one token, section 1.2) | the `app_*` tools in 2.2 only: reads, insight feedback, refresh requests, declared dashboard writes and screen commands, and with `memory.tools` on a person's native memory writes (`app_memories`) |
 | `ingest` | an external plugin container (`rhythm token create --role ingest --plugin <name>`) | `ingest_measurements`, `ingest_records` only (section 4) |
 | `capture` | a webhook, CI job or shortcut (`rhythm capture connect <name>`, with `memory.capture` on) | no tool, and no `/mcp`: `POST /capture` only (section 6) |
 
 The household shares everything: `harness` and `app` principals read every subject in the install
-(each person and `household`). The only per-token boundary is the ingest role's write scope.
+(each person and `household`) when household memory scoping is off. A reader's shared collection boundary applies in both scoping modes. Ingest retains its separate write scope.
 
 The harness role is the MCP SDK's server over Streamable HTTP, stateless (`McpClientCompatibilityTests`): a client on
 any protocol from `2024-11-05` to `2026-07-28` gets the same tools and answers. No `Mcp-Session-Id` is handed out and a
@@ -291,13 +293,16 @@ yet.
 | memory | `update_work` | W | `memory.tools` and `memory.work` on | change a work item's state, type, priority or assignee, as a change kept as a version that `undo` puts back; done and cancelled take a summary, and while a claim holds the item a change of state takes its claim id |
 | memory | `claim_work` | W | `memory.tools` and `memory.work` on | claim a work item for this session for 2 hours, or renew the claim: while it holds, only the claim id it answers moves the item's state; another session's claim is refused |
 | memory | `release_work` | W | `memory.tools` and `memory.work` on | let go of this session's claim on a work item before it is finished |
+| memory | `verify_grant` | R | `memory.tools` and `memory.work` on | the dispatch approval in force for a work item the caller reads (dispatch) |
+| memory | `report_work` | W | `memory.tools` and `memory.work` on | a receipt, a check a person must run or a closing report on tickets the caller holds by claim, which moves them by that evidence (the work layer) |
+| dispatch | `dispatch_handoff` | W | work tools and connectors on | submit a choice from the responsible T3 thread using `decisionId` and `choice`: the orchestrator's `appoint` (with `replaces`, a new project lead in place of the old), `split`, `route` or `wake`, a lead's `propose` or `escalate` (about a conflict, a release step or the owner), or a project lead's `settle`. If `sourceConfirmed` is false, repeat the identical call in the same active run. A confirmed choice returns the lead, its T3 link and each ticket's state. A lead chooses its own workers and never calls it for them. An agent that still calls the old name is refused with a pointer to this one. See [dispatch](../docs/dev/dispatch.md#choosing-leads-and-workers). |
 | health | `discover_health_sources` | R | core | inventory of health sources and metrics for `subject`, `from`, `until` |
 | health | `read_health_source` | R | core | a bounded projection of one original record (`resourceId`, `pointer`, paging) |
 | health | `investigate_health` | R | core | deterministic discovery across one subject's data |
 | health | `evaluate_health_hypothesis` | R | core | challenge one relationship (`exposure`, `outcome`, daily or event mode) |
 | health | `query_health_metrics` | R | core | one metric for one subject, max 365 days, 500 samples |
 | health | `compare_health_trends` | R | core | daily statistics for two metrics |
-| health | `get_sync_status` | R | core | connector jobs and freshness, including each plugin's last accepted ingest |
+| health | `get_sync_status` | R | core | connector jobs and freshness, including each plugin's last accepted ingest; `connections`: every live connection the caller reads, with health apart from data age, in `app_connectors`' shape, and, for a caller that reads anything, `engine` (version and build) and `connectors` |
 | dashboards | `dashboard_data` | R | core | exactly what a dashboard page receives, for given `feeds` or a saved `dashboardId`; a `memories` feed with `memory.tools` on |
 | dashboards | `save_dashboard` | W | core | a new dashboard or its next version (page, feeds, declared writes, layout), or the newest version arranged in place |
 | dashboards | `list_dashboards` | R | core | saved dashboards with their layouts; one with its page for revising |
@@ -427,11 +432,15 @@ Memory tools (SB-P3-09, `docs/dev/memory.md` sections 5 to 7; upstream's names a
   `claim_id`) on every channel, and `done` or `cancelled` with it ends the claim (`claim_ended`); type, priority and
   assignee stay free to change. Another session's claim is refused `claimed`, naming its label and when it ends; an
   item `done` or `cancelled` is not claimed (`invalid`); a claim on one in `backlog` or `ready` moves it to `active`,
-  a change of the memory as any other. A check an install adds to the database, such as a household trigger that
-  guards T3 pickup claims, refuses with a bare `RAISE EXCEPTION` (SQLSTATE `P0001`): the whole call rolls back and is
-  refused `refused`, its `error` the check's own words, never `unavailable`, which says only that the store did not
-  answer. A pickup guard refuses an item that still names an assignee, the claiming session's own included: clear it
-  (`update_work`, `clear: ["assignee"]`) and claim again. `release_work` (`id`, `claim_id`; `mcp/release_work.output.schema.json`) ends
+  a change of the memory as any other. A check in the database, such as dispatch's claim check (migration 106) or a
+  household's own trigger on claims, refuses with a bare `RAISE EXCEPTION` (SQLSTATE `P0001`): the whole call rolls
+  back and is refused `refused`, its `error` the check's own words, never `unavailable`, which says only that the store
+  did not answer. Dispatch's claim check refuses a `T3 dispatch/<grant>/<worker> - <target>` label whose approval is not
+  in force or not handed to a lead, whose ticket is blocked, stops at review or is Active under another worker name, or
+  whose target does not satisfy the ticket's require pin; a dispatched claim names its `branch`, and a label in the old
+  form from before migration 106 is refused with a pointer to the new one. A guard an install adds may refuse an item that still
+  names an assignee, the claiming session's own included: clear it (`update_work`, `clear: ["assignee"]`) and claim
+  again. `release_work` (`id`, `claim_id`; `mcp/release_work.output.schema.json`) ends
   the caller's claim (`released`: its label and times), or answers `unchanged` with none live; another's is refused
   (`claimed`), and a person releases any claim from the app (`app_memories` op `release_claim`). A claim is no
   version: it moves no revision, `undo` neither makes nor ends one, and no export carries it; history notes each claim
@@ -439,7 +448,26 @@ Memory tools (SB-P3-09, `docs/dev/memory.md` sections 5 to 7; upstream's names a
   (`{kind: person|agent, name}`, or null) and its live `claim` (`label`, `claimed_at`, `expires_at`, or null; never
   its id), and filters by `assignee` (exact) and `claimed` (`true`, `false`); `get` names both on `work`. Fixtures
   `claim_work.example.json`, `claim_work.refused.example.json`, `claim_work.guarded.example.json` and
-  `release_work.example.json`.
+  `release_work.example.json`. `verify_grant` (`id`; `mcp/verify_grant.output.schema.json`, fixture
+  `verify_grant.example.json`) answers the dispatch approval in force for a work item the caller reads, so a worker
+  verifies the same scoped reference its lead does (docs/dev/dispatch.md): `grant` (the approval's id a
+  `T3 dispatch/<grant>/...` claim label carries, or null), `in_force`, `withdrawn`, `source` (`projects`, `standing`
+  or `owner`), `at`, `scope` (`work item`), `project` (null while held), `lead` (the thread of the lead it was handed
+  to, or null) and where it stands (`dispatched`: `waiting`, `handed`, `working`, `review`, `done`, or null with none in
+  force); an item the caller does not read is refused `unknown`. Never a claim's id or a receipt's words. A ticket a
+  standing rule approved before migration 102 whose approval had ended answers `withdrawn` (migration 109 keeps it).
+- The work layer (migration 102, [docs/dev/work-layer.md](../docs/dev/work-layer.md)): on a ticket approved (Good to go),
+  worked in a lane or with an accountable lead's outcome, status moves by evidence. `update_work` refuses an AI client's
+  change of its state, and any `outcome`, with code `evidence`; through the app or the terminal a person's change wins
+  and ends a live claim. `release_work` moves a ticket still `active` back to `ready`. `claim_work` takes `branch`: the
+  ticket joins that branch's open lane in its project or opens it (refused `invalid` when another open lane holds it,
+  `pinned` when the lane does not admit it). `report_work` (`report_id`, `ticket`, `claim_id`, `expected_revision`,
+  `kind` `receipt`, `check` or `closing`, `outcome`, and optional `also`, `branch`, `links`, `decisions`, `ruled_out`,
+  `remaining`, `verified`, `next`, `check`, `merged`, `supersedes`; `mcp/report_work.output.schema.json`, fixtures
+  `report_work.example.json` and `report_work.refused.example.json`) answers `report_id`, the `lane`, each ticket's
+  `state` and `revision` now with what `moved` and whether its claim ended (`claim_ended`), `waiting_for` (`lead`,
+  `owner` or null), the ship `checks` raised, and `replayed` for the same report again. Only the live claim holder
+  reports (`claimed`).
 - `create_work`, `list_work` and `update_work` (migration 079) are made and listed only with `memory.work` on beside
   `memory.tools`, off by default: off, absent or empty (every `rhythm.yaml` written before it), or with `memory.tools`
   off, none exists, a call naming one is answered as a call naming no tool, and no memory has work properties. A work
@@ -970,6 +998,10 @@ Memory tools (SB-P3-09, `docs/dev/memory.md` sections 5 to 7; upstream's names a
   `personal` and `company` (`family` too). Upstream's `team`, `append`'s `when` and `when_kind`, and
   `remember`'s `valid_from` and `valid_until`, are not taken (one shared scope; phases 4 and 5: a new memory's window is
   set with `update`), and a call naming one is told which arguments the tool takes.
+- An object may come as its JSON text. An argument a tool lists as an object (and not as a string) that arrives as a
+  string holding that JSON object is read as the object, before the arguments are checked: a client that holds an older
+  tool list, or was given no type for an argument, sends an object so. Any other string is refused as before, named and
+  never echoed.
 - The channel is not an argument. Every tool reads and writes as an AI client (`mcp`), fixed in its handler, never from
   an argument, a header or the client's name. The name is recorded on the audit trail as the MCP request gives it
   (`clientInfo`): `/mcp` is stateless, so a client on protocol 2026-07-28 or later, which names itself with each
@@ -1092,10 +1124,10 @@ The screen tools (`docs/dev/screens.md` 3.5 and 8):
 
 | Tool | Old name (alias) | R/W | Gate | Arguments | `structuredContent` |
 |---|---|---|---|---|---|
-| `app_graph` | `get_relationship_graph` (app role) | R | core | `operation`: `overview` (default), `search`, `neighbors`, `project`, `get`, `content`, `data`; `value` (1–1000 chars); `cursor` (≤ 20 chars); `knownNodeIds`, `knownEdgeIds` (≤ 500 ids of ≤ 200 chars) | a GraphPage: `nodes`, `edges`, completeness, optional removals; `content` adds one star's text (and a document's archived original, 1.5), `data` one data star's recent daily measurements; `project` (`value` a project star's id) that star first, then the stars in it (an `in_project` link to it) and the stars they link to, nothing for a star that is not a project |
+| `app_graph` | `get_relationship_graph` (app role) | R | core | `operation`: `overview` (default), `search`, `neighbors`, `project`, `get`, `content`, `data`; `value` (1–1000 chars); `cursor` (≤ 20 chars); `knownNodeIds`, `knownEdgeIds` (≤ 500 ids of ≤ 200 chars) | a GraphPage: `nodes`, `edges`, completeness, optional removals; `content` adds one star's text (and a document's archived original, 1.5), `data` one data star's recent daily measurements; `project` (`value` a project star's id) that star first, then the stars in it (an `in_project` link to it) and the stars they link to, nothing for a star that is not a project; `search` (1–200 characters) matches readable map titles and overviews plus readable saved dashboards beyond the recent list, native memories, projects, work items and authorized archived documents outside the refresh. Exact titles rank first, then prefixes, title substrings and overviews. Replaced facts follow current results. A record outside the snapshot has `catalogOnly: true` and opens with `get`, `neighbors` or `content` |
 | `app_insights` | `observatory_insights` | R | core | `limit` 1–50 (default 20) | `{insights, runs}`: insights newest first with feedback; the newest 14 runs |
 | `app_insight_feedback` | `observatory_insight_feedback` | W | core | `id` (uuid), `value`: `interesting` \| `explore` \| `not_useful` \| `later` \| `handled`; `until` (only with `later`, ≤ 90 days); `note` (1–500 chars) | the updated insight |
-| `app_dashboards` | `observatory_dashboards` | R + declared writes + arranging | core | exactly one shape: `{}` list; `{id, version?}` one version with page and feeds; `{id, version?, data: true}` its feeds now; `{id, version, layout, base, note}` an arrangement of the newest version; `{id, version?, map, cursor?}` a map part's focused sky; `{id, version, write: {name, change}}` a declared write; `{undo}`; `{id, version, allowEdits}`; `{history: true, id?}`; `{cards: true}`; `{corner, dashboard}`; `{pins: true}`; `{pin, pinned}` | `{dashboards}`, `{dashboard}`, feed data, `{ok, layout, layoutRevision}` or `{ok: false, reason}` (with `layout` and `layoutRevision` when it changed since `base`), `{map}`, `{ok, write}` or `{ok: false, reason}`, `{writes}`, `{cards}`, `{pins}` |
+| `app_dashboards` | `observatory_dashboards` | R + declared writes + arranging | core | exactly one shape: `{}` list; `{id, version?}` one version with page and feeds; `{id, version?, data: true, preview?: true}` its feeds now (with `preview`, at a launcher card's size: each payload's shape with fewer rows and memories and less text, `previewOf` saying how many); `{id, version, layout, base, note}` an arrangement of the newest version; `{id, version?, map, cursor?}` a map part's focused sky; `{id, version, write: {name, change}}` a declared write; `{undo}`; `{id, version, allowEdits}`; `{history: true, id?}`; `{cards: true}`; `{corner, dashboard}`; `{pins: true}`; `{pin, pinned}` | `{dashboards}`, `{dashboard}`, feed data, `{ok, layout, layoutRevision}` or `{ok: false, reason}` (with `layout` and `layoutRevision` when it changed since `base`), `{map}`, `{ok, write}` or `{ok: false, reason}`, `{writes}`, `{cards}`, `{pins}` |
 | `app_request_refresh` | `observatory_request_refresh` | W (request only) | core | none | `{accepted, pendingSince, running, nextAllowedAt, lastFinishedAt}`; at most one request every 3 minutes |
 | `app_latest_glucose` | `observatory_latest_glucose` | R | a glucose source is enabled | none, or `subject` | the latest glucose reading with provenance and freshness |
 | `app_recent_glucose` | `observatory_recent_glucose` | R | a glucose source is enabled | none (24 hours of readings), or `{days: 14}` (compact 14-day series); optional `subject` | readings, coverage and provenance |
@@ -1104,6 +1136,7 @@ The screen tools (`docs/dev/screens.md` 3.5 and 8):
 | `app_upload_document` | none | W | `adapters.documents` | exactly `name` (1–200 chars, ending `.pdf`, `.txt`, `.md` or `.markdown`) and `content` (the file as base64, at most 5 MiB decoded); while `app.viewers` is on, also an optional `family` (boolean) | `{ok: true, document: {graphId, resourceId, title, format: pdf\|text\|markdown, pages, characters, status: created\|updated\|unchanged}}` (while `app.viewers` is on, `document` also has `scope: private\|shared`), or `{ok: false, code, reason}` with a reason fit to show |
 | `app_status` | none | R | core | none | `{version, schema, models}`: the engine's version, the number of its newest migration, and each model with its job (`embeddings` or `titles`), role (`live`, `shadow` or `map`), name, id, state, index (`{passages, indexing, pending, pausedUntil}` for an embeddings model) and failure (`{kind, at}` for a titles model that is `failing`) ([../docs/models.md](../docs/models.md)) |
 | `app_sync` | none | R (the list) + W (request only) | core | none (the list), or exactly `adapter` (an adapter's name) | `{adapters}`: each enabled adapter on the engine's clock the caller may ask, with its state; with `adapter`, `{accepted, refused, adapter}`: whether one batch now was accepted, why not (`running`, `pending`, `too-soon`) and that adapter's state |
+| `app_connectors` | none | R (the list) + W (connections) | `adapters.connectors` (on unless `enabled: false`) | none or `op: list`; or exactly one `op` and its members: `connect` `{connector, label, subject, credential}`, `check` `{connection}`, `mode` `{connection, mode: paused\|observe\|operate}`, `rename` `{connection, label}`, `rotate` `{connection, credential}`, `disconnect` `{connection}`, and for a T3 environment `signin` `{connector: t3, label, subject, address}`, `reauth` `{connection}`, `finish` `{signIn, returned}`, `projects` `{connection}`, `map` `{connection, project, collection}` (`label` 1–60 chars, `subject` a person id or `household` the caller reads, `credential` 1–4096 chars, `connection` a UUID) | the list: `{engine: {version, build}, protocols, connectors, connections}`, every connector this install knows and every live connection the caller reads, with `health` `{state, reason, checkedAt}` apart from `data` `{syncedAt, records, newestAt, failedAt, reason}` and its recent `actions`; an op: `{ok: true, op, connection, disconnected}`, a sign-in's approval page (signin and reauth take optional `back`, the app origin) `{ok: true, op, signIn: {id, url, expiresAt, redirect}}`, a T3 environment's projects `{ok: true, op, projects}`, or `{ok: false, op, reason}`; a T3 connection adds `runtime` (address, server, access, sign-in serial and times, capability matrix, project mappings; [../docs/dev/agent-sessions.md](../docs/dev/agent-sessions.md)). A connection `rhythm.yaml` manages is shown and checked, never changed; a key is never returned ([../docs/dev/connectors.md](../docs/dev/connectors.md)) |
 | `app_memories` | none | R + W (native memories) | `memory.tools` | exactly one `op` and its members: reads `list` `{scope?, tag?, kind?, status?, project?, query?, cursor?, limit?, work?, workType?, workPriority?}`, `trash` `{cursor?, limit?}`, `get` `{id, version?}`, `history` `{id, before?, limit?}`, `projects` `{scope?, archived?}`, `review` `{scope?, reason?, cursor?, limit?}`; writes `capture` `{content, scope?, tags?, project?, kind?, importance?, volatility?, key?}`, `append` `{id, text, expected?, key?}`, `update` `{id, content?, tags?, kind?, importance?, volatility?, project?, clear?, expected?, key?}`, `status` `{id, status, expected?, key?}`, `release` `{id, expected?}`, `release_all` `{memories: [{id, expected}]}`, `capsule` `{id, capsule, slot?, expected?}`, `forget` `{id, expected?, key?}`, `restore` `{id, nonce?}`, `undo` `{id, to?, expected?}`, `delete` `{id, nonce, confirm}`; the map's kept dismissals: read `dismissals` `{limit?}`, writes `dismiss` `{link}` and `undismiss` `{dismissal}`; a person's link steps (run 17): reads `connections` `{id, type?, limit?}` and `stale` `{scope?, cursor?, limit?}`, writes `link` `{id, target, type?}`, `unlink` `{id, target, type?}`, `still_true` `{id, expected?}` and `clear_flags` `{id, expected?}`; the duplicate review (run 19): read `duplicates` `{scope?, cursor?, limit?}`, write `keep_copy` `{id, expected?}`; the contradiction review (run 20): read `contradictions` `{scope?, cursor?, limit?}`, `brief` `{scope?, project?}`, `resurface` `{}`, writes `settle_contradiction` `{id, target, decision, expected?, targetExpected?}`, `resurface_dismiss` `{id}`; the full memory UI's list (run 21): reads `tags` `{scope?, tag?, kind?, status?, project?, work?, workType?, workPriority?}`, `changes` `{since?, scope?, notHeld?}`, `capsule_status` `{capsule, project?, scope?}`, `settings` `{}`, writes `undo_group` `{group}`, `forget_all` `{memories: [{id, expected}]}`, `restore_all` `{memories: [{id, nonce}]}`, `delete_all` `{memories: [{id, nonce, confirm}]}`, `project_create` `{name, slug?, description?, aliases?, scope?}`, `project_update` `{id, name?, description?, aliases?, archived?, expected?}`, `project_delete` `{id, expected?}`; the brief's lists (run 21): reads `loops` `{direction?, scope?, cursor?, limit?}`, `due` `{window?, scope?, cursor?, limit?}`, `decisions` `{state?, scope?, cursor?, limit?}`, `calibration` `{source?, scope?}`, writes `resolve_loop` `{id, action, expected?}`, `resolve_due` `{id, action, until?, expected?}`, `record_outcome` `{id, result, expected?}`; the memory UI's last pieces (run 22): `tags` takes `query?` too, read `standing` `{scope?, project?, cursor?, limit?}`, writes `stop_standing` `{id, expected?}` and `resolve_all` `{action, items: [{id, expected?}]}`; with `memory.share` on as well, `share` `{id, scope?, expected?}` and `share_all` `{memories: [{id, expected}], scope?}` | `{ok: true, memories, next}`, `{ok: true, trash, next}`, `{ok: true, memory}` or `{ok: true, version}`, a history, `{ok: true, projects}`, `{ok: true, review, next, count}`, a write's `{ok: true, op, id, revision, ...}` (`clear_flags` among them), `{ok: true, op: "release_all", results}`, `{ok: true, dismissals, truncated}`, `{ok: true, op: "dismiss", link, dismissal, removed, unchanged, scopes}`, `{ok: true, op: "undismiss", dismissal, unchanged, back, scopes}`, `{ok: true, id, connections, truncated}`, `{ok: true, stale, next, count}`, `{ok: true, duplicates, next, count}`, `{ok: true, op: "link", link, id, target, ...}`, `{ok: true, op: "unlink", removed, kept, dismissed, ...}`, `{ok: true, op: "still_true", id, revision, checkedAt, was, retracted, ...}`, `{ok: true, tags, truncated, count}`, `{ok: true, groups, truncated, since}`, a capsule's status, the settings, `{ok: true, op: "undo_group", group, total, remaining, done, capped, results, redo}`, `{ok: true, op, results}` for several at once, `{ok: true, op, project, scopes, changed, unchanged}`, `{ok: true, op: "project_delete", id, slug, owner, memories, scopes}`, `{ok: true, standing, next, count, firing, held, overLimit, maxInScope, maxFires, served}`, `{ok: true, op: "resolve_all", action, results}`, or `{ok: false, code, reason}` |
 | `app_viewer` | none | W (viewer sessions) | `app.viewers` (refused by this version) | exactly one `op` and its members: `enrol` `{code, credential}` (`code` 1–40 chars as the person typed it; `credential` base64url, 43–512 chars), only with the app token; `whoami` `{}`; `end` `{}`, only with a session's credential | `enrol` and `whoami`: `{person}`, a person id, or null (`enrol`: the code was not accepted; `whoami`: the app token's household view); `end`: `{ended}` |
 | `app_screens` | none | W (what screens show) | core | exactly one `op` and its members: `listen` `{screen, name, hold?, showing?, settings?}` (`hold` 0–25 s, default 25; `settings` `{layout?, tiles?, home?, grid?}`); `done` `{screen, command, result: shown\|failed, detail?, showing?}`; `send` `{screen, to, action, args}`, `args` the action's arguments (they may instead sit beside the others, except `move_tile`'s, whose `to` would be taken for the target); `list` `{screen}`; `rename` `{screen, name}` | `listen`: `{command, screen: {id, name, settings}}`, `command` null after an empty wait; `done`: `{ok: true}`; `send`: `{command}`; `list`: `{screens: [{id, name, open, seenAt, showing, self}]}`; `rename`: `{screen}` |
@@ -1138,6 +1171,15 @@ The screen tools (`docs/dev/screens.md` 3.5 and 8):
   nothing. Every other star, and every star with `memory.work` off, has no `work`, and is served exactly as before. The
   same holds in `app_graph`, a dashboard map part's sky and the harness's `get_relationship_graph`; `explore_graph` and
   `graph_changes` do not name it. Fixture `app_graph.work.example.json`.
+- Kept places and why a star is missing (`../docs/dev/sky-selection.md`, P1, P2 and P4): the bounded overview keeps
+  places before its ranking, at most 80 of 300 and never more than half, for pinned stars, projects with open work, data
+  stars, the stars dashboards read and memories saved in the last day that no rebuild has linked yet; its issue says how
+  many it kept. In any answer but the overview, a star the overview leaves out carries `place` `{rank, of, holds}`: its
+  place in the overview's order, of how many readable stars, and how many the overview holds. An overview names, in
+  `absent` (at most 50), each `knownNodeIds` id it does not hold that the reader is served, `{id, gate, rank?}` with
+  `gate` `ranked` (and its `rank`), `stale` or `hidden`; a `get` that finds no star does too. A star the reader is not
+  served, or no such star, is named nowhere. Both are additive; the same holds for the harness's
+  `get_relationship_graph`.
 - The app's Memories list as a backlog (migration 079): with `memory.work` on, `app_memories` ops `list` and `tags` take
   `work` (a state, `open` for every state but `done` and `cancelled`, or `all`), `workType` and `workPriority` (1 to 4,
   or 0 for the unranked); any of them keeps work items only, each filter exact, through the list's own predicates, so
@@ -1150,6 +1192,27 @@ The screen tools (`docs/dev/screens.md` 3.5 and 8):
   them (never a claim's id), and op `release_claim` (`id`) is a person's release of the claim that holds a work item,
   whoever holds it: a write's answer, `unchanged` when none holds it, and refused (`invalid`) with `memory.work` off.
   Fixtures `app_memories.work.example.json` and `app_memories.release_claim.example.json`.
+  A ticket's own view (docs/dev/agent-team.md, A ticket in Memories) has the Projects card's controls, with `memory.work`
+  on: op `ticket` (`id`) answers `{ticket: {id, revision, state, status, close, note, grill, grillSetUp, forget}}`, what
+  the projects feed's card carries for it (`work.status`, `work.close`, `work.note`, `work.grill`, and the feed's
+  `grill`), read now for this reader, each control with the words it is refused in; on a ticket held for review, marked
+  wrong or ended, every control in the status menu's words. `forget`: Forget… is the plain `forget`, the card's Delete
+  refusing the ticket (held, marked wrong or ended) with nothing left to end (no approval in force, no live claim, no
+  open check). The writes are the card's own team writes,
+  through the app's login, at the revision read (`expected`): `ticket_status` (`id`, `expected`, `state`, `summary` for
+  done and cancelled), `ticket_delete` (`id`, `expected`: cancelled and to the trash; the view's Forget… on a ticket),
+  `ticket_close` (`id`, `expected`, `summary`), `ticket_note` (`id`, `expected`, `text`, at most 1000 characters) and
+  `ticket_grill` (`id`, `request`: a UUID made once per press, `retry`: true to send again one whose answer was lost),
+  each answering `{op, id, state, summary, revision, request}`, `summary` Rhythm's words of what it did and ended, or
+  refused (`refused`) in the card's words. Without the connector host the status, delete, close and note writes work as
+  with it (they touch only the database); Grill it is not offered and `ticket_grill` is refused in the projects feed's
+  words ("Grill starts a T3 session, and agent sessions are off in this install."). Fixtures `app_memories.ticket.example.json` and
+  `app_memories.ticket_status.example.json`. One way to trash a ticket something still works on (an approval in force, a live
+  claim, an open check): the card's Delete, which ends that work first. Every other way looks for that work after its own
+  checks: `forget_all` sends such a ticket through Delete (`forgotten`, cancelled, its work ended), or leaves one Delete won't
+  take now (held, marked wrong or ended) where it is (`working`); `forget` and `status` deprecated are refused (`refused`) in
+  words that point to Delete; an AI client's `forget`, `set_status` deprecated, `update` `valid_until` and `supersede` (its
+  plan too) are refused `needs_person`. A ticket with nothing to end, and every other memory, keeps the plain way.
 - A plugin's own links on the map (SB-P4-13): while the engine's `graph.pluginLinks` is on, a link a plugin gave
   between two of its records (`ingest_records`' `links`, section 4) joins their document stars as an edge like any
   other, its `type` the plugin's word, `verification` as the plugin stated it (`suggested`), `directed`, and one
@@ -1228,6 +1291,19 @@ The screen tools (`docs/dev/screens.md` 3.5 and 8):
   `reason` instead of the last three; each memory is a fixed shape (`feed-memory`), its `preview` stored words the page
   shows as text. Set `fullText: true` on the feed for complete text in `preview`, within the 3 MB dashboard budget.
   The default is 300 characters. Fixtures `app_dashboards.memories.example.json` and `app_dashboards.memories.version.example.json`.
+- Sessions feeds and session writes (`docs/dev/agent-sessions.md`). A version's feed may be kind `sessions` (name and
+  kind only, no star; such a version may name no star): the T3 sessions Rhythm observes in its connected environments
+  for the reader, `{kind: "sessions", status, asOf, connections, sessions, launches, truncated}` (`sessions-payload`),
+  or `unavailable` with a reason when none is connected. A version may declare `{name, kind: "session", verb}` with verb
+  steer, interrupt, launch, resume, link, unlink or release; its write answers `{ok: true, write}` with a
+  `session-written` write (the action's request id, no target, no Undo) whose `action` says how far its outcome is
+  known, or `{ok: false, reason}`. A session write's verb may also be `model` (Switch model, in the same thread).
+- Team feeds and team writes (`docs/dev/agent-team.md`). A version's feed may be kind `team` (name and kind only, no star):
+  Agent Team's view for the reader (`team-payload`: dispatch, board, decisions, questions, ready, handoffs, personal,
+  outside, activity, projects, doneThisWeek, timeline), or `unavailable` with a reason. A version may declare `{name,
+  kind: "team", verb}` with verb answer, dispatch or handoff; its write answers like a session write (`session-written`,
+  kind `team`). The `answer` write takes a check's `{work, decision, choice, revision}` or a question's `{connection,
+  thread, question, choice, request}` (the T3 request id the feed gives, the option's place from 0, and the action's own id).
 - `app_screens` is the screens' side of live screens, pinned by `docs/dev/screens.md` (3.4) and
   `mcp/app_screens.output.schema.json`. `screen` is always the calling screen's own id (16-64 characters of
   `A-Za-z0-9_-`), because every screen shares the app principal. `listen` records the screen as open, expires its
@@ -1509,7 +1585,8 @@ The screen tools (`docs/dev/screens.md` 3.5 and 8):
     and each exactly as its one step takes it: `{id, expected}`, `{id, nonce}`, `{id, nonce, confirm}` (`confirm` the memory's own
     id, refused before anything is read otherwise). `{ok: true, op, results}` answers each on its own, one refused leaving the
     others done: `forgotten` with `nonce`, `days` and a `cascade` when it did something; `restored` with `held` and a `cascade`;
-    `deleted`; `moved` or `unchanged` with `projectLeft`; or why not (`unknown`, `forbidden`, `conflict`, and a share's `held`,
+    `deleted`; `moved` or `unchanged` with `projectLeft`; or why not (`unknown`, `forbidden`, `conflict`, a forget's `working`
+    (a ticket something still works on that the card's Delete won't take now; the one Delete takes goes through it), and a share's `held`,
     `no_author`, `scopes_off`, or `invalid`, as a take-back that would join two people's private records). Fixtures `app_memories.forget_all.example.json`, `app_memories.restore_all.example.json`,
     `app_memories.delete_all.example.json` and `app_memories.share_all.example.json`.
   - `project_create`, `project_update` and `project_delete` are the project registry's checked writers (migration 035): a slug
@@ -1692,7 +1769,9 @@ One adapter may have several kinds (Drive is a DocumentSource and a Writer).
 | `titles` | TitleModel | none | `titles` (an Ollama server) | off |
 | `tailscale`, `cloudflare`, `openai-tunnel` | Exposure | none | one profile each | off |
 
-External plugins (section 4) are not adapters in this repo; they are listed under `plugins.<name>`.
+External plugins (section 4) are not adapters in this repo; they are listed under `plugins.<name>`. Connector providers
+(`connectors/README.md`) are not adapters either: installed apart from the engine with `rhythm connector install`, the
+one adapter `connectors` (the connector host) speaks for all of them.
 
 ---
 
@@ -1942,6 +2021,63 @@ past that, as for anything in the trash. An AI client sees it in the trash, reas
 refused `needs_person`. With `memory.capture` turned off, `rhythm capture list` and `disconnect` still answer once a capture token
 has ever been made, since a mirror is read-only until its connection is removed; `connect` does not. Revoking a token alone leaves its mirrors read-only until the connection is disconnected
 or a token is made again under its name. An export carries a mirror as a memory with no connection.
+
+## 7. The work hook endpoint
+
+`POST /work-hook` answers the work hook on a person's computer ([harness/hooks/work-hooks.md](../harness/hooks/work-hooks.md)):
+what a Claude Code or Codex session started in one of their folders needs for its brief, and whether it reported since its
+last turn. It is on only with `memory.work: on` beside `memory.tools: on`; off, the path answers exactly as an unknown route
+does (`404`, before any token is looked at). It is on the engine's one port, and no recipe in `deploy/exposure/` routes it.
+
+### 7.1 Setup
+
+`rhythm token create <name> --role work-hook [--person <id>] [--expires-at <UTC>]` makes a work-hook token (role
+`work-hook`) in `secrets/work-hook_<name>_token`: the database keeps its SHA-256, the file is shown to no one. With
+`--person`, once memory scopes are on, it reads that person's work and the household's; without, the household's.
+`rhythm token list` shows it (`reads work briefs`, or its person), `rhythm token revoke <name>` refuses it at once.
+
+### 7.2 The call
+
+`POST /work-hook`, `Authorization: Bearer <token>`, no `Origin`, a `Host` in `engine.allowedHosts`: the same door as `/mcp`
+(1.4). Any other role gets `403`; a work-hook token gets `403` anywhere else. The body is one JSON object of at most 4 KiB,
+not JSON-RPC, with exactly these members (`work_hook_request.input.schema.json`, `work_hook_request.example.json`):
+
+- `project`: the slug of the project the session's folder is mapped to;
+- `session`: the session's tag, the first 8 hex characters of `sha256("<agent>:<session id>")` (the session id never leaves
+  the computer); the session's claims are labelled `Outside/<tag> - Claude Code` or `Outside/<tag> - Codex`;
+- `branch`: the branch the session's checkout is on, or null (or left out) when it could not be read.
+
+### 7.3 The answer
+
+`200` with `work_hook.output.schema.json` (`work_hook.example.json`, `work_hook.unknown.example.json`):
+
+- `project`: `{slug, name}` of the project of that slug the token reads (with memory scopes on, its person's own first, else
+  the household's), active and not held; null when there is none;
+- `lane`: the project's open lane on that branch, `{branch, tickets, more}`, or null with no branch or no open lane. Each
+  ticket (at most 20; `more` counts the rest) is `{id, title, state, waits, milestone, dispatched, claim, ranOut, check}`:
+  its first line (at most 80 characters, null for a ticket held for review), its state (backlog, ready, active or review),
+  whether it waits on other work, is a milestone or was handed to a lead in T3, its live claim `{label, mine, until}` (never
+  its id), when a work hook's claim on it ran out with it still Active and nothing moved since (the last seven days), and
+  the newest check a person makes of outside work covering it (`open`, `notWorking`, or null);
+- `mine`: the tag's live claims, across projects, soonest to end first, at most 10: `{id, title, state, branch, until}`;
+- `receipts`: how many receipts were reported under the tag's label;
+- `asOf`.
+
+It never holds a ticket's text past its first line, a held ticket's title, a receipt's words, a claim's id, another
+project's lane or a memory that is no work item. Anyone holding the token can name any slug, branch or tag: what it shows is
+what a Projects board shows.
+
+A refusal has the door's body (1.4), its code at `result.structuredContent.error.code`:
+
+| Status | Code | When |
+|---|---|---|
+| `400` | `invalid_arguments` | not one JSON object, a member missing, one more, a wrong type, a session that is not 8 lower-case hex characters, a project that is not a slug, a branch over 200 characters or holding a space or a control character |
+| `401` | `unauthorized` | token missing, unknown, revoked, expired, or bound to a person suspended or gone |
+| `403` | `forbidden` | another role |
+| `404` | `not_found` | `memory.work` (or `memory.tools`) off: no such route |
+| `405` | | not `POST` |
+| `413` | `too_large` | a body over 4 KiB |
+| `503` | `unavailable` | the engine is starting, or the database is not answering |
 
 ## Studio authoring and typed dashboard selections
 

@@ -9,7 +9,7 @@ import {
 import type { GraphNode } from "./knowledge";
 import type { KnowledgeEdge, SourceStatus } from "./model";
 import { displayTitle } from "./graph";
-import { stamp } from "./health";
+import { When } from "./When";
 import { ago, changedLatelyMs, recentChanges } from "./changes";
 import { InsightCorner } from "./InsightCard";
 import type { DailyInsight } from "./insights";
@@ -38,7 +38,11 @@ export function FreshnessNote({
       <AlertTriangle size={13} />
       {stale.map((s) => s.name).join(" and ")}{" "}
       {stale.length === 1 ? "is" : "are"} stale · last observed{" "}
-      {stamp(stale[0].sampleAt)}
+      <When
+        verb="observed"
+        at={stale[0].sampleAt}
+        calendarDate={stale[0].calendarDate}
+      />
     </button>
   );
 }

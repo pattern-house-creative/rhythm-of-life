@@ -52,18 +52,10 @@ try
 }
 catch (Exception ex) when (ex is not OperationCanceledException)
 {
-    Console.Error.WriteLine(ex switch
-    {
-        ConfigException c => $"Settings problem: {c.Message}",
-        ArgumentException a => a.Message,
-        PostgresException pg => $"Database operation failed (SQLSTATE {pg.SqlState}); check migrations and configuration.",
-        NpgsqlException => "The database is not reachable; is the stack up (./rhythm up)?",
-        IOException or UnauthorizedAccessException => $"File problem: {ex.Message}",
-        InvalidOperationException i when i.Message.StartsWith("Applied migration changed", StringComparison.Ordinal) => i.Message + " (see docs/dev/migration-compat.md)",
-        _ => $"Operation failed ({ex.GetType().Name}); check configuration and command arguments. No sensitive details logged."
-    });
+    Console.Error.WriteLine(Engine.Failure(ex));
     Environment.ExitCode = 1;
 }
+
 
 static async Task Serve(RhythmConfig config, string data, string[] args, CancellationToken stopping)
 {
@@ -109,6 +101,8 @@ static async Task Serve(RhythmConfig config, string data, string[] args, Cancell
     builder.Services.AddSingleton(sp => new RequestLog(sp.GetRequiredService<ILogger<RequestLog>>()));
     builder.Services.AddSingleton<ISourceValidation, SourceValidation>().AddSingleton<Retrieval>().AddSingleton(sp => new HealthInvestigation(sp.GetRequiredService<Database>()));
     builder.Services.AddHostedService<Scheduler>();
+    // The connector host's clock: settings-managed connections imported once, health checks and read-backs (docs/dev/connectors.md).
+    builder.Services.AddHostedService<Knowledge.Connectors.ConnectorJobs>();
     builder.Services.AddHttpContextAccessor();
     Engine.Mcp(builder.Services, config, registry.Enabled.SelectMany(a => a.HarnessTools()));
 
@@ -120,7 +114,7 @@ static async Task Serve(RhythmConfig config, string data, string[] args, Cancell
         App: (context, caller) => AppEndpoint.Handle(context, caller, host, context.RequestServices.GetRequiredService<AppHealth>(), registry),
         Ingest: (context, caller) => IngestEndpoint.Handle(context, caller, context.RequestServices.GetRequiredService<Ingest>(), config),
         Document: (context, caller, document) => AppFiles.Handle(context, caller.Id, document, db, archive, config),
-        Capture: Engine.CaptureRoute(config, db)),
+        Capture: Engine.CaptureRoute(config, db), WorkHook: Engine.WorkHookRoute(config, db)),
         app.Services.GetRequiredService<RequestLog>(), oauth, config.Engine.AcceptsRole).Handle);
     if (oauth is not null) oauth.Map(app);
     app.MapGet("/health", async (HttpContext context) =>
@@ -137,8 +131,34 @@ static async Task Serve(RhythmConfig config, string data, string[] args, Cancell
     await app.RunAsync(stopping);
 }
 
+// A migration that refused on purpose (its own check's bare RAISE EXCEPTION): its words say what to settle first.
+public sealed class MigrationRefused(string reason) : Exception(reason);
+
 public static class Engine
 {
+    // What a failed command prints. A migration's own refusal is its author's sentence, shown whole; the text of every other
+    // database error stays hidden (it can name data).
+    public static string Failure(Exception ex) => ex switch
+    {
+        ConfigException c => $"Settings problem: {c.Message}",
+        ArgumentException a => a.Message,
+        MigrationRefused m => $"A migration refused, and nothing was changed: {m.Message}",
+        PostgresException pg => $"Database operation failed (SQLSTATE {pg.SqlState}); check migrations and configuration.",
+        NpgsqlException => "The database is not reachable; is the stack up (./rhythm up)?",
+        IOException or UnauthorizedAccessException => $"File problem: {ex.Message}",
+        InvalidOperationException i when i.Message.StartsWith("Applied migration changed", StringComparison.Ordinal) => i.Message + " (see docs/dev/migration-compat.md)",
+        _ => $"Operation failed ({ex.GetType().Name}); check configuration and command arguments. No sensitive details logged."
+    };
+
+    // The pending migrations, in one transaction. A migration's own check refuses with a bare RAISE EXCEPTION (SQLSTATE
+    // P0001), whose words are the migration's; any other database error is not one of them.
+    public static async Task<IReadOnlyList<string>> ApplyMigrations(Database db, IReadOnlyDictionary<string, IReadOnlySet<string>>? accepted,
+        Action<string> notice, CancellationToken ct)
+    {
+        try { return await db.Migrate(ct, accepted, notice); }
+        catch (PostgresException pg) when (pg.SqlState == PostgresErrorCodes.RaiseException) { throw new MigrationRefused(pg.MessageText); }
+    }
+
     // The engine's own login: RHYTHM_DB_FILE (a connection string), else built from RHYTHM_DB_HOST, RHYTHM_DB_NAME,
     // RHYTHM_DB_USER and RHYTHM_DB_PASSWORD_FILE.
     public static string EngineConnection() =>
@@ -174,7 +194,15 @@ public static class Engine
                 o.ServerInfo = new() { Name = "rhythm-engine", Version = typeof(Engine).Assembly.GetName().Version?.ToString(3) ?? "0.0.0" };
                 o.ServerInstructions = MemoryInstructions.For(config);
             })
-            .WithHttpTransport(o => o.Stateless = true)
+            .WithHttpTransport(o =>
+            {
+                o.Stateless = true;
+                o.ConfigureSessionOptions = (context, options, _) =>
+                {
+                    if (ReadOnlyHarness.Active(context.RequestServices)) options.ServerInstructions = ReadOnlyHarness.Instructions;
+                    return Task.CompletedTask;
+                };
+            })
             .WithTools(HarnessTools.Create(config, adapterTools))
             .WithResources([McpServerResource.Create(() => ToolText.DashboardGuide, new McpServerResourceCreateOptions
                 { UriTemplate = ToolText.DashboardGuideUri, Name = "dashboards", Description = "How a dashboard should look and behave in Rhythm of Life.", MimeType = "text/markdown" }),
@@ -183,7 +211,29 @@ public static class Engine
             .WithPrompts([McpServerPrompt.Create(() => ToolText.DashboardGuide, new McpServerPromptCreateOptions
                 { Name = ToolText.DashboardGuideUri, Description = "The dashboard design guide, as a prompt to read before save_dashboard." })])
             .WithRequestFilters(f => f.AddListToolsFilter(next => async (request, ct) =>
-                HarnessTools.Filter(await next(request, ct), request.Services!, config)));
+                HarnessTools.Filter(await next(request, ct), request.Services!, config))
+                .AddCallToolFilter(next => (request, ct) =>
+                    ReadOnlyHarness.Active(request.Services) && !ReadOnlyHarness.AllowsTool(request.Params?.Name)
+                        ? throw new ModelContextProtocol.McpException("Unavailable to a read-only credential.")
+                        : next(request, ct))
+                .AddListResourcesFilter(next => async (request, ct) =>
+                {
+                    var result = await next(request, ct);
+                    if (ReadOnlyHarness.Active(request.Services)) result.Resources = result.Resources.Where(r => ReadOnlyHarness.AllowsResource(r.Uri)).ToList();
+                    return result;
+                })
+                .AddListResourceTemplatesFilter(next => async (request, ct) =>
+                {
+                    var result = await next(request, ct);
+                    if (ReadOnlyHarness.Active(request.Services)) result.ResourceTemplates = result.ResourceTemplates.Where(r => ReadOnlyHarness.AllowsTemplate(r.UriTemplate)).ToList();
+                    return result;
+                })
+                .AddListPromptsFilter(next => async (request, ct) =>
+                {
+                    var result = await next(request, ct);
+                    if (ReadOnlyHarness.Active(request.Services)) result.Prompts = result.Prompts.Where(p => p.Name == ToolText.DashboardGuideUri).ToList();
+                    return result;
+                }));
 
     // The door's check of a bearer token (Perimeter): a viewer session's credential is admitted only while the settings
     // have app.viewers on, so with it off every session reads nothing and its browser gets the household view.
@@ -196,6 +246,12 @@ public static class Engine
     // The capture route only with memory.capture on beside memory.tools: otherwise it is no route at all (SB-P7-01).
     public static Func<HttpContext, Caller, Task>? CaptureRoute(RhythmConfig config, Database db) => MemorySettings.CaptureOn(config)
         ? (context, caller) => CaptureEndpoint.Handle(context, caller, new MemoryStore(db.Source))
+        : null;
+
+    // The work hook's route only with memory.work on beside memory.tools: otherwise it is no route at all, and a work-hook
+    // token reaches nothing (harness/hooks/work-hooks.md).
+    public static Func<HttpContext, Caller, Task>? WorkHookRoute(RhythmConfig config, Database db) => MemorySettings.WorkOn(config)
+        ? (context, caller) => WorkHookEndpoint.Handle(context, caller, db)
         : null;
 
     public static RelationshipHost Host(Database db, RhythmConfig config, AdapterRegistry registry, Func<Guid> principal, string data,
@@ -223,7 +279,7 @@ public static class Engine
     {
         await using var admin = NpgsqlDataSource.Create(AdminConnection());
         var accepted = Compatibility(Environment.GetEnvironmentVariable("RHYTHM_MIGRATION_COMPAT_FILE"));
-        var applied = await new Database(admin).Migrate(ct, accepted);
+        var applied = await ApplyMigrations(new Database(admin), accepted, notice => Console.WriteLine($"Migration notice: {notice}"), ct);
         Console.WriteLine(applied.Count == 0 ? "Migrations: already current." : $"Migrations applied: {applied.Count}.");
         if (SecretFiles.TryRead("RHYTHM_DB_FILE") is not { } engine) return;
         var login = new NpgsqlConnectionStringBuilder(engine);

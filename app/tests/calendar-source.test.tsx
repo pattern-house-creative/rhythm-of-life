@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -26,15 +27,11 @@ it("lists the calendar in Sources & settings as not connected, waiting for a lin
   });
   render(<App />);
   const user = userEvent.setup();
-  const hint = await screen.findByText(/A dashboard can live here/);
+  await screen.findByText(/A dashboard can live here/);
   expect(screen.queryByText("Calendar")).toBeNull();
-  await user.click(
-    within(hint).getByRole("button", { name: "Sources & settings" }),
-  );
-  const sources = await screen.findByRole("dialog", {
-    name: "Sources & settings",
-  });
-  const row = within(sources).getByText("Calendar").closest("div")!;
+  await openSettings(user, "Sources");
+  const sources = await screen.findByRole("region", { name: "Sources settings" });
+  const row = within(sources).getByText("Calendar").closest("details")!;
   expect(row).toHaveTextContent("NOT CONNECTED");
   expect(row).toHaveTextContent("./rhythm connect calendar");
   expect(row).toHaveTextContent("a private ICS link you enter yourself");
@@ -83,13 +80,9 @@ it("reads the calendar connected once its events are on the map, in Sources & se
     "2026-11-08T09:00:00Z",
   );
   expect(entry.lastElementChild).toHaveTextContent(/^AVAILABLE$/);
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
-  const sources = await screen.findByRole("dialog", {
-    name: "Sources & settings",
-  });
-  const row = within(sources).getByText("Calendar").closest("div")!;
+  await openSettings(user, "Sources");
+  const sources = await screen.findByRole("region", { name: "Sources settings" });
+  const row = within(sources).getByText("Calendar").closest("details")!;
   expect(row).not.toHaveTextContent("NOT CONNECTED");
   expect(row).not.toHaveTextContent("./rhythm connect calendar");
   expect(row).not.toHaveTextContent(/unavailable/i);

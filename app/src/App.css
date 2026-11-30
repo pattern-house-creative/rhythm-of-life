@@ -302,6 +302,10 @@
   font: 500 var(--ui-text-lead) / 1.1 var(--ui-font);
   color: var(--ui-soft);
 }
+/* A card's time (When.tsx) stays whole: a line breaks before it, never inside it. */
+.when {
+  white-space: nowrap;
+}
 /* Small, slim Medtronic chevrons beside the reading. */
 .glucose-value .trend-arrows {
   height: 20px;
@@ -1449,8 +1453,11 @@ select:hover:not(:disabled) {
 :is(.graph-node, .graph-label):active {
   cursor: grabbing;
 }
-.graph-edge {
-  animation: edge-breathe 9s ease-in-out infinite;
+/* Every line breathes together, to just over half its own strength and back:
+   one opacity on the group of lines, which the browser fades without
+   repainting each line (Constellation.tsx, graph-edges). */
+.graph-edges {
+  animation: edges-breathe 9s ease-in-out infinite;
 }
 /* A calm sky's lines brighten and dim softly as a star is chosen or hovered
    (Constellation.tsx sets each line's width and opacity). */
@@ -1493,9 +1500,9 @@ select:hover:not(:disabled) {
 .model-status .source-status {
   white-space: nowrap;
 }
-@keyframes edge-breathe {
+@keyframes edges-breathe {
   50% {
-    stroke-opacity: 0.55;
+    opacity: 0.55;
   }
 }
 @keyframes dust-drift {
@@ -1505,7 +1512,7 @@ select:hover:not(:disabled) {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .graph-edge,
+  .graph-edges,
   .graph-dust circle {
     animation: none;
   }
@@ -2131,6 +2138,30 @@ main > .state-notice {
   touch-action: none;
   cursor: grab;
 }
+/* The ambient sky drifts very slightly, as one piece: a few pixels and a hair
+   of a turn over half a minute, moved by the browser's compositor, so the
+   stars, links and names rest where they are and the page does no work for
+   it (Constellation.tsx lets the layout settle). The explorer holds still,
+   and so does a paused or reduced-motion sky. */
+.constellation:not(.is-interactive):not(.is-still) > .graph-svg {
+  animation: sky-drift 32s ease-in-out infinite;
+  will-change: transform;
+}
+@keyframes sky-drift {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  25% {
+    transform: translate(0.22%, -0.3%) rotate(0.12deg);
+  }
+  50% {
+    transform: translate(0, -0.45%) rotate(0deg);
+  }
+  75% {
+    transform: translate(-0.22%, -0.2%) rotate(-0.12deg);
+  }
+}
 /* The ambient sky has no hard edge: stars soften into the night over a thin
    border, so panning never shows them cut off at a line. The explorer's sky
    fills the screen and keeps its edges. */
@@ -2352,16 +2383,8 @@ main > .state-notice {
   flex-direction: column;
   gap: 12px;
 }
-.dashboard-panel-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-space-3) var(--ui-space-4);
-}
-.dashboard-panel-head h2 {
+.dashboard-panel-title {
   margin: 0;
-  min-width: 0;
   overflow-wrap: anywhere;
   font: 650 var(--ui-text-page) / 1.25 var(--ui-display);
   letter-spacing: -0.015em;
@@ -2387,41 +2410,21 @@ main > .state-notice {
 .dashboard-full:hover {
   border-color: var(--ui-edge-strong);
 }
-/* Beside the title where there is room, else under it. */
-.dashboard-panel-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--ui-space-2);
-  margin-left: auto;
+.detail-dashboard .detail-top {
+  gap: var(--ui-space-1);
 }
-span.dashboard-full {
-  color: var(--ui-soft);
-  background: transparent;
-  border-color: transparent;
+.detail-dashboard .detail-top .icon-button {
+  min-width: var(--ui-target);
+  min-height: var(--ui-target);
+}
+.dashboard-panel-actions {
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
 }
 @media (max-width: 760px), (max-height: 500px), (any-pointer: coarse) {
-  .dashboard-full {
-    min-height: 44px;
-  }
-}
-/* A narrow phone: the panel's actions keep to their icons, in one row, so the dashboard keeps its
-   room; the words stay for screen readers, as the explorer's reader bar does on a phone. "This
-   screen's Home" is a state, not an action, and keeps its words. */
-@media (max-width: 360px) {
-  button.dashboard-full {
-    justify-content: center;
-    min-width: var(--ui-target);
-    padding: 0;
-  }
-  button.dashboard-full .dashboard-full-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
+  .dashboard-full { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dashboard-full {
@@ -3599,18 +3602,16 @@ span.dashboard-full {
   }
 }
 
-/* A dashboard full screen (FullScreen.tsx): over everything but the screen's note, its page
-   filling the display inside the safe area, and the exit control in the top corner while
-   someone is there. The clear layer over the page takes the first movement or touch. */
+/* Full screen keeps its exit beside freshness, outside the sandboxed page. */
 .full-screen {
   position: fixed;
   inset: 0;
   z-index: 35;
   display: flex;
   flex-direction: column;
-  padding: calc(env(safe-area-inset-top) + 12px)
+  padding: env(safe-area-inset-top)
     calc(env(safe-area-inset-right) + 12px)
-    calc(env(safe-area-inset-bottom) + 12px)
+    calc(env(safe-area-inset-bottom) + 8px)
     calc(env(safe-area-inset-left) + 12px);
   background: var(--ui-sky);
   outline: none;
@@ -3619,135 +3620,22 @@ span.dashboard-full {
   flex: 1 1 auto;
   min-height: 0;
 }
-.full-screen-wake {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
+.dashboard-full-info {
+  display: contents;
 }
-/* A dashboard drawn as a grid of parts: its clear layers cover only its
-   frames (the page and its cards), since the app hears its own parts. */
-.full-screen:has(.parts:not(.plain)) > .full-screen-wake {
-  display: none;
+.dashboard-full-header .dashboard-freshness {
+  order: -1;
 }
-.full-screen:not(.awake):not(.native-reader)
-  .parts:not(.plain)
-  > .parts-part:is([data-kind="page"], [data-kind="card"])::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-}
-.full-screen-bar {
-  position: absolute;
-  top: calc(env(safe-area-inset-top) + 12px);
-  right: calc(env(safe-area-inset-right) + 12px);
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  gap: var(--ui-space-3);
-  max-width: calc(100% - 24px);
-  padding: var(--ui-space-1) var(--ui-space-1) var(--ui-space-1)
-    var(--ui-space-4);
-  color: var(--ui-ink);
-  font: 650 var(--ui-text-small) / 1.3 var(--ui-display);
-  background: color-mix(in srgb, var(--ui-surface) 92%, transparent);
-  backdrop-filter: blur(16px);
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-panel);
-  box-shadow: 0 10px 40px #0005;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.25s ease;
-}
-.full-screen.awake .full-screen-bar,
-.full-screen-bar:focus-within {
-  opacity: 1;
-  pointer-events: auto;
-}
-.full-screen-bar span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.full-screen-bar button {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-space-2);
-  min-height: 36px;
-  padding: 0 var(--ui-space-3);
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-radius-control);
-  color: var(--ui-ink);
-  background: var(--ui-raised);
-  font: 400 var(--ui-text-small) / 1.3 var(--ui-font);
-  white-space: nowrap;
-}
-.full-screen-bar button svg {
-  color: var(--ui-mint);
-}
-/* A sealed frame cannot forward touches to its parent. Give touchscreens a
-   dedicated exit row so the first tap always reaches the dashboard itself. */
-@media (any-pointer: coarse) {
-  .full-screen-wake {
-    display: none;
-  }
-  .full-screen:not(.awake):not(.native-reader)
-    .parts:not(.plain)
-    > .parts-part:is([data-kind="page"], [data-kind="card"])::after {
-    content: none;
-  }
-  .full-screen-bar {
-    position: static;
-    order: -1;
-    align-self: flex-end;
-    flex: none;
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .full-screen-bar button {
-    min-height: 44px;
-  }
-}
-/* Phones: the page goes edge to edge, and the control is a full-size touch target. */
 @media (max-width: 760px) and (min-height: 501px),
   (max-height: 500px) and (orientation: landscape) {
   .full-screen {
     padding: env(safe-area-inset-top) env(safe-area-inset-right)
       env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  .full-screen .dashboard-frame {
-    border-radius: 0;
-  }
-  .full-screen .dashboard-view > :not(.dashboard-frame) {
+  .full-screen .dashboard-frame { border-radius: 0; }
+  .full-screen .dashboard-view > :not(.dashboard-frame),
+  .full-screen .dashboard-full-header {
     margin-inline: 16px;
-  }
-  .full-screen-bar {
-    top: calc(env(safe-area-inset-top) + 8px);
-    right: calc(env(safe-area-inset-right) + 8px);
-    max-width: calc(100% - 16px);
-  }
-  .full-screen-bar button {
-    min-height: 44px;
-    padding: 0 var(--ui-space-4);
-  }
-  /* With a mouse the control floats over the page. On a narrow screen, while it shows, it takes a
-     row of its own above the freshness line instead of covering it, 8 px clear of it. */
-  @media not all and (any-pointer: coarse) {
-    .full-screen.awake .full-screen-bar,
-    .full-screen-bar:focus-within {
-      position: static;
-      order: -1;
-      flex: none;
-      align-self: flex-end;
-      margin: 8px 8px 8px 0;
-    }
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .full-screen-bar {
-    transition: none;
   }
 }
 
@@ -3789,4 +3677,151 @@ span.dashboard-full {
 }
 .sync-now small[role="status"]:empty {
   display: none;
+}
+
+/* Sources & settings, Connections: each account's row (its name, whose it is, its health and its data's age on lines
+   of their own, its mode at the right), its buttons under it, and a form or the disconnect confirmation in their
+   place: nothing opens over the panel. */
+.connections h4 {
+  margin-top: var(--ui-space-4);
+  font: 600 var(--ui-text-small) / 1.4 var(--ui-font);
+  color: var(--ui-soft);
+}
+.connections .sources-list > div {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.connections .sources-list > div > span:first-child {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.connections small[role="status"]:empty,
+.connections-notice:empty {
+  display: none;
+}
+.connection-actions {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+.connections button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ui-target);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  padding: 0 var(--ui-space-3);
+  font-size: var(--ui-text-small);
+  color: var(--ui-ink);
+  transition:
+    background-color var(--ui-fast) var(--ui-ease),
+    border-color var(--ui-fast) var(--ui-ease);
+}
+.connections button:hover:not(:disabled) {
+  background: var(--ui-raised);
+  border-color: var(--ui-line-strong);
+}
+.connections button:disabled {
+  opacity: 0.45;
+}
+.connection-form,
+.connection-confirm {
+  flex: 1 0 100%;
+  display: grid;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-3);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-panel);
+}
+.connection-form label {
+  display: grid;
+  gap: var(--ui-space-1);
+  font-size: var(--ui-text-small);
+  font-weight: 500;
+  color: var(--ui-soft);
+}
+.connection-form input,
+.connection-form select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ui-target);
+  padding: 0 var(--ui-space-3);
+  background: var(--ui-night);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  color: var(--ui-ink);
+  font-size: var(--ui-text-small);
+  transition: border-color var(--ui-fast) var(--ui-ease);
+}
+.connection-form input:hover,
+.connection-form select:hover:not(:disabled) {
+  border-color: var(--ui-line-strong);
+}
+.connections .connection-form small,
+.connection-confirm p {
+  margin: 0;
+  font-size: var(--ui-text-meta);
+  line-height: 1.5;
+  color: var(--ui-faint);
+}
+.connection-confirm p {
+  color: var(--ui-soft);
+}
+/* T3's approval page (docs/dev/agent-sessions.md): a link drawn as a button, so it reads as the thing to press when the
+   browser kept the new tab from opening. */
+.connection-link-button {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ui-target);
+  padding: 0 var(--ui-space-3);
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  font-size: var(--ui-text-small);
+  font-weight: 500;
+  color: var(--ui-ink);
+  text-decoration: none;
+}
+.connection-link-button:hover {
+  border-color: var(--ui-ink);
+}
+.connection-link-button:focus-visible {
+  outline: 2px solid var(--ui-ink);
+  outline-offset: 2px;
+}
+.connection-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+.connections-off {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ui-text-meta);
+  line-height: 1.5;
+  color: var(--ui-faint);
+}
+.connections-off b {
+  font-weight: 500;
+  color: var(--ui-soft);
+}
+.connections-off code {
+  color: var(--ui-soft);
+  overflow-wrap: anywhere;
+}
+/* No zoom when a phone's field takes focus: under 16 px a phone's browser zooms the page. */
+@media (max-width: 760px), (max-height: 500px) {
+  .connection-form input,
+  .connection-form select {
+    font-size: 16px;
+  }
 }

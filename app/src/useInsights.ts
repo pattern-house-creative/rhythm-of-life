@@ -8,8 +8,9 @@ const without = <T>(record: Record<string, T>, key: string) =>
   Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 
 // Insights are read when the app opens, on each refresh and every 15 minutes,
-// held in memory only, and cleared when the tab is hidden, goes offline or
-// loses access. A read that fails (the app's server restarting, say) leaves
+// held in memory only, kept behind the privacy curtain while the tab is hidden
+//, and cleared when it goes offline or loses access. A read that
+// fails (the app's server restarting, say) leaves
 // what was read last and is tried again soon (retry.ts). The engine's latest
 // runs come with them, and go with them.
 export function useInsights(session: GraphSession | null) {
@@ -60,11 +61,16 @@ export function useInsights(session: GraphSession | null) {
     // Read the session's insights when it starts; the read itself is async.
     // eslint-disable-next-line react/set-state-in-effect
     void reload();
-    const clear = () => {
+    // Hidden, the read stops and the insights stay, behind the privacy curtain; they are read again when
+    // the page is shown. Offline and lost access clear them.
+    const pause = () => {
       flight.current?.abort();
       flight.current = null;
       clearTimeout(retry.current);
       failures.current = 0;
+    };
+    const clear = () => {
+      pause();
       setInsights([]);
       setRuns([]);
       setPending({});
@@ -73,7 +79,7 @@ export function useInsights(session: GraphSession | null) {
     const resume = () => {
       if (!document.hidden && navigator.onLine) void reload();
     };
-    const visibility = () => (document.hidden ? clear() : resume());
+    const visibility = () => (document.hidden ? pause() : resume());
     const accessLost = () => {
       denied.current = true;
       clear();
@@ -81,7 +87,7 @@ export function useInsights(session: GraphSession | null) {
     const interval = setInterval(() => void reload(), 900_000);
     document.addEventListener("visibilitychange", visibility);
     const events = {
-      pagehide: clear,
+      pagehide: pause,
       pageshow: resume,
       offline: clear,
       online: resume,

@@ -8,6 +8,36 @@ class HomePagesTest {
     private fun preview(id: String) = Tile(TileKind.PREVIEW, id)
     private fun rows(page: List<Tile>) = packHomeCells(page).maxOfOrNull { it.row + it.rows } ?: 0
 
+    @Test fun movingOneMemberKeepsProfilesExistingPinsAndDock() {
+        val work = "profile-10:clock"
+        val folder = Tile(TileKind.FOLDER, "pair", members = listOf("clock", work))
+        val existing = Tile(TileKind.APP, "clock")
+        val layout = HomeLayout(listOf(folder, app(4), existing), listOf(existing), listOf(2))
+        val moved = requireNotNull(layout.separate(folder.key, work))
+        assertEquals(listOf(listOf(Tile(TileKind.APP, work), app(4)), listOf(existing)), moved.pageLists())
+        assertEquals(layout.dock, moved.dock)
+    }
+
+    @Test fun separatingOneOrAllPreservesSelectionDashboardPinsAndPageOrder() {
+        val stack = Tile(TileKind.STACK, "group", members = listOf("one", "two", "three"), position = 2, actionMembers = setOf("one"))
+        val original = HomeLayout(listOf(stack, app(3), Tile(TileKind.DASHBOARD, "two")), breaks = listOf(2))
+        val single = requireNotNull(original.separate(stack.key, "two"))
+        assertEquals("three", single.tiles.first().currentMember)
+        assertEquals(listOf("one", "three"), single.tiles.first().members)
+        assertEquals(listOf(preview("two")), single.page(1))
+        val all = requireNotNull(original.separate(stack.key))
+        assertEquals(listOf(preview("one").copy(actions = true), preview("three"), app(3)), all.page(0))
+        assertEquals(listOf(preview("two")), all.page(1))
+        assertNull(original.separate(stack.key, "missing"))
+    }
+
+    @Test fun fullHomeRejectsUnpackingAtomically() {
+        val folder = Tile(TileKind.FOLDER, "full", members = listOf("first", "second"))
+        val layout = HomeLayout(listOf(folder) + (1 until HOME_LIMIT).map(::app))
+        assertNull(layout.separate(folder.key, "first"))
+        assertNull(layout.separate(folder.key))
+    }
+
     @Test fun anOldSingleListSplitsIntoPagesWithoutReorderingOrLosingPins() {
         val tiles = (0 until 30).map(::app)
         val old = HomeLayout(tiles, (40..45).map(::app))
@@ -92,13 +122,38 @@ class HomePagesTest {
         assertEquals(2, homePageRows(40f)) // A preview always fits.
     }
 
+    @Test fun availableHeightBuysOneWholeRowAtNormalScale() {
+        val height = 638f
+        val grid = HomeGridSize(height = height).fit(HomeLayout(emptyList()))
+        assertEquals(homePageRows(height) + 1, grid.count)
+        val sizes = grid.rows(emptyList())
+        assertTrue(sizes.clipBottom(height) >= sizes.top(grid.count))
+        val scaled = HomeGridSize(height = height, fontScale = 2f).fit(HomeLayout(emptyList()))
+        assertTrue(scaled.rows(emptyList()).normal >= 92f)
+        assertTrue(scaled.count < grid.count)
+    }
+
+    @Test fun mixedPagesProtectAllNativeWidgetRowsAndSpendSurplusOnAppRows() {
+        val widget = Tile(TileKind.WIDGET, "3", width = 4, height = 2)
+        val pins = listOf(widget) + (1..24).map { Tile(TileKind.APP, "app" + it) }
+        val layout = HomeLayout(pins)
+        val grid = HomeGridSize(height = 670f).fit(layout)
+        assertEquals(8, grid.count)
+        val rows = grid.rows(pins)
+        assertEquals(176f, rows.top(2), .001f)
+        assertTrue(rows.top(8) <= 640f)
+        assertTrue(rows.clipBottom(670f) >= rows.top(8))
+        assertEquals(7, HomeGridSize(height = 650f).fit(layout).count)
+        assertEquals(8, HomeGridSize(height = 650f).fit(HomeLayout(pins.drop(1))).count)
+    }
+
     @Test fun cellsStopAboveThePageDotsAndNeverCutARowThrough() {
         // More sky on a 1080 x 2400 phone leaves a grid about 118 dp tall: one whole row, and the next row's cards
         // (from 96 dp) stay hidden instead of peeking out behind the dots.
-        assertEquals(92f, homeCellClipDp(118f), .001f)
+        assertEquals(92f, HomeRowSizes(emptySet(), 88f, 88f).clipBottom(118f), .001f)
         for (tenths in 0..12_000) {
             val grid = tenths / 10f
-            val clip = homeCellClipDp(grid)
+            val clip = HomeRowSizes(emptySet(), 88f, 88f).clipBottom(grid)
             assertTrue(clip >= 0f)
             assertTrue("$grid", clip <= maxOf(0f, grid - HOME_INDICATOR_DP - HOME_INDICATOR_GAP_DP))
             // Each row's cells, from 8 dp under its top to its foot, are drawn whole or not at all.
@@ -113,7 +168,7 @@ class HomePagesTest {
             val page = tenths / 10f
             val rows = homePageRows(page)
             if (rows * HOME_ROW_DP + HOME_GRID_MARGIN_DP + HOME_INDICATOR_DP > page) continue // only the two-row floor
-            assertTrue("$page", homeCellClipDp(page) >= rows * HOME_ROW_DP)
+            assertTrue("$page", HomeRowSizes(emptySet(), 88f, 88f).clipBottom(page) >= rows * HOME_ROW_DP)
         }
     }
 

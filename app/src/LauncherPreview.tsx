@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import bodyFont from "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?inline";
 import displayFont from "@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2?inline";
+import { LauncherCheck } from "./LauncherCheck";
+import { useDashboardSelection } from "./dashboardControls";
 import { sandboxDocument } from "./dashboardFrame";
 import type { Dashboard, DashboardData } from "./dashboards";
 import type { GraphSession } from "./liveGraph";
@@ -44,15 +46,19 @@ function Authored({
   dashboard,
   data,
   onFailure,
+  controls,
 }: {
   dashboard: Dashboard;
   data: DashboardData;
   onFailure: () => void;
+  controls?: ReturnType<typeof useDashboardSelection>;
 }) {
   const port = useRef<MessagePort | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [drawn, setDrawn] = useState(false);
   const latest = useRef(data);
+  const currentControls = useRef(controls);
+  useEffect(() => { currentControls.current = controls; }, [controls]);
   useEffect(() => {
     latest.current = data;
   }, [data]);
@@ -89,13 +95,14 @@ function Authored({
         mode: "card",
         shape: "launcher",
         edits: false,
+        selection: currentControls.current?.selection,
       },
     }),
     [dashboard.id, dashboard.version, dashboard.title],
   );
   useEffect(() => {
     port.current?.postMessage(payload(data));
-  }, [data, payload]);
+  }, [data, payload, controls?.selection]);
   return (
     <>
       {!drawn && <p className="preview-wait">Drawing preview…</p>}
@@ -118,6 +125,7 @@ function Authored({
             const m = event.data;
             if (m?.type === "ready") {
               if (timer.current) clearTimeout(timer.current);
+              if (typeof m.selectionRevision === "number") currentControls.current?.acknowledge(m.selectionRevision, true);
               setDrawn(true);
             } else if (m?.type === "error" || m?.type === "idle") onFailure();
             else if (m?.type === "write" && Number.isInteger(m.id))
@@ -216,12 +224,33 @@ function Content({
   );
 }
 
+function Interactive({ dashboard, data, session, refresh }: {
+  dashboard: Dashboard;
+  data: DashboardData;
+  session: Pick<GraphSession, "dashboardWrite" | "dashboardUndo">;
+  refresh: () => void;
+}) {
+  const authored = hasAuthoredLauncherPreview(dashboard.html);
+  const [failed, setFailed] = useState(false);
+  const fail = useCallback(() => setFailed(true), []);
+  const controls = useDashboardSelection(authored && !failed ? dashboard : null, authored && !failed);
+  return <section className="launcher-interactive">
+    <PreviewHead title={dashboard.title} />
+    {authored && !failed && <div className="launcher-control-view"><Authored dashboard={dashboard} data={data} onFailure={fail} controls={controls} /></div>}
+    {controls.ui}
+    <LauncherCheck dashboard={dashboard} session={session} refresh={refresh} />
+    {!controls.ui && !authored && <p>{launcherSummary(dashboard, data).value}</p>}
+  </section>;
+}
+
 function PreviewRead({
   id,
   session,
+  interactive = false,
 }: {
   id: string;
-  session: Pick<GraphSession, "dashboard" | "dashboardData">;
+  session: Pick<GraphSession, "dashboard" | "dashboardData" | "dashboardWrite" | "dashboardUndo">;
+  interactive?: boolean;
 }) {
   const [read, setRead] = useState<{
     dashboard: Dashboard;
@@ -229,6 +258,7 @@ function PreviewRead({
   } | null>(null);
   const [status, setStatus] = useState("Loading preview…");
   const [title, setTitle] = useState("Dashboard");
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
     let gone = false,
       busy = false;
@@ -249,10 +279,12 @@ function PreviewRead({
         );
         if (!dashboard) throw new Error("unavailable");
         if (!gone && !request.signal.aborted) setTitle(dashboard.title);
+        // A card draws from the preview read: each feed's shape and freshness, fewer rows.
         const data = await session.dashboardData?.(
           id,
           dashboard.version,
           request.signal,
+          true,
         );
         if (
           !data ||
@@ -285,7 +317,8 @@ function PreviewRead({
       clearInterval(interval);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [id, session]);
+  }, [id, session, revision]);
+  if (read && interactive) return <Interactive key={`${id}:${read.dashboard.version}`} {...read} session={session} refresh={() => setRevision(v => v + 1)} />;
   return read ? (
     <Content key={`${read.dashboard.id}:${read.dashboard.version}`} {...read} />
   ) : (
@@ -298,7 +331,8 @@ function PreviewRead({
 
 export default function LauncherPreview(props: {
   id: string;
-  session: Pick<GraphSession, "dashboard" | "dashboardData">;
+  session: Pick<GraphSession, "dashboard" | "dashboardData" | "dashboardWrite" | "dashboardUndo">;
+  interactive?: boolean;
 }) {
   return <PreviewRead key={props.id} {...props} />;
 }

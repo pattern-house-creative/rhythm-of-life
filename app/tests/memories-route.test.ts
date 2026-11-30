@@ -19,6 +19,26 @@ const fixture = (name: string) =>
     readFileSync(resolve(process.cwd(), "../contracts/fixtures", name), "utf8"),
   );
 const on = [...allAppTools, "app_memories"];
+it("accepts a keyed project task capture only with its destination scope", () => {
+  const task = {
+    op: "capture",
+    content: "DEMO: sow peas",
+    workType: "task",
+    project: "garden",
+    scope: "shared",
+    key: "demo-planting-001",
+  };
+  expect(memoryRequest(task)).toEqual(task);
+  for (const field of ["project", "scope", "key"])
+    expect(
+      memoryRequest(
+        Object.fromEntries(
+          Object.entries(task).filter(([name]) => name !== field),
+        ),
+      ),
+    ).toBeNull();
+  expect(memoryRequest({ ...task, workType: "feature" })).toBeNull();
+});
 const ask = (body?: unknown, method = body === undefined ? "GET" : "POST") =>
   new Request("http://rhythm.example.invalid/api/memories", {
     method,

@@ -1,6 +1,10 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { useKnowledge } from "../src/useKnowledge";
+import {
+  readAgainOnReturn,
+  returnRefreshMs,
+  useKnowledge,
+} from "../src/useKnowledge";
 import { emptyGraph, type GraphSession } from "../src/liveGraph";
 import { record } from "./synthetic";
 
@@ -70,6 +74,65 @@ it("keeps Refresh, Discover and a search working while saved pins load, and appl
   expect(result.current.page.nodes.map((n) => n.id)).toContain(found.id);
 });
 
+it("reads a pinned star the map's overview left out by id, at every refresh, and none it already holds", async () => {
+  // docs/dev/sky-selection.md P3: a pin is always on the sky. The overview holds one star; the
+  // pinned one comes from a neighbours read of its own, as a kept star does.
+  const pinned = record("fictional-pinned");
+  const held = record("fictional-memory").id;
+  const session = {
+    ...source(),
+    pins: vi.fn(async () => [pinned.id, held]),
+    retrieve: vi.fn(async (_operation: string, id: string) => ({
+      ...emptyGraph(),
+      nodes: id === pinned.id ? [pinned] : [],
+      cursors: {},
+    })),
+  };
+  const { result } = renderHook(() => useKnowledge(session));
+  await act(async () => {});
+  await act(async () => {});
+  expect(result.current.page.nodes.map((n) => n.id).sort()).toEqual(
+    [pinned.id, held].sort(),
+  );
+  // Only the pin the page lacked was read; the one on the overview was not.
+  const reads = () => session.retrieve.mock.calls.map(([op, id]) => [op, id]);
+  expect(reads()).toContainEqual(["neighbors", pinned.id]);
+  expect(reads()).not.toContainEqual(["neighbors", held]);
+  // A refresh brings back only the overview: the pin is read again and stays, and nothing else moves.
+  const before = session.retrieve.mock.calls.length;
+  await act(async () => result.current.refresh());
+  expect(session.retrieve.mock.calls.length).toBe(before + 1);
+  expect(result.current.page.nodes.map((n) => n.id).sort()).toEqual(
+    [pinned.id, held].sort(),
+  );
+});
+
+it("reads a pinned star the map lacks when the saved pins arrive after the map", async () => {
+  let finish!: (pins: string[]) => void;
+  const pinned = record("fictional-pinned-late");
+  const session = {
+    ...source(),
+    pins: vi.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          finish = resolve;
+        }),
+    ),
+    retrieve: vi.fn(async (_operation: string, id: string) => ({
+      ...emptyGraph(),
+      nodes: id === pinned.id ? [pinned] : [],
+      cursors: {},
+    })),
+  };
+  const { result } = renderHook(() => useKnowledge(session));
+  await act(async () => {});
+  expect(session.retrieve).not.toHaveBeenCalled();
+  await act(async () => finish([pinned.id]));
+  await act(async () => {});
+  expect(session.retrieve).toHaveBeenCalledTimes(1);
+  expect(result.current.page.nodes.map((n) => n.id)).toContain(pinned.id);
+});
+
 it("refreshes the authorized graph every 15 minutes, pauses hidden pages and coalesces restoration", async () => {
   vi.useFakeTimers();
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
@@ -89,13 +152,16 @@ it("refreshes the authorized graph every 15 minutes, pauses hidden pages and coa
   await act(async () => window.dispatchEvent(new Event("focus")));
   expect(session.refresh).toHaveBeenCalledTimes(2);
   hidden.mockReturnValue(true);
+  const read = result.current.lastRefresh;
   act(() => document.dispatchEvent(new Event("visibilitychange")));
-  expect(result.current.page.nodes).toHaveLength(0);
-  expect(result.current.lastRefresh).toBeNull();
+  // Paused, and the map kept as it was (the privacy curtain covers it), so the sky comes back where it was.
+  expect(result.current.page.nodes).toHaveLength(1);
+  expect(result.current.lastRefresh).toBe(read);
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_800_000);
   });
   expect(session.refresh).toHaveBeenCalledTimes(2);
+  expect(result.current.page.nodes).toHaveLength(1);
   hidden.mockReturnValue(false);
   await act(async () => {
     document.dispatchEvent(new Event("visibilitychange"));
@@ -103,6 +169,67 @@ it("refreshes the authorized graph every 15 minutes, pauses hidden pages and coa
     window.dispatchEvent(new Event("focus"));
   });
   expect(session.refresh).toHaveBeenCalledTimes(3);
+});
+
+it("reads the map again on return only once it is two minutes old or after a failed read, and on coming back online", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const session = source();
+  const { result } = renderHook(() => useKnowledge(session));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(session.refresh).toHaveBeenCalledTimes(1);
+  const away = async (ms: number) => {
+    hidden.mockReturnValue(true);
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await act(() => vi.advanceTimersByTimeAsync(ms));
+    hidden.mockReturnValue(false);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("pageshow"));
+    });
+  };
+  // Back within two minutes of the last good read: the map is shown as it was, and not read.
+  await away(60_000);
+  await away(59_000);
+  expect(session.refresh).toHaveBeenCalledTimes(1);
+  expect(result.current.page.nodes).toHaveLength(1);
+  expect(readAgainOnReturn({ at: 0, failed: false }, returnRefreshMs)).toBe(false);
+  expect(readAgainOnReturn({ at: 0, failed: false }, returnRefreshMs + 1)).toBe(true);
+  // Older than that: read once on return.
+  await away(1_001);
+  expect(session.refresh).toHaveBeenCalledTimes(2);
+  await away(1_000);
+  expect(session.refresh).toHaveBeenCalledTimes(2);
+  // A read that failed is read again on return, however recent the last good one.
+  vi.mocked(session.refresh).mockRejectedValueOnce(new Error("502"));
+  await act(async () => result.current.refresh());
+  expect(session.refresh).toHaveBeenCalledTimes(3);
+  await away(1_000);
+  expect(session.refresh).toHaveBeenCalledTimes(4);
+  expect(result.current.error).toBeNull();
+  // Coming back online reads the map again, a second after the last read at most, whatever its age.
+  await act(() => vi.advanceTimersByTimeAsync(1_001));
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(session.refresh).toHaveBeenCalledTimes(5);
+  // Offline clears the map, and coming back online reads it again at once.
+  online.mockReturnValue(false);
+  act(() => window.dispatchEvent(new Event("offline")));
+  expect(result.current.page.nodes).toHaveLength(0);
+  online.mockReturnValue(true);
+  await act(async () => window.dispatchEvent(new Event("online")));
+  expect(session.refresh).toHaveBeenCalledTimes(6);
+  expect(result.current.page.nodes).toHaveLength(1);
+  // Nothing else moved: a quick return after it reads nothing, and the 15-minute refresh still comes.
+  await away(1_000);
+  expect(session.refresh).toHaveBeenCalledTimes(6);
+  await act(() => vi.advanceTimersByTimeAsync(900_000));
+  expect(session.refresh).toHaveBeenCalledTimes(7);
+  // Lost access clears it, and no return reads it again.
+  act(() => window.dispatchEvent(new Event("observatory-access-lost")));
+  await away(200_000);
+  expect(session.refresh).toHaveBeenCalledTimes(7);
+  expect(result.current.page.nodes).toHaveLength(0);
 });
 
 it("keeps the map it read last through a failed refresh, clears it on access loss, and rejects late private responses", async () => {

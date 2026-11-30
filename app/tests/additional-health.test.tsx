@@ -378,7 +378,7 @@ it("keeps the real graph empty when unavailable, regardless of demo parameters",
     completeness: "partial",
   });
 });
-it("refreshes sources independently and clears revoked, failed and hidden state without background polling", async () => {
+it("refreshes sources independently, covers hidden state without background polling and clears revoked and failed state", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(now);
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
@@ -421,18 +421,25 @@ it("refreshes sources independently and clears revoked, failed and hidden state 
   expect(result.current.data?.intensityMinutes).toBeUndefined();
   expect(result.current.data?.current.value).toBe(123);
   hidden.mockReturnValue(true);
+  const before = result.current.data;
   act(() => document.dispatchEvent(new Event("visibilitychange")));
-  expect(result.current.data).toBeNull();
+  // Hidden: kept as it was, behind the privacy curtain, and nothing is read.
+  expect(result.current.data).toBe(before);
+  expect(document.documentElement).toHaveClass("privacy-curtain");
   const calls = vi.mocked(fetch).mock.calls.length;
   await act(async () => vi.advanceTimersByTimeAsync(900_000));
   expect(fetch).toHaveBeenCalledTimes(calls);
+  expect(result.current.data).toBe(before);
   hidden.mockReturnValue(false);
   await act(async () => {
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("pageshow"));
   });
+  // Shown again: each source read once, and what they answered replaces what was kept.
   expect(fetch).toHaveBeenCalledTimes(calls + 3);
+  expect(result.current.data).not.toBe(before);
+  expect(result.current.data?.current.value).toBe(123);
   vi.mocked(fetch).mockResolvedValue(new Response("", { status: 401 }));
   await act(async () => result.current.refresh());
   expect(result.current.data).toBeNull();

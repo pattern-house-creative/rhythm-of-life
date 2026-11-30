@@ -30,6 +30,12 @@ static class MemoryRows
         return value is DBNull ? null : value;
     }
 
+    // Into the trash the plain way, as the database's own forget_memory (migration 038) puts it there, whatever works on it:
+    // the state an upgrade or a purge meets. The store's Forget won't do that to a ticket something still works on, and needs
+    // migration 112's functions to look (MemoryTicketTrash.cs).
+    public static Task Trash(NpgsqlDataSource source, Guid principal, Guid memory) =>
+        Run(source, "SELECT forget_memory(@p,@m,NULL,'mcp')", ("p", principal), ("m", memory));
+
     // The SQLSTATE a statement fails with.
     public static async Task<string> Fails(Func<Task> act) => (await Assert.ThrowsAsync<PostgresException>(act)).SqlState;
     public static Task<string> Fails(NpgsqlDataSource source, string sql, params (string, object?)[] args) =>
@@ -140,7 +146,7 @@ public sealed class MemoryMigrationTests(DatabaseFixture fixture) : IClassFixtur
         var tables = await MemoryRows.CheckedTables(fixture.Source);
         Assert.Equal(["admin_events", "capsule_revisions", "insight_events", "made_links", "map_link_dismissals", "memories", "memory_checks", "memory_citations", "memory_commitments", "memory_contradictions", "memory_decision_states", "memory_decisions", "memory_duplicate_flags", "memory_events", "memory_insight_candidates", "memory_insight_events", "memory_link_dismissals", "memory_mirrors", "memory_origins",
             "memory_project_aliases", "memory_projects", "memory_requests", "memory_resurface_dismissals", "memory_retraction_flags", "memory_trash", "memory_upstream_tags", "memory_versions",
-            "memory_work", "memory_work_claims", "memory_work_states", "offboardings", "recall_counts", "recall_log"], tables);
+            "memory_work", "memory_work_claims", "memory_work_states", "model_limits", "model_moves", "offboardings", "recall_counts", "recall_log", "work_agent_filings", "work_approvals", "work_lanes", "work_receipts"], tables);
         // Inert until phase 3's tools: a migrated, started install has no memory, project, version, event, trash row,
         // idempotency key, origin (043: an import's) or recall log row (042, off until engine.recallLog says on). Migration 033's checked writers exist, and nothing calls them yet (Core/Memories.cs). The admin
         // audit (037) holds only what the start did: the people it came to know.

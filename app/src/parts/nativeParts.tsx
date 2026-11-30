@@ -43,6 +43,7 @@ export interface PartsContext {
   ) => void;
   openInsight: (id: string, from: string) => void;
   openSources: () => void;
+  openHomeSettings: () => void;
   // A star as a command opens one: fetched onto the screen's map first, with
   // its neighbours, when it lies beyond it.
   openStar: (id: string) => void;

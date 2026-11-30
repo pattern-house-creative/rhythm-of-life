@@ -1,3 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application android:networkSecurityConfig="@xml/fixture_network" android:label="Rhythm Fixture" xmlns:tools="http://schemas.android.com/tools" tools:replace="android:label" />
+  <application android:networkSecurityConfig="@xml/fixture_network" android:label="Rhythm Fixture" xmlns:tools="http://schemas.android.com/tools" tools:replace="android:label">
+    <activity android:name=".FixtureShortcutActivity" android:exported="true" />
+    <receiver android:name=".ResponsiveActionsProvider" android:label="Responsive actions" android:exported="false">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/responsive_actions_info" />
+    </receiver>
+    <activity android:name=".MainActivity">
+      <meta-data android:name="android.app.shortcuts" android:resource="@xml/fixture_shortcuts" />
+    </activity>
+  </application>
 </manifest>

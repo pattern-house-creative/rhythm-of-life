@@ -53,6 +53,7 @@ class PreviewOnboardingTest {
             store.save(old.copy(tiles=apps));store.still=true
             rule.activityRule.scenario.recreate()
             rule.onNodeWithContentDescription("Settings").performClick()
+            rule.onNodeWithText("Household connection").performClick()
             rule.onNode(hasSetTextAction()).performTextReplacement("https://10.0.2.2:9443")
             rule.onNodeWithText("Save address").performClick()
             rule.waitUntil(20000){store.load().tiles.count{it.kind==TileKind.PREVIEW}==2}
@@ -75,7 +76,9 @@ class PreviewOnboardingTest {
             val previewBounds=rule.onNodeWithTag("tile:${preview.key}").fetchSemanticsNode().boundsInRoot
             val dockBounds=rule.onNodeWithTag("home-dock").fetchSemanticsNode().boundsInRoot
             rule.onNodeWithTag("add-preview").assertDoesNotExist()
-            assertEquals(168f,previewBounds.height/density,1f)
+            val firstApp = rule.onNodeWithTag("tile:" + apps.first().key).fetchSemanticsNode().boundsInRoot
+            assertEquals("Preview spans two measured icon rows and their gap",
+                2 * firstApp.height / density + 8f, previewBounds.height / density, 1.5f)
             assertEquals(56f,dockBounds.height/density,1f)
             android.util.Log.i("RhythmGeometry",org.json.JSONObject().put("searchTopDp",searchBounds.top/density)
                 .put("searchHeightDp",searchBounds.height/density).put("previewTopDp",previewBounds.top/density)

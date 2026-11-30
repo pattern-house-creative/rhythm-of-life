@@ -86,12 +86,45 @@ it("opens one version and reads what its feeds hold now, sending only a checked 
   expect((await ask(`?id=${summary.id}&data=1`)).status).toBe(502);
 });
 
+it("reads a launcher card's preview from an engine that has it, and the full feeds from one that doesn't", async () => {
+  const data = boards.data(summary.id)!;
+  // An engine that lists `preview` among app_dashboards' arguments gets it with data.
+  configured();
+  resetEngine(allAppTools, { app_dashboards: ["id", "version", "data", "preview"] });
+  vi.mocked(fetch).mockResolvedValueOnce(rpc(data));
+  const now = await ask(`?id=${summary.id}&version=1&data=1&preview=1`);
+  expect(now.status).toBe(200);
+  expect(now.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+  expect(await now.json()).toEqual(data);
+  expect(sent()).toEqual({
+    name: "app_dashboards",
+    arguments: { id: summary.id, version: 1, data: true, preview: true },
+  });
+  // The full read is asked for as before.
+  vi.mocked(fetch).mockResolvedValueOnce(rpc(data));
+  await ask(`?id=${summary.id}&data=1`);
+  expect(sent()).toEqual({
+    name: "app_dashboards",
+    arguments: { id: summary.id, data: true },
+  });
+  // An older engine, which refuses an argument it doesn't list, reads the card the full feeds.
+  resetEngine(allAppTools, { app_dashboards: ["id", "version", "data"] });
+  vi.mocked(fetch).mockResolvedValueOnce(rpc(data));
+  expect(await (await ask(`?id=${summary.id}&data=1&preview=1`)).json()).toEqual(data);
+  expect(sent()).toEqual({
+    name: "app_dashboards",
+    arguments: { id: summary.id, data: true },
+  });
+});
+
 it("refuses bad requests and answers nothing without the gate", async () => {
   for (const query of [
     "?id=nope",
     "?version=2",
     `?id=${summary.id}&version=0`,
     `?id=${summary.id}&data=yes`,
+    `?id=${summary.id}&preview=1`,
+    `?id=${summary.id}&data=1&preview=yes`,
     "?data=1",
     `?id=${summary.id}&html=1`,
   ])
@@ -133,6 +166,22 @@ const post = (body: unknown) =>
       body: JSON.stringify(body),
     }),
   );
+it("sets and clears the fixture mark through the app dashboard tool", async () => {
+  configured();
+  for (const test of [true, false]) {
+    vi.mocked(fetch).mockResolvedValueOnce(rpc({ id: summary.id, test }));
+    const response = await post({ action: "test", id: summary.id, test });
+    expect(await response.json()).toEqual({ test });
+    expect(sent()).toEqual({
+      name: "app_dashboards",
+      arguments: { id: summary.id, test },
+    });
+  }
+  expect(
+    (await post({ action: "test", id: summary.id, test: "true" })).status,
+  ).toBe(400);
+});
+
 const arranging = {
   action: "layout",
   id: maps.id,

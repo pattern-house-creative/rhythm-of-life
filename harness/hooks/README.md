@@ -1,5 +1,7 @@
 # harness/hooks
 
+Work hooks, which brief a session and ask once for a receipt, are a second kind: [work-hooks.md](work-hooks.md).
+
 Session hooks for coding agents: at the end of a session in a folder you named, one finished message of the agent's, if it
 says something worth keeping, becomes a draft memory for you to review. Nothing here runs by itself. A hook is a file you
 install on purpose, once for each agent, and it stays off until you also write a settings file saying so.

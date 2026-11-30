@@ -1,0 +1,54 @@
+{
+  "engine": { "version": "0.1.0", "build": "0123456789ab" },
+  "protocols": [1],
+  "connectors": [
+    {
+      "id": "reference", "name": "Reference board", "origin": "installed", "configured": true,
+      "version": "1.1.0", "previousVersion": "1.0.0", "protocol": 1, "protocols": [1], "compatible": true,
+      "installedAt": "2026-10-20T09:00:00Z", "upgradedAt": "2026-10-28T09:00:00Z",
+      "capabilities": ["actions", "health", "resources.list", "resources.read"],
+      "credential": { "label": "Board key", "help": "The key the board's operator gave you for one board." },
+      "resources": [{ "type": "card", "label": "Card", "kind": "note" }],
+      "actions": [{ "name": "card.rename", "label": "Rename a card", "target": "card", "undoable": true }]
+    },
+    { "id": "drive", "name": "Google Drive", "origin": "adapter", "configured": true, "managedBy": "settings" },
+    { "id": "garmin", "name": "Garmin Connect", "origin": "adapter", "configured": false, "managedBy": "settings" },
+    { "id": "carelink", "name": "carelink", "origin": "plugin", "configured": true, "managedBy": "settings" }
+  ],
+  "connections": [
+    {
+      "id": "00000000-0000-4000-8000-0000000000c1", "connector": "reference", "origin": "installed", "label": "Alex's board",
+      "subject": "alex", "account": "board-alex", "accountLabel": "Alex's board (DEMO)", "managedBy": "rhythm", "mode": "operate",
+      "credential": "present",
+      "health": { "state": "ok", "reason": null, "checkedAt": "2026-10-28T11:45:00Z" },
+      "data": { "syncedAt": "2026-10-28T11:50:00Z", "records": 2, "newestAt": null, "failedAt": null, "reason": null },
+      "actions": {
+        "open": 1,
+        "recent": [
+          { "id": "00000000-0000-4000-8000-0000000000d2", "action": "card.rename", "state": "unknown", "code": null,
+            "at": "2026-10-28T11:52:00Z", "settledAt": null, "checkedAt": "2026-10-28T11:53:00Z" },
+          { "id": "00000000-0000-4000-8000-0000000000d1", "action": "card.rename", "state": "applied", "code": null,
+            "at": "2026-10-28T11:40:00Z", "settledAt": "2026-10-28T11:40:01Z", "checkedAt": null }
+        ]
+      },
+      "createdAt": "2026-10-20T09:05:00Z", "updatedAt": "2026-10-28T11:45:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000000c2", "connector": "drive", "origin": "adapter", "label": "Google Drive",
+      "subject": "household", "account": "drive", "accountLabel": null, "managedBy": "settings", "mode": "operate",
+      "credential": "settings",
+      "health": { "state": "unauthorized", "reason": "The Drive sign-in is missing, expired or revoked: run ./rhythm connect drive again.", "checkedAt": "2026-10-28T11:45:00Z" },
+      "data": { "syncedAt": "2026-10-28T08:15:00Z", "records": 42, "newestAt": null, "failedAt": "2026-10-28T11:30:00Z", "reason": "Its last listing failed (UnauthorizedAccessException)." },
+      "actions": { "open": 0, "recent": [] },
+      "createdAt": "2026-10-20T09:00:00Z", "updatedAt": "2026-10-28T11:45:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000000c3", "connector": "carelink", "origin": "plugin", "label": "carelink",
+      "subject": "alex", "account": null, "accountLabel": null, "managedBy": "settings", "mode": "observe", "credential": "settings",
+      "health": { "state": "ingest-only", "reason": "It only writes in; Rhythm cannot reach it to check.", "checkedAt": "2026-10-28T11:45:00Z" },
+      "data": { "syncedAt": "2026-10-28T11:55:05Z", "records": null, "newestAt": "2026-10-28T11:55:00Z", "failedAt": null, "reason": null },
+      "actions": { "open": 0, "recent": [] },
+      "createdAt": "2026-10-20T09:00:00Z", "updatedAt": "2026-10-28T11:45:00Z"
+    }
+  ]
+}

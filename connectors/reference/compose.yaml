@@ -1,0 +1,43 @@
+# The reference board as its own compose project, apart from the Rhythm stack. `rhythm connector install` runs it as
+#
+#   docker compose -p rhythm-connector-reference -f connectors/reference/compose.yaml up -d --build
+#
+# with CONNECTOR_VERSION (from connector.json) and RHYTHM_CONNECTOR_HOST_TOKEN_FILE (the host token the install made,
+# deploy/compose/secrets/adapters/connector-reference_host_token) set. It joins the stack's internal network, where the
+# engine reaches it as http://connector-reference:8080; it needs no internet and publishes no port.
+name: rhythm-connector-reference
+
+services:
+  connector-reference:
+    image: rhythm-connector-reference:${CONNECTOR_VERSION:?set CONNECTOR_VERSION}
+    build:
+      context: .
+      args:
+        CONNECTOR_VERSION: ${CONNECTOR_VERSION}
+    secrets:
+      - host_token
+    volumes:
+      - board-data:/data
+    networks:
+      - rhythm_internal
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+secrets:
+  host_token:
+    file: ${RHYTHM_CONNECTOR_HOST_TOKEN_FILE:?set RHYTHM_CONNECTOR_HOST_TOKEN_FILE}
+
+volumes:
+  board-data: {}
+
+networks:
+  # The stack's internal network: <project>_internal (rhythm_internal by default; the install command names it).
+  rhythm_internal:
+    name: ${RHYTHM_INTERNAL_NETWORK:-rhythm_internal}
+    external: true

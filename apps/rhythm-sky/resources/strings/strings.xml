@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<strings>
+    <string id="AppName">Rhythm Sky</string>
+    <string id="Glucose">Glucose</string>
+    <string id="StaleMinutes">Mark stale after minutes (5 to 30)</string>
+    <string id="Date">Date</string>
+    <string id="PhoneStatus">Phone status</string>
+    <string id="BottomLine">Bottom line</string>
+    <string id="None">None</string>
+    <string id="Steps">Steps</string>
+    <string id="Sky">Sky</string>
+    <string id="Turning">Turning</string>
+    <string id="Still">Still</string>
+    <string id="Off">Off</string>
+</strings>

@@ -47,7 +47,7 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
 
     // The backup of database `name` and its restore into the new database `restored` on the same server, quarantined, as
     // engine/backup's backup and load make them. The caller migrates it and drops it.
-    static async Task<NpgsqlDataSource> BackUpAndRestore(string name, string restored)
+    internal static async Task<NpgsqlDataSource> BackUpAndRestore(string name, string restored)
     {
         var container = Environment.GetEnvironmentVariable("RHYTHM_TEST_DB_CONTAINER")!;
         var dump = $"/tmp/{name}.dump";
@@ -105,7 +105,9 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
     // one's record (the index job's progress and its rows with no passages, the map's refresh requests). Every other
     // table must hold rows before the backup, so the comparison proves something for each, and a table a later migration
     // adds fails the test until the fixture seeds it.
-    static readonly string[] LeftEmpty = ["embedding_backfill", "grants", "no_passages", "relationship_refresh_requests"];
+    // The work layer's records (102) are written only by its checked functions and by an upgrade's carry-over, and this
+    // install was never upgraded across it: WorkLayerTests covers them.
+    static readonly string[] LeftEmpty = ["dispatch_claim_threads", "embedding_backfill", "grants", "no_passages", "relationship_refresh_requests", "work_agent_filings", "work_approvals", "work_grills", "work_lanes", "work_receipts"];
 
     // Every table of the schema as one JSON text, rows in a fixed order; for the quarantined tables, what a restore keeps.
     static async Task<SortedDictionary<string, string>> Tables(NpgsqlDataSource source)
@@ -350,9 +352,52 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                   ('demo-used-code-hash','alex',now(),now()+interval '30 minutes',now(),@viewer),
                   ('demo-unused-code-hash','alex',now(),now()+interval '30 minutes',NULL,NULL);
                 INSERT INTO job_cursors(job,scope,cursor,finished_night) VALUES('demo-walk','','{"after":3}','2026-10-20'),('demo-walk','alex','{"seen":2}',NULL);
+                INSERT INTO connector_definitions(id,name,version,protocols,protocol,endpoint,descriptor)
+                  VALUES('demo-board','Demo board','1.0.0','{1}',1,'http://connector-demo-board:8080','{"connector":{"id":"demo-board"}}');
+                INSERT INTO connector_connections(id,connector,origin,subject_id,label,account,credential_ref,managed_by,mode,health_state)
+                  VALUES('00000000-0000-4000-8000-0000000000c1','demo-board','installed','alex','Demo board','demo-account',
+                    'connection:00000000-0000-4000-8000-0000000000c1','rhythm','observe','ok');
+                INSERT INTO connector_events(connector,connection_id,event,version) VALUES('demo-board','00000000-0000-4000-8000-0000000000c1','connected',NULL);
+                INSERT INTO connector_requests(id,connection_id,action,target,input,principal_id,state)
+                  VALUES('00000000-0000-4000-8000-0000000000c2','00000000-0000-4000-8000-0000000000c1','card.rename','card-1','{"title":"Demo"}',@p,'applied');
                 INSERT INTO night_runs(night,job,position,name,outcome,failure,counts,runs,budget_ms,elapsed_ms,started_at,finished_at) VALUES
                   ('2026-10-20','demo-walk',0,'demo walk','failed','IOException','{"items done":3}',2,1000,12,'2026-10-20T02:00:00Z','2026-10-20T02:00:01Z')
                 """, ("cgm", cgm), ("archive", archive), ("family", familyDashboard), ("mine", alexDashboard), ("p", harness), ("viewer", viewer));
+            // A T3 environment's connection (092) with one observed session, its run and an action.
+            await MemoryRows.Run(source, """
+                INSERT INTO connector_connections(id,connector,origin,subject_id,label,account,credential_ref,managed_by,mode,health_state,settings,projects)
+                  VALUES('00000000-0000-4000-8000-0000000000c3','t3','runtime','household','DEMO T3','env-demo',
+                    'connection:00000000-0000-4000-8000-0000000000c3','rhythm','operate','ok',
+                    '{"address":"https://t3.example.invalid/mcp","access":"operate","signIn":1,"projects":{"proj-demo":{"collection":"demo"}}}','{demo}');
+                INSERT INTO agent_threads(connection_id,thread_id,project_id,collection,title,status)
+                  VALUES('00000000-0000-4000-8000-0000000000c3','thread-demo','proj-demo','demo','DEMO session','running');
+                INSERT INTO agent_turns(connection_id,run_id,thread_id,ordinal,status)
+                  VALUES('00000000-0000-4000-8000-0000000000c3','run-demo','thread-demo',1,'running');
+                INSERT INTO agent_actions(id,connection_id,verb,target,fingerprint,sign_in,principal_id,state)
+                  VALUES('00000000-0000-4000-8000-0000000000c5','00000000-0000-4000-8000-0000000000c3','steer','thread-demo',
+                    repeat('a',64),1,@p,'confirmed');
+                """, ("bins", bins), ("p", harness));
+            // Dispatch (106): the T3's settings, a lead, a notice and a decision in the log. The history 102, 105 and 106 kept went
+            // with migration 109, which this database has run (FinishMigrationTests restores a dump made before 109 instead).
+            await MemoryRows.Run(source, """
+                INSERT INTO dispatch_settings(connection_id,mode,orchestrator,project_rules)
+                  SELECT '00000000-0000-4000-8000-0000000000c3','paused','thread-demo',jsonb_build_object(id::text,'{"ship":false}'::jsonb) FROM memory_projects LIMIT 1;
+                INSERT INTO dispatch_leads(id,connection_id,project_id,title,thread,state,source)
+                  SELECT '00000000-0000-4000-8000-0000000000d3','00000000-0000-4000-8000-0000000000c3',id,'DEMO lead','thread-demo','running','orchestrator' FROM memory_projects LIMIT 1;
+                INSERT INTO dispatch_log(event,kind,connection_id,ticket,lead,to_role,revision,summary,key)
+                  VALUES('review','notice','00000000-0000-4000-8000-0000000000c3',@bins,'00000000-0000-4000-8000-0000000000d3','lead',1,'DEMO review','demo-notice-key');
+                INSERT INTO dispatch_log(event,kind,connection_id,decision,actor,choice,result)
+                  VALUES('route','decision','00000000-0000-4000-8000-0000000000c3',gen_random_uuid(),'thread-demo','{"op":"route"}','{}');
+                -- The model pool's records (105): a limit and a move, written here as its functions would.
+                INSERT INTO model_limits(connection_id,instance,model,until,until_from,set_by)
+                  VALUES('00000000-0000-4000-8000-0000000000c3','acct-a','model-one',now()+interval '1 hour','owner','owner');
+                INSERT INTO model_moves(connection_id,thread,role,why,to_instance,to_model,state,key)
+                  VALUES('00000000-0000-4000-8000-0000000000c3','thread-demo','worker','owner','acct-b','model-two','done','owner:restore-demo');
+                """, ("bins", bins));
+            await MemoryRows.Run(source, """
+                INSERT INTO handoff_pickups(memory_id,state,how,revision,by_label,connection_id,thread_id,until)
+                  VALUES(@bins,'picked_up','t3',1,'DEMO session','00000000-0000-4000-8000-0000000000c3','thread-demo',now()+interval '1 day');
+                """, ("bins", bins));
             // The two snapshot rows as a pass keeps them: what decides who reads a record (its Scope, when it was seen) and
             // what the map shows of it, besides the source id they already name.
             await MemoryRows.Run(source, """
@@ -369,6 +414,15 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                 INSERT INTO oauth_tokens("Id","ApplicationId","AuthorizationId","Subject","Status","Type","Payload")
                   VALUES('demo-token','demo-client','demo-grant',@p::text,'valid','access_token','DEMO encrypted state');
                 """, ("p", harness));
+            // A deleted test dashboard's audit row survives backup and restore along with the live dashboards.
+            await MemoryRows.Run(source, """
+                INSERT INTO dashboard_deletions(dashboard_id,title,test,deleted_by)
+                VALUES(gen_random_uuid(),'DEMO removed dashboard',true,@p)
+                """, ("p", harness));
+            var readerProject = (await new MemoryStore(source).CreateProject(alexClient, new("Restore reader samples", Scope: "shared"),
+                MemoryLogins.Mcp, default)).Project.Id;
+            await principals.Create("restore-reader", "reader", null, null, Path.Combine(folder, "reader"), default, readProject: readerProject);
+            var readerToken = File.ReadAllText(Path.Combine(folder, "reader"));
             var before = await Tables(source);
             var goneTrashed = await MemoryRows.Scalar(source, "SELECT trashed_at::text FROM memory_trash WHERE memory_id=@id", ("id", gone));
             Assert.Equal(LeftEmpty, before.Where(t => t.Value == "[]").Select(t => t.Key).ToArray());
@@ -382,7 +436,7 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
             Assert.Equal(1L, await MemoryRows.Scalar(source, "SELECT count(*) FROM grants"));
             // The tokens anyone was given that are enabled now, which the quarantine disables and the admin audit records.
             var given = (long)(await MemoryRows.Scalar(source,
-                "SELECT count(*) FROM principals WHERE enabled AND (role IN ('harness','ingest','legacy','capture') OR role='app' AND person_id IS NOT NULL)"))!;
+                "SELECT count(*) FROM principals WHERE enabled AND (role IN ('harness','reader','ingest','legacy','capture') OR role='app' AND person_id IS NOT NULL)"))!;
             Assert.True(given >= 5);
 
             // The backup and the restore, into a new database.
@@ -437,7 +491,7 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                 Assert.Equal("demo-used-code-hash", await MemoryRows.Scalar(restored, "SELECT string_agg(code_hash,',') FROM viewer_codes"));
                 // Every token stays disabled: harness, person-bound, plugin, capture, viewer, legacy and app alike; the engine's
                 // own jobs keep theirs.
-                foreach (var token in new[] { harnessToken, alexToken, ingestToken, captureToken, appToken }) Assert.Null(await db.Authenticate(token, default));
+                foreach (var token in new[] { harnessToken, alexToken, ingestToken, captureToken, appToken, readerToken }) Assert.Null(await db.Authenticate(token, default));
                 Assert.Equal(0L, await MemoryRows.Scalar(restored, "SELECT count(*) FROM principals WHERE enabled AND role<>'system'"));
                 // The admin audit names each of them as disabled by the restore, the system's job (037); the shared app
                 // token's principal, which no one is given, is not recorded.

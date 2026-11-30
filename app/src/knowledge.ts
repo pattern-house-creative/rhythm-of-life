@@ -79,6 +79,7 @@ export interface Evidence {
 }
 export interface GraphNode extends KnowledgeNode {
   resource: ResourceMetadata;
+  catalogOnly?: boolean;
   measurements?: GraphSeries[];
   // A native memory's star that a newer memory of its scope replaced (SB-P4-11), sent only while the engine's
   // memory.tools is on: drawn faded, never hidden, and never as the current fact (graphView.ts, replacedBy).
@@ -86,6 +87,15 @@ export interface GraphNode extends KnowledgeNode {
   // A native memory's star whose memory is a work item (migration 079), sent only while the engine's memory.work is
   // on: drawn as work, and left off a sky while "Work items on the sky" is off (graphView.ts, workOf).
   work?: GraphWork;
+  // In any answer but the overview (a search, neighbours or one star), a star the engine's bounded overview leaves
+  // out: its place in the overview's order, of how many readable stars, and how many the overview holds
+  // (docs/dev/sky-selection.md, P4). The explorer says so under "Not on the sky now".
+  place?: GraphPlace;
+}
+export interface GraphPlace {
+  rank: number;
+  of: number;
+  holds: number;
 }
 // A work item on the map: what kind of work it is, where it stands, and its priority, 1 first to 4 last, or none.
 export interface GraphWork {
@@ -131,6 +141,9 @@ export interface GraphPage {
   issues: { provider: SourceId; reason: string }[];
   removedNodeIds?: string[];
   removedEdgeIds?: string[];
+  // Why a star asked about is not on this page (P4): a known id an overview leaves out that this reader is served. gate
+  // ranked (with its rank in the overview's order), stale or hidden (its provider is not on the map).
+  absent?: { id: string; gate: "ranked" | "stale" | "hidden"; rank?: number }[];
   sourceStates?: Record<
     string,
     { completeness: "complete" | "partial"; reason?: string }

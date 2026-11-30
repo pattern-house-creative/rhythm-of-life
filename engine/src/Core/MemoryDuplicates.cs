@@ -145,6 +145,39 @@ public sealed class DuplicateCheck(IEmbedder? model, double threshold, int windo
             [.. offered.OrderByDescending(f => f.Score).ThenBy(f => f.Id).Take(Offered)]);
     }
 
+    // The open work items of a project whose words are close to words not saved yet: an agent's filing (migration 117,
+    // docs/dev/dispatch.md, Filing what an agent finds), which is not saved while it names none of them. Scored as Find
+    // scores a save (the same words, or the live model at the threshold), at most Named, closest first. Only items that take
+    // part in the duplicate review are compared (live: not held, not marked wrong, their window open), and only open ones.
+    internal async Task<IReadOnlyList<MemoryCopy>> OpenWork(NpgsqlConnection c, Guid project, string content, CancellationToken ct)
+    {
+        var candidates = new List<(Guid Id, int Revision, string Text, bool Same)>();
+        await using (var cmd = Database.Command(c, null, """
+            SELECT m.id,m.text_revision,left(m.content,8000),
+              btrim(regexp_replace(lower(m.content),'\s+',' ','g'))=btrim(regexp_replace(lower(@content),'\s+',' ','g'))
+            FROM memories m JOIN memory_work w ON w.memory_id=m.id
+            WHERE m.project_id=@project AND w.state NOT IN ('done','cancelled') AND memory_duplicate_live(m.id)
+            ORDER BY m.created_at DESC,m.id DESC LIMIT @window
+            """, ("project", project), ("content", content), ("window", Window)))
+        await using (var r = await cmd.ExecuteReaderAsync(ct))
+            while (await r.ReadAsync(ct)) candidates.Add((r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetBoolean(3)));
+        var found = new List<MemoryCopy>();
+        var mine = Model is { } m ? Vector(m, content) : null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (var (id, revision, text, same) in candidates)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (same) { found.Add(new(id, 1)); continue; }
+            if (mine is null) continue;
+            var vector = Vectors.TryGetValue((id, revision, Model!.Id), out var known) ? known
+                : clock.Elapsed < Budget ? Of(Model!, id, revision, text) : null;
+            if (vector is null) continue;
+            var score = Score(mine, vector);
+            if (score >= Threshold) found.Add(new(id, score));
+        }
+        return [.. found.OrderByDescending(f => f.Score).ThenBy(f => f.Id).Take(Named)];
+    }
+
     // Of what a memory's flags and the offers nobody has named, each either way round, name now, those its new words no longer
     // reach (a later check of the same memory: an append, an update, a release). Each is scored as Find scores it, by its text as
     // it stands: the same words reach anything; with no model a same-words flag that no longer is the same words lapses, and any other can't be told

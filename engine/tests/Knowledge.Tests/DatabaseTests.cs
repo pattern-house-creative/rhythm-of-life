@@ -664,6 +664,43 @@ public sealed class DashboardLayoutDatabaseTests(DatabaseFixture fixture) : ICla
         return (host, state, Star("body"), Star("glucose"));
     }
 
+    [PostgresFact] public async Task A_test_fixture_can_be_deleted_by_id_and_only_the_app_changes_an_existing_mark()
+    {
+        var app = await App(); var harness = await Harness();
+        var store = new DashboardStore(fixture.Source);
+        var draft = new DashboardDraft("DEMO walks", "", "<p>DEMO</p>", [new("walks", "data", "rhythm:data:walks")], "Test fixture.",
+            [new DashboardWrite("track", "log", Log: "demo-walks", Subject: "household")]);
+        DashboardStar[] fixtureStars = [new("rhythm:data:walks", "DEMO walks")];
+        var (id, _) = await store.Save(harness, null, null, draft, fixtureStars, draft.Note, default);
+        async Task<string> Refused(Task task) => (await Assert.ThrowsAsync<PostgresException>(() => task)).SqlState;
+        Assert.False((bool)(await Get(app, id))["test"]!);
+        Assert.Equal("22023", await Refused(store.Delete(harness, id, null, default)));
+        Assert.Equal("22023", await Refused(store.Delete(harness, id, "Another title", default)));
+        Assert.Equal("22023", await Refused(store.Save(harness, id, null, draft, fixtureStars, draft.Note, default, test: true)));
+        Assert.Equal("42501", await Refused(store.SetTest(harness, id, true, default)));
+        await store.SetTest(app, id, true, default);
+        Assert.True((bool)(await Get(app, id))["test"]!);
+        await store.SetTest(app, id, false, default);
+        Assert.Equal("22023", await Refused(store.Delete(harness, id, null, default)));
+        await store.Delete(harness, id, draft.Title, default);
+
+        var (marked, _) = await store.Save(harness, null, null, draft, fixtureStars, draft.Note, default, test: true);
+        await store.Save(harness, marked, null, draft, fixtureStars, draft.Note, default);
+        await store.AllowEdits(app, marked, 2, true, default);
+        await store.Log(app, marked, 2, "track", new JsonObject { ["date"] = DateTime.UtcNow.ToString("yyyy-MM-dd"), ["note"] = "DEMO entry" }, default);
+        var listed = JsonNode.Parse(await store.List(harness, default))!.AsArray().Single(d => (Guid)d!["id"]! == marked);
+        Assert.True((bool)listed!["test"]!);
+        Assert.Equal("22023", await Refused(store.Delete(harness, marked, "Another title", default)));
+        await store.Delete(harness, marked, null, default);
+        Assert.Null(await store.Get(harness, marked, null, false, default));
+        Assert.Equal("1", await Text("SELECT count(*) FROM resources WHERE provider='log' AND metadata->>'dashboard'=@d::text", marked));
+        await using var check = fixture.Source.CreateCommand("""
+            SELECT count(*) FROM dashboard_deletions WHERE dashboard_id=@d AND title=@title AND test AND deleted_by=@p AND deleted_at IS NOT NULL
+            """);
+        check.Parameters.AddWithValue("d", marked); check.Parameters.AddWithValue("title", draft.Title); check.Parameters.AddWithValue("p", harness);
+        Assert.Equal(1L, await check.ExecuteScalarAsync());
+    }
+
     [PostgresFact] public async Task The_newest_version_is_arranged_in_place_and_nothing_else_about_it_changes()
     {
         var app = await App(); var harness = await Harness();
@@ -833,6 +870,101 @@ public sealed class DashboardLayoutDatabaseTests(DatabaseFixture fixture) : ICla
         Assert.NotNull(Input("app_dashboards")["layout"]);
         Assert.NotNull(Input("app_dashboards")["map"]);
         Assert.NotNull(Input("app_screens")["settings"]!["properties"]!["grid"]);
+        Directory.Delete(state, true);
+    }
+
+    // A launcher card's read through the app's own call (app_dashboards {id, version?, data: true, preview: true}): each
+    // feed's payload as DashboardFeeds.Preview cuts it, keeping its shape (the same members, previewOf added where rows or
+    // memories were left out) and its freshness (asOf, the newest rows, the full count), and the dashboard as the full read
+    // gives it. Only with data; nothing else moves.
+    [PostgresFact] public async Task The_app_reads_a_launcher_cards_preview_keeping_each_feeds_shape_and_freshness()
+    {
+        var config = TestSettings.Use();
+        var app = await App(); var harness = await Harness();
+        var (host, state, body, glucose) = await Stars("preview-1");
+        // 250 more fictional weight readings on Alex's body star over the last 25 days: more than a preview keeps.
+        var now = DateTimeOffset.UtcNow;
+        var readings = string.Join(",", Enumerable.Range(1, 250).Select(i =>
+            $$"""{"metric":"weight","value":{{70 + i % 7}}.{{i % 10}},"unit":"kg","observedAt":"{{now.AddHours(-2.4 * i):yyyy-MM-dd'T'HH:mm:ss'Z'}}","key":"preview-1-weight-{{i}}"}"""));
+        using (var call = JsonDocument.Parse($$"""
+            {"provider":"cgm","subject":"alex","idempotencyKey":"cgm:alex:preview-1-more","source":{"externalId":"preview-1","kind":"body-readings",
+             "title":"Fictional body readings","fetchedAt":"{{now:yyyy-MM-dd'T'HH:mm:ss'Z'}}","timezone":"Europe/London"},"measurements":[{{readings}}]}
+            """))
+            await new Ingest(fixture.Db, new Archive(Path.Combine(Path.GetTempPath(), "rhythm-test-archive")), config).Measurements("cgm", call.RootElement, default);
+        // 25 fictional memories for a memories feed, more than a preview's 20.
+        await Scoped.Mode(fixture.Source, "off");
+        var who = await MemoryLogins.Make(fixture.Source, "preview-read");
+        var memories = new MemoryStore(fixture.Source);
+        for (var i = 0; i < 25; i++)
+        {
+            var written = await memories.Create(who.Alex, new($"DEMO: garden note {i} for the preview read.", ["preview-read"]), MemoryLogins.Mcp, default);
+            if (written.Hold is not null) await memories.Release(who.App, written.Id, null, new("app"), default);
+        }
+        var where = JsonSerializer.Deserialize<MemoryWhere>("""{"tag":"preview-read"}""", DashboardDraft.Json)!;
+        var store = new DashboardStore(fixture.Source);
+        var draft = new DashboardDraft("Fictional card", "", "<p>DEMO</p>", [new("body", "data", body, By: "reading"), new("sugar", "data", glucose, By: "reading"),
+            new("notes", "memories", null!, Limit: 50, Where: where)], "First version.");
+        var (id, version) = await store.Save(harness, null, null, draft, [new(body, "Alex · Body"), new(glucose, "Alex · Glucose")], "First version.", default);
+        var services = new ServiceCollection().AddSingleton(store)
+            .AddSingleton(new DashboardFeeds(fixture.Db, host, AdapterRegistry.Empty, MemoryToolSettings.With("tools: on, work: on"))).BuildServiceProvider();
+        async Task<(int Status, JsonNode? Content)> Call(object arguments)
+        {
+            var context = new DefaultHttpContext { RequestServices = services };
+            context.Request.Method = "POST";
+            context.Request.Body = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc = "2.0", id = "p", method = "tools/call",
+                @params = new { name = "app_dashboards", arguments } }));
+            context.Response.Body = new MemoryStream();
+            await AppEndpoint.Handle(context, new Caller(app, "app", "app", null), host, new AppHealth(fixture.Db, config), AdapterRegistry.Empty);
+            var answer = JsonNode.Parse(((MemoryStream)context.Response.Body).ToArray())!;
+            var content = answer["result"]?["structuredContent"];
+            if (context.Response.StatusCode == 200) Schemas.Valid(Mcp, "app_dashboards.output.schema.json", content);
+            return (context.Response.StatusCode, content);
+        }
+        static string[] Members(JsonNode? feed) => [.. feed!.AsObject().Select(m => m.Key).Order(StringComparer.Ordinal)];
+        static JsonObject Without(JsonNode? feed, params string[] names)
+        {
+            var copy = feed!.DeepClone().AsObject();
+            foreach (var name in names) copy.Remove(name);
+            return copy;
+        }
+
+        var (status, full) = await Call(new { id, data = true });
+        var (previewStatus, preview) = await Call(new { id, version, data = true, preview = true });
+        Assert.Equal((200, 200), (status, previewStatus));
+        Assert.True(JsonNode.DeepEquals(full!["dashboard"], preview!["dashboard"]));
+        Assert.NotNull((string?)preview["asOf"]);
+        Assert.Equal(["body", "notes", "sugar"], preview["feeds"]!.AsObject().Select(f => f.Key).Order(StringComparer.Ordinal));
+        // The long series: its newest 200 readings, exactly as the full read has them, and how many there are.
+        var (bodyFull, bodyPreview) = (full["feeds"]!["body"]!, preview["feeds"]!["body"]!);
+        var rows = bodyFull["rows"]!.AsArray();
+        Assert.Equal(251, rows.Count);
+        Assert.Equal([.. Members(bodyFull).Append("previewOf").Order(StringComparer.Ordinal)], Members(bodyPreview));
+        Assert.Equal((251, 200), ((int)bodyPreview["previewOf"]!, bodyPreview["rows"]!.AsArray().Count));
+        Assert.True(JsonNode.DeepEquals(new JsonArray([.. rows.Skip(51).Select(r => r!.DeepClone())]), bodyPreview["rows"]));
+        Assert.Equal("ok", (string?)bodyPreview["status"]);
+        Assert.NotNull((string?)bodyPreview["asOf"]);
+        Assert.True(JsonNode.DeepEquals(Without(bodyFull, "rows", "asOf", "records"), Without(bodyPreview, "rows", "asOf", "records", "previewOf")));
+        // A short series is whole: the same payload.
+        Assert.True(JsonNode.DeepEquals(Without(full["feeds"]!["sugar"], "asOf"), Without(preview["feeds"]!["sugar"], "asOf")));
+        Assert.Null(preview["feeds"]!["sugar"]!["previewOf"]);
+        // Memories: the newest 20 of the 25, the full count and the same truncation, saying how many there are.
+        var (notesFull, notesPreview) = (full["feeds"]!["notes"]!, preview["feeds"]!["notes"]!);
+        Assert.Equal((25, 25, 20, 25), ((int)notesFull["count"]!, (int)notesPreview["count"]!, notesPreview["memories"]!.AsArray().Count, (int)notesPreview["previewOf"]!));
+        Assert.Equal((bool)notesFull["truncated"]!, (bool)notesPreview["truncated"]!);
+        Assert.True(JsonNode.DeepEquals(new JsonArray([.. notesFull["memories"]!.AsArray().Take(20).Select(m => m!.DeepClone())]), notesPreview["memories"]));
+        Assert.True(JsonNode.DeepEquals(Without(notesFull, "memories", "asOf"), Without(notesPreview, "memories", "asOf", "previewOf")));
+        Assert.True(preview.ToJsonString().Length < full.ToJsonString().Length);
+
+        // Only beside data, and only true.
+        Assert.Equal(400, (await Call(new { id, preview = true })).Status);
+        Assert.Equal(400, (await Call(new { id, data = true, preview = false })).Status);
+        // Nothing moved: the full read reads the same again.
+        var (_, again) = await Call(new { id, data = true });
+        foreach (var name in new[] { "body", "sugar", "notes" })
+            Assert.True(JsonNode.DeepEquals(Without(full["feeds"]![name], "asOf"), Without(again!["feeds"]![name], "asOf")), name);
+        // The listing names preview among app_dashboards' arguments: the facade asks for it only then.
+        var tools = JsonSerializer.SerializeToNode(await AppEndpoint.Tools(new AppHealth(fixture.Db, config), app, default))!.AsArray();
+        Assert.NotNull(tools.Single(t => (string?)t!["name"] == "app_dashboards")!["inputSchema"]!["properties"]!["preview"]);
         Directory.Delete(state, true);
     }
 

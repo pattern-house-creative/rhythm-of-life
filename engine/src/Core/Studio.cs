@@ -28,6 +28,20 @@ public sealed record DashboardControl(string Id, string Label, string Kind, stri
         }
         return null;
     }
+    // A value as its control takes it, from what a client sent: invoke_dashboard_action's value has no one type, so a client
+    // that sends an untyped argument as its JSON text (Claude Code does) sends a week as "3" and a date range as
+    // "{\"from\":...}". For a week control a string holding an integer becomes that number; for a date_range control a string
+    // holding a JSON object becomes the object; a tab or a filter stays a string. Anything else is left for Accepts to refuse.
+    public JsonElement Typed(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.String) return value;
+        var text = value.GetString()!;
+        if (Kind == "week" && int.TryParse(text.Trim(), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var n))
+            return JsonSerializer.SerializeToElement(n);
+        if (Kind == "date_range" && Knowledge.Mcp.ToolArguments.ObjectText(value) is { } range) return range;
+        return value;
+    }
+
     public bool Accepts(JsonElement value) => Kind switch
     {
         "tab" or "filter" => value.ValueKind == JsonValueKind.String && Options?.Contains(value.GetString()) == true,
@@ -84,8 +98,8 @@ public sealed class StudioStore(NpgsqlDataSource source, DashboardStore dashboar
         }
         // As save_dashboard: a memories feed names no star, and a draft that has one needs none (DashboardDraft.Unanchored).
         if (feeds.Unserved(draft.Feeds) is { } off) throw new ArgumentException(off);
-        var named = draft.Feeds.Where(f => f.Kind is not ("log" or "memories" or "projects")).Select(f => f.Star)
-            .Concat((draft.Writes ?? []).Where(w => w.Kind != "log").Select(w => w.Star!))
+        var named = draft.Feeds.Where(f => f.Kind is not ("log" or "memories" or "projects" or "sessions" or "team")).Select(f => f.Star)
+            .Concat((draft.Writes ?? []).Where(w => w.NamesStar()).Select(w => w.Star!))
             .Concat((layout?.Parts ?? []).Select(p => p.Focus?.Near?.Star).OfType<string>()).Distinct().ToArray();
         if (named.Length > 12 || DashboardDraft.Unanchored(draft.Feeds, named) is not null) throw new ArgumentException("A draft names 1-12 readable stars");
         if (await feeds.UnknownProjects(principal, draft.Feeds, ct) is { } unknown) throw new ArgumentException(unknown);

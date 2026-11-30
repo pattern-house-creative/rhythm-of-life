@@ -28,6 +28,9 @@ public interface IAdapter
     // adapter that forgets to say whose rows it writes fails closed. Every adapter on the engine's clock states one
     // (pinned by SyncRequestsTests).
     string? Owner => null;
+    // Whether the adapter is on when rhythm.yaml has no `adapters.<name>.enabled`: off for every vendor adapter; on for the
+    // connector host, which does nothing until a provider is installed and an account connected.
+    bool OnByDefault => false;
 }
 
 // One app-role tool an adapter adds: its tools/list entry, a strict check of its arguments (anything outside its
@@ -59,6 +62,11 @@ public interface IMeasurementSource : IAdapter
 public sealed record SourceListing(IReadOnlyList<DiscoveryRecord> Records, bool Complete)
 {
     public string? Note { get; init; }
+    // For a listing that is not Complete as a whole: the keys it did list completely, one account at a time (the connector
+    // host's connections, docs/dev/connectors.md). A record of the adapter's last pass that one of these keys covers and
+    // this listing no longer holds is reported missing; every other one is kept, so one account's failed or partial
+    // listing never removes another's records.
+    public Func<ResourceKey, bool>? CompleteFor { get; init; }
 }
 
 // What a graph source may use during a pass: the records it listed last time (to reuse work for unchanged ones),
@@ -161,9 +169,18 @@ public interface IDashboardWriter : IAdapter
     Task<WriteOutcome> Write(WriteRequest request, CancellationToken ct);
     Task Undo(UndoRequest request, CancellationToken ct);
 }
-public sealed record WriteRequest(DashboardWrite Declared, DiscoveryRecord Star, JsonElement Change);
+// Who asked, from which dashboard version: set by the core, for a writer that records its own requests (the connector host).
+public sealed record WriteRequest(DashboardWrite Declared, DiscoveryRecord Star, JsonElement Change)
+{
+    public Guid? Principal { get; init; }
+    public Guid? Dashboard { get; init; }
+    public int? Version { get; init; }
+}
 public sealed record WriteOutcome(JsonObject Target, string Summary, JsonNode? Before, JsonNode After);
-public sealed record UndoRequest(string Kind, JsonObject Target, JsonNode? Before, JsonNode After);
+public sealed record UndoRequest(string Kind, JsonObject Target, JsonNode? Before, JsonNode After)
+{
+    public Guid? Principal { get; init; }
+}
 
 // ImportSource: files an adapter copies into the catalog on its own clock (a drop folder). The scheduler calls Import
 // at start and every Interval; what it saved shows on the next map refresh as the catalog's own stars, so the adapter
@@ -220,6 +237,19 @@ public interface ITitleModel : IAdapter
     Task<string?> Title(string text, CancellationToken ct);
 }
 
+// ConnectionCheck: an adapter that reads one outside account (Drive, Garmin, Nightscout, a calendar) is a connection in
+// Sources & settings, Connections (docs/dev/connectors.md), imported once from rhythm.yaml, which stays its one writer.
+// Account is the account part of its keys (its star account). CheckConnection says whether Rhythm can reach the account
+// now, reading no content (a token check, say); null when the adapter has no such check, which reads as unchecked.
+public interface IConnectionCheck : IAdapter
+{
+    string Account { get; }
+    Task<ConnectionCheck?> CheckConnection(CancellationToken ct) => Task.FromResult<ConnectionCheck?>(null);
+}
+// ok, unauthorized (the grant is missing, expired or revoked), unreachable (the source did not answer) or error; Reason in
+// plain words for anything but ok, never a secret or the source's own words.
+public sealed record ConnectionCheck(string State, string? Reason = null);
+
 // Optional, for an adapter whose `rhythm connect <name>` needs more than the prompts in its descriptor
 // (contracts/adapters/<name>.json), such as a browser consent. The CLI writes the descriptor's settings and secrets
 // first, then calls Connect. Write new secret files only under SecretsDir, as <name>_<purpose>, mode 0600.
@@ -258,6 +288,7 @@ public static class AdapterCatalog
         () => new Drive.DriveAdapter(),
         () => new SecondBrain.SecondBrainAdapter(),
         () => new Calendar.CalendarAdapter(),
+        () => new Knowledge.Connectors.ConnectorHost(),
     ];
 }
 
@@ -304,7 +335,8 @@ public sealed partial class AdapterRegistry
         {
             var adapter = make();
             if (!RhythmConfig.AdapterPattern().IsMatch(adapter.Name)) throw new ConfigException($"adapter name {adapter.Name} is not valid");
-            if (adapter.Name == Demo.DemoAdapter.AdapterName ? config.Demo.Enabled : config.AdapterEnabled(adapter.Name)) enabled.Add(adapter);
+            if (adapter.Name == Demo.DemoAdapter.AdapterName ? config.Demo.Enabled : config.Adapter(adapter.Name).Bool("enabled", adapter.OnByDefault))
+                enabled.Add(adapter);
         }
         if (enabled.SelectMany(a => a.Providers.Keys).GroupBy(p => p).Any(g => g.Count() > 1))
             throw new ConfigException("two adapters claim the same provider id");
@@ -315,6 +347,7 @@ public sealed partial class AdapterRegistry
     public AdapterRegistry Configure(RhythmConfig config, Database db, Archive archive)
     {
         foreach (var adapter in Enabled) adapter.Configure(new(config.Adapter(adapter.Name), config, db, archive));
+        foreach (var host in Enabled.OfType<Knowledge.Connectors.ConnectorHost>()) host.Registry = this;
         _ = AppTools;
         return this;
     }
@@ -349,7 +382,18 @@ public sealed partial class AdapterRegistry
     // Whether the map shows a provider's records: the catalog's own stars, the native memories' (MemoryStars, Rhythm's
     // own records, which no adapter turns off) and every enabled graph source's. A provider whose adapter is off is not
     // shown, though its records stay in the snapshot until a rebuild retires them.
-    public bool Shows(string provider) => provider == CatalogStars.Provider || provider == MemoryStars.Provider || shown.Contains(provider);
+    // An adapter whose providers change while the engine runs (the connector host's installed providers) is asked each time.
+    public bool Shows(string provider) => provider == CatalogStars.Provider || provider == MemoryStars.Provider || shown.Contains(provider)
+        || Enabled.OfType<Knowledge.Connectors.ConnectorHost>().Any(h => h.Providers.ContainsKey(provider));
+
+    // Told after each graph source's listing in a map pass: how many current records it listed, or why it failed. The
+    // connector host keeps a built-in adapter's listing time with its connection (data age beside health). Never throws
+    // into the pass.
+    public Action<IAdapter, int?, string?>? Listed { get; set; }
+    public void Report(IAdapter adapter, int? records, string? failure)
+    {
+        try { Listed?.Invoke(adapter, records, failure); } catch (Exception) { }
+    }
 
     [GeneratedRegex("^(app|observatory)_[a-z0-9_]{1,40}$")] private static partial Regex AppToolPattern();
 }

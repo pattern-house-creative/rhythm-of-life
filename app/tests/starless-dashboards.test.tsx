@@ -210,7 +210,8 @@ it("keeps a dashboard with no links on a full sky, as a pinned star is kept", ()
     old,
   ]);
   const drawn = ambientWindow(sky);
-  expect(drawn.nodes).toHaveLength(viewLimit);
+  // In a place of its own beside the served stars' (P3).
+  expect(drawn.nodes).toHaveLength(viewLimit + 1);
   expect(drawn.nodes.map((n) => n.id)).toContain(starOf(everyBoard));
 });
 

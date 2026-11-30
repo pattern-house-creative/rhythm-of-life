@@ -1,0 +1,28 @@
+{
+  "project": { "slug": "demo-app", "name": "Demo app" },
+  "lane": {
+    "branch": "feat-x",
+    "tickets": [
+      {
+        "id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8", "title": "DEMO: add the export button", "state": "active", "waits": false,
+        "milestone": false, "dispatched": false,
+        "claim": { "label": "Outside/3f9a12c0 - Claude Code", "mine": true, "until": "2026-11-27T14:05:00Z" },
+        "ranOut": null, "check": null
+      },
+      {
+        "id": "6c2d3e4f-5061-4b72-9c83-a4b5c6d7e8f9", "title": "DEMO: fix the empty state", "state": "review", "waits": false,
+        "milestone": false, "dispatched": false, "claim": null, "ranOut": null, "check": "open"
+      },
+      {
+        "id": "7d3e4f50-6172-4c83-ad94-b5c6d7e8f90a", "title": null, "state": "ready", "waits": true,
+        "milestone": false, "dispatched": false, "claim": null, "ranOut": null, "check": null
+      }
+    ],
+    "more": 0
+  },
+  "mine": [
+    { "id": "5b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8", "title": "DEMO: add the export button", "state": "active", "branch": "feat-x", "until": "2026-11-27T14:05:00Z" }
+  ],
+  "receipts": 2,
+  "asOf": "2026-11-27T12:05:00Z"
+}

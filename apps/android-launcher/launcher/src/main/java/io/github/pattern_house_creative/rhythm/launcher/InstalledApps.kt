@@ -12,7 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-data class LaunchApp(val tile: Tile, val title: String, val icon: Bitmap, val component: ComponentName, val profile: UserHandle)
+data class LaunchApp(val tile: Tile, val title: String, val icon: Bitmap, val component: ComponentName, val profile: UserHandle, val category: Int = -1, val installedAt: Long = 0)
 
 // Drawn icons for the current style, kept while the process lives: Home redraws its app list on every return,
 // and a styled icon is worth drawing once. Any package change or a new style or size starts again.
@@ -53,7 +53,7 @@ internal fun listApps(context: Context, style: IconStyle): AppListing {
                     val target = if (profile == current) flat else "profile-$serial:$flat"
                     val label = context.packageManager.getUserBadgedLabel(info.label, profile).toString()
                     val drawn = DrawnIcons.peek(target, style, size)
-                    LaunchApp(Tile(TileKind.APP, target), label, drawn ?: placeholder, component, profile) to info.takeIf { drawn == null }
+                    LaunchApp(Tile(TileKind.APP, target), label, drawn ?: placeholder, component, profile, info.applicationInfo.category, info.firstInstallTime) to info.takeIf { drawn == null }
                 } catch (_: RuntimeException) { null } // The activity can disappear during enumeration.
             }
         } catch (_: SecurityException) { emptyList() }
@@ -124,6 +124,7 @@ internal fun observeApps(context: Context, onChange: () -> Unit): () -> Unit {
     val launcher = context.getSystemService(LauncherApps::class.java)
     val changed = { DrawnIcons.forget(); onChange() }
     val callback = object : LauncherApps.Callback() {
+        override fun onShortcutsChanged(packageName: String, shortcuts: List<android.content.pm.ShortcutInfo>, user: UserHandle) = onChange()
         override fun onPackageAdded(name: String, user: UserHandle) = changed()
         override fun onPackageRemoved(name: String, user: UserHandle) = changed()
         override fun onPackageChanged(name: String, user: UserHandle) = changed()

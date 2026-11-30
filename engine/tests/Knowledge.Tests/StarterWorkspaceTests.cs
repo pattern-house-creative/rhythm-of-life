@@ -50,9 +50,10 @@ public class StarterWorkspaceTests(DatabaseFixture fixture) : IClassFixture<Data
         Assert.Single(await Rows(people.Sam, projects, "portfolio"));
         var work = (await memories.CreateWork(people.Alex, new("Fix the shed latch", Scope: "shared", Project: "first-project"),
             "task", "ready", null, null, call, default)).Write.Id;
-        Assert.Contains(await Rows(people.Sam, agents, "teamWork"), row => (string?)row!["id"] == work.ToString());
-        var report = await memories.Create(people.Alex, new("T3 team status", ["t3-team-status"], Scope: "shared", Project: "agent-handoffs"), call, default);
-        Assert.Equal(report.Id.ToString(), (string?)(await Rows(people.Sam, agents, "teamStatus")).Single()!["id"]);
+        Assert.Contains(await Rows(people.Sam, agents, "work"), row => (string?)row!["id"] == work.ToString());
+        // Agent Team's own feed needs the connector host, which this engine has off: it says so, and the others still read.
+        var team = (await feeds.Read(people.Sam, (await boards.Feeds(people.Sam, agents, null, default))!.Value.Feeds, false, default))["feeds"]!["team"]!;
+        Assert.Equal(("unavailable", "Agent Team is off in this install (the connector host is off)."), ((string?)team["status"], (string?)team["reason"]));
         var held = await memories.ClaimWork(people.Alex, work, null, "Shed session - agent", null, call, default);
         Assert.Equal("Shed session - agent", (string?)(await Rows(people.Sam, agents, "work")).Single()!["work"]!["claim"]!["label"]);
         await memories.UpdateWork(people.Alex, work, null, "review", null, false, null, null, call, default, claim: held.Claimed!.Id);
@@ -76,10 +77,13 @@ public class StarterWorkspaceTests(DatabaseFixture fixture) : IClassFixture<Data
         await Assert.ThrowsAsync<MemoryRefused>(() => memories.CreateProject(people.Alex, new("Duplicate tree", Scope: "shared",
             ShowInProjects: true, SourceIdea: idea.Id, ExpectedIdea: idea.Revision), call, default));
         Assert.DoesNotContain(await memories.Projects(people.Alex, new(), default), p => p.Slug == "duplicate-tree");
-        var log = (await Rows(people.Sam, agents, "handoffs")).Single(row => (string?)row!["preview"] == "ACTIVITY log of coding agents")!;
-        await memories.Append(people.Alex, Guid.Parse((string)log["id"]!), "Shed session - agent | verified the latch", null, call, default);
-        await memories.Create(people.Alex, new("OPEN handoff: inspect the hinges", ["handoff"], Scope: "shared", Project: "agent-handoffs"), call, default);
-        Assert.Contains(await Rows(people.Sam, agents, "handoffs"), row => ((string)row!["preview"]!).Contains("verified the latch"));
+        // The packaged Agent Team over an existing Agents dashboard: a new version with the same id and title, once.
+        var before = (int)(await List()).Single(b => (string?)b!["id"] == agents.ToString())!["version"]!;
+        await StarterWorkspace.Install(source, config, "agents", agents.ToString(), TextWriter.Null, default);
+        await StarterWorkspace.Install(source, config, "agents", agents.ToString(), TextWriter.Null, default);
+        var after = (await List()).Single(b => (string?)b!["id"] == agents.ToString())!;
+        Assert.Equal((before + 1, "Agents"), ((int)after["version"]!, (string?)after["title"]));
+        await Assert.ThrowsAsync<ArgumentException>(() => StarterWorkspace.Install(source, config, "agents", Guid.NewGuid().ToString(), TextWriter.Null, default));
 
         var capsules = new PromptCapsules(source);
         var capsule = await capsules.Build(people.Sam, new("project", "first-project", "shared"), default);
@@ -93,5 +97,42 @@ public class StarterWorkspaceTests(DatabaseFixture fixture) : IClassFixture<Data
         Assert.DoesNotContain(await List(), b => (string?)b!["title"] == "Projects");
         await Task.WhenAll(Install("groceries"), Install("groceries"));
         Assert.NotEqual(Guid.Empty, await Find("Groceries"));
+    }
+}
+
+// The packaged starter pages as the starter saves them: Agents opts into its own launcher preview, whose marker the
+// launcher reads only at the very start of the page, so it leads, before the shared style; no other page carries it.
+[Collection(SharedStateCollection.Name)]
+public class StarterPageTests
+{
+    const string Marker = "<meta name=\"rhythm-launcher-preview\" content=\"1\">";
+
+    [Fact] public void Groceries_names_the_edit_controls_and_no_starter_points_below_the_dashboard()
+    {
+        TestSettings.Use();
+        Assert.Contains("open Dashboard settings and turn on Allow edits", StarterWorkspace.Draft("groceries").Html);
+        foreach (var page in new[] { "agents", "projects", "groceries" })
+            Assert.DoesNotContain("Allow edits below the dashboard", StarterWorkspace.Draft(page).Html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact] public void Agents_leads_with_its_launcher_preview_marker_and_the_others_have_none()
+    {
+        TestSettings.Use();
+        var agents = StarterWorkspace.Draft("agents").Html;
+        Assert.StartsWith(Marker, agents);
+        Assert.Equal(1, agents.Split(Marker).Length - 1);
+        Assert.Contains("<style>", agents[Marker.Length..][..200]);
+        foreach (var other in new[] { "projects", "groceries" })
+            Assert.DoesNotContain("rhythm-launcher-preview", StarterWorkspace.Draft(other).Html);
+        Assert.Equal((16, 5), (StarterWorkspace.AgentsVersion, StarterWorkspace.ProjectsVersion));
+    }
+
+    // The saved page has room to spare under the engine's bound on a page (Dashboards.MaxHtml): Agent Team with its Tower tab
+    // stays at or under 280,000 characters, the marker and the shared style included.
+    [Fact] public void Agents_as_saved_stays_well_under_the_page_bound()
+    {
+        TestSettings.Use();
+        var saved = StarterWorkspace.Draft("agents").Html.Length;
+        Assert.True(saved <= 280_000, $"Agent Team as saved is {saved:N0} characters; keep it at or under 280,000 (the bound is {DashboardDraft.MaxHtml:N0}).");
     }
 }

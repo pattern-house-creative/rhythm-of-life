@@ -6,6 +6,7 @@
 #   ./rhythm backup | snapshots   an encrypted backup now; the list of backups
 #   ./rhythm restore <snapshot>   put a backup back (the current database is kept, renamed)
 #   ./rhythm upgrade [<tag>] [--pull]   backup, build or pull, migrate, switch, verify; roll back on failure
+#   ./rhythm connector install <folder>  install or upgrade a connector provider (connector list: what is installed)
 #   ./rhythm <anything else>      runs inside the engine image: connect, disconnect, doctor, token, check-config, ...
 #
 # init records COMPOSE_PROJECT_NAME and RHYTHM_VERSION in deploy/compose/.env, so every later command acts on this
@@ -163,6 +164,33 @@ case "$command" in
     echo "Upgraded to $new. The images before it are tagged $old-previous."
     pins || true ;;
   connect|disconnect) cli "$command" "$@" && if [ $# -gt 0 ]; then apply; fi ;;
-  help|-h|--help) sed -n '3,10s/^# \{0,1\}//p' rhythm; cli help ;;
+  # An installed connector provider (docs/dev/connectors.md): its manifest checked, its host token made once, its own compose
+  # project started on this install's internal network, then registered once its descriptor is checked. The engine is not
+  # rebuilt or restarted. Running it again with a new version in connector.json upgrades the provider in place.
+  connector)
+    case "${1:-}" in
+      install|upgrade)
+        if [ $# -ne 2 ] || [ ! -f "$2/connector.json" ]; then echo "Usage: ./rhythm connector install <folder holding connector.json>" >&2; exit 2; fi
+        # An absolute path Docker reads: Git Bash's pwd -W gives C:/..., everywhere else pwd.
+        folder=$(cd "$2" && { pwd -W 2>/dev/null || pwd; })
+        here=$({ pwd -W 2>/dev/null || pwd; })
+        manifest=$(cli connector manifest < "$folder/connector.json")
+        id=; version=; service=; port=; compose=
+        # KEY=value lines whose values the engine checked against plain patterns: read, never evaluated.
+        while IFS='=' read -r key value; do
+          case "$key" in id) id=$value ;; version) version=$value ;; service) service=$value ;; port) port=$value ;; compose) compose=$value ;; esac
+        done <<MANIFEST
+$manifest
+MANIFEST
+        if [ -z "$id" ] || [ ! -f "$folder/$compose" ]; then echo "connector.json names no compose file in $folder" >&2; exit 1; fi
+        cli connector token "$id"
+        p=$(project); p=${p:-rhythm}
+        RHYTHM_CONNECTOR_HOST_TOKEN_FILE="$here/deploy/compose/secrets/adapters/connector-${id}_host_token" CONNECTOR_VERSION="$version" \
+          RHYTHM_INTERNAL_NETWORK="${p}_internal" RHYTHM_EGRESS_NETWORK="${p}_egress" \
+          docker compose -p "rhythm-connector-$id" -f "$folder/$compose" up -d --build --wait
+        cli connector register "$id" --service "$service" --port "$port" --version "$version" ;;
+      *) cli connector "$@" ;;
+    esac ;;
+  help|-h|--help) sed -n '3,11s/^# \{0,1\}//p' rhythm; cli help ;;
   *) cli "$command" "$@" ;;
 esac

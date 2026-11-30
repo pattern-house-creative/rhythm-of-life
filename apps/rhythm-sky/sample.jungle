@@ -1,0 +1,5 @@
+# For the simulator. Keep synthetic readings out of the normal build.
+project.manifest = manifest.xml
+base.sourcePath = source;tests;../connect-iq/shared;../connect-iq/glucose
+base.resourcePath = resources;../connect-iq/resources
+base.excludeAnnotations = live

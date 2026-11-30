@@ -1,5 +1,6 @@
 import { ArrowDownRight, ArrowUpRight, ChevronRight } from "lucide-react";
-import { hasMeasurement, observationLabel } from "../health";
+import { hasMeasurement, observedWhen } from "../health";
+import { When } from "../When";
 import { weeklyWorkouts } from "../model";
 import type { ObservatoryData } from "../model";
 import { activityName, workoutDistance } from "../activity";
@@ -79,9 +80,15 @@ export function TrainingPart({
                 ]
                   .filter(Boolean)
                   .join(" · ") || "recorded activity"}
-            {!blocked &&
-              latestWorkout &&
-              ` · ${observationLabel(latestWorkout.provenance)}`}
+            {!blocked && latestWorkout && (
+              <>
+                {" · "}
+                <When
+                  verb="started"
+                  {...observedWhen(latestWorkout.provenance)}
+                />
+              </>
+            )}
           </span>
         </div>
         <div
@@ -107,9 +114,14 @@ export function TrainingPart({
           ))}
         </div>
         <p className="quiet-copy">
-          {blocked
-            ? "Steps unavailable"
-            : `${hasMeasurement(data.steps) ? (data.steps.value?.toLocaleString() ?? "Unavailable") : "Unavailable"} ${data.steps.provenance.demo ? "sample " : ""}steps · ${observationLabel(data.steps.provenance)}`}
+          {blocked ? (
+            "Steps unavailable"
+          ) : (
+            <>
+              {`${hasMeasurement(data.steps) ? (data.steps.value?.toLocaleString() ?? "Unavailable") : "Unavailable"} ${data.steps.provenance.demo ? "sample " : ""}steps · `}
+              <When verb="observed" {...observedWhen(data.steps.provenance)} />
+            </>
+          )}
         </p>
         <div className="tile-footer">
           <span>

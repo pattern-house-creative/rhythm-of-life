@@ -1,8 +1,11 @@
 {
   "title": "Projects",
-  "description": "Work, milestones and the ideas inbox.",
+  "description": "Work, milestones, the tickets agents filed, the ideas inbox, Good to go, Close, each ticket's status menu, notes and Grill it, and each project's dispatch rules.",
   "feeds": [
-    { "name": "portfolio", "kind": "projects" },
+    {
+      "name": "portfolio",
+      "kind": "projects"
+    },
     {
       "name": "work",
       "kind": "memories",
@@ -16,7 +19,10 @@
       "name": "projectGuides",
       "kind": "memories",
       "where": {
-        "tag": ["project-overview", "portfolio-project"],
+        "tag": [
+          "project-overview",
+          "portfolio-project"
+        ],
         "work": false
       },
       "limit": 200
@@ -47,5 +53,38 @@
       "limit": 200
     }
   ],
-  "note": "Installed from the Rhythm starter templates, version 1."
+  "note": "Installed from Rhythm starter version 5. The tickets agents filed, listed on their own with Good to go and Drop.",
+  "writes": [
+    {
+      "name": "setDispatch",
+      "kind": "log",
+      "log": "t3-work-dispatch",
+      "subject": "household"
+    },
+    {
+      "name": "rules",
+      "kind": "team",
+      "verb": "rules"
+    },
+    {
+      "name": "close",
+      "kind": "team",
+      "verb": "close"
+    },
+    {
+      "name": "status",
+      "kind": "team",
+      "verb": "status"
+    },
+    {
+      "name": "note",
+      "kind": "team",
+      "verb": "note"
+    },
+    {
+      "name": "grill",
+      "kind": "team",
+      "verb": "grill"
+    }
+  ]
 }

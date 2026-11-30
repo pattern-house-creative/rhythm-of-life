@@ -16,7 +16,7 @@ The default starter workspace enables work tracking, memory tools, and capsule r
 | `memory.share: on`, with `memory.tools: on` | `share`: move one memory between its owner's private scope and Family, or take it back; only while `memory.scopes` is on |
 | `memory.capsules: on` | `get_prompt_capsule`: a scope's "start here" context from the memories put into its slots |
 | `memory.capsuleWrites: on`, with `memory.tools: on` and `memory.capsules: on` | `set_capsule`: put one memory into a capsule slot, or take it out. Off, a slot is a person's step |
-| `memory.work: on`, with `memory.tools: on` | `create_work`, `list_work`, `update_work`, `claim_work` and `release_work`, and `link`'s `depends_on` between two work items, so `list_work` says which are blocked: a project's backlog, kept as memories. A work item is a memory with a type (task, bug, feature or improvement), a state (backlog, ready, active, review, done or cancelled) and maybe a priority, so recall, links, history and the map treat it as any memory; it is never a personal task on the open loops, and never a digest's source |
+| `memory.work: on`, with `memory.tools: on` | `create_work`, `list_work`, `update_work`, `claim_work`, `release_work`, `verify_grant` and `report_work`, and `link`'s `depends_on` between two work items, so `list_work` says which are blocked: a project's backlog, kept as memories. A work item is a memory with a type (task, bug, feature or improvement), a state (backlog, ready, active, review, done or cancelled) and maybe a priority, so recall, links, history and the map treat it as any memory; it is never a personal task on the open loops, and never a digest's source |
 | `engine.recall: on` | `recall`: words and meaning in one ranked list, memories included; with `memory.tools: on` too, its `as_of` answers what was true at an earlier time, in the words of then, with what was believed then and marked wrong since listed under the answer |
 
 Without `engine.recall`, `list_recent` and `get` still work, and the client finds memories by time, tag and project
@@ -58,13 +58,21 @@ same setting): releasing a hold, several at once from the review queue, putting 
   Before a session starts on an item it claims it with `claim_work`, which answers a claim id only that session
   holds: for 2 hours, renewed with that id while it works, only that id moves the item's state, and another session
   is refused and told who holds it until when. Every session of a household uses one login, so the id, not the
-  label, is what tells sessions apart. `release_work` lets a claim go; finishing the item ends it; a person can
-  release any claim from the app.
+  label, is what tells sessions apart. `release_work` lets a claim go (an item still active goes back to ready);
+  finishing the item ends it; a person can release any claim from the app.
+  Approved project work is in the **work layer** ([../docs/dev/work-layer.md](../docs/dev/work-layer.md)): its
+  status moves by evidence, not by `update_work`, which refuses an AI client's change of its state (`evidence`).
+  The client reports with `report_work` under its live claim (receipts, a check a person must run, and a closing
+  report that moves the ticket to review), and the lead's verification, made under a later claim, makes
+  it done where the project's rules let its lead ship; a merge report closes the lane and verifies nothing. Nothing is written on the ticket as a line.
+  A client that needs the person's answer asks in its own conversation and ends its turn; inside T3 the question
+  shows under Agent Team's Needs you, and the answer goes back to that thread.
   An install may add checks of its own to these writes, such as a household trigger that guards which session may
   pick up a ticket. A check that refuses answers `refused` in its own words, and nothing is changed: the client
-  should do what it says instead of retrying, since only `unavailable` means the store did not answer. A pickup
-  guard of this kind refuses a claim on an item that still names an assignee, the claiming session's own included:
-  clear it with `update_work` (`clear: ["assignee"]` and the revision read), then claim again.
+  should do what it says instead of retrying, since only `unavailable` means the store did not answer. Dispatch's claim
+  check is one: a claim labelled `T3 dispatch/<approval>/<you> - <target>` names its branch, and is refused when the
+  approval is not in force, when another worker has the ticket in progress, or when the ticket's require pin does not
+  allow the named target (code `pinned`).
 
 ## The instructions
 
@@ -198,29 +206,48 @@ You have a memory in Rhythm of Life, reached through its MCP tools. Use it like 
     reason on the item when it affects acceptance or someone following up would otherwise need to settle it again.
     Bring consequential choices about privacy, security, significant cost, destructive actions or major product or
     architecture trade-offs to the person. Group outstanding questions and give a recommended default for each.
+    Ask them in your own conversation, with your question tool when you have one, and end your turn there: the
+    answer comes back to you. Never leave a question on a work item, in a report or in a memory for someone to find.
     Follow the project's approval rules for merging, deploying and publishing. Routine discretion grants no release
     permissions. Move an item as the work moves with update_work(id: ..., state: ...): active when
     you start, review when it waits for the person, and done or cancelled with summary: ... saying in a sentence or
-    two what was done or why it was dropped. Say only what is true: done means done. A project's own roadmap file
+    two what was done or why it was dropped. Say only what is true: done means done. Approved project work moves
+    by evidence instead: claim_work makes it active, release_work puts it back to ready, and report_work records
+    what you did and found, where a closing report hands it over for review and its lead's verification makes it
+    done; there update_work refuses a change of state (evidence), and no report lines go on tickets. Never name a model
+    in a dispatch decision: Rhythm picks each thread's model from the owner's pool, and a ticket's model pin (model:... or
+    model-require:...) is the owner's to change once the work is approved. A project's own roadmap file
     stays its plan; its work items are the single pieces of it. When one item cannot start until another is done,
     link(source_id: ..., target_id: ..., type: "depends_on") from the item that waits to the one it waits on: list_work
     then says blocked, and names what it waits on, until that one is done or cancelled. list_work(project: ...,
     state: "open", blocked: false, claimed: false) lists what can start now. Before you start on an item, call
-    claim_work(id: ..., label: "<session title> - <agent>") and keep the claim_id it answers: pass it to update_work as
+    claim_work(id: ..., label: "<session title> - <agent>") and keep the claim_id it answers: pass it to update_work or report_work as
     you move the item, renew it with claim_work(id: ..., claim_id: ...) while you work, and if you stop before it is done,
     release_work(id: ..., claim_id: ...). An item another session holds (claimed) is not yours to move: pick another.
+    A session outside T3 claims with the label its work hook's brief gives and closes its work with report_work kind
+    closing; the owner checks it.
     A refusal coded refused is a check the install added, in its own words: do what it says instead of retrying, since
     only unavailable means the store did not answer. One may refuse a claim on an item that still names an assignee,
     yours included: clear it with update_work(id: ..., clear: ["assignee"], expected_revision: ...), then claim again.
     A step of a project's roadmap that takes several pieces is a milestone: a work item of its own (a feature) that
     depends_on each piece, so it stays blocked until every piece is done or cancelled, and list_work's dependencies
     say how many pieces are done. When you finish its last piece, move the milestone to review for the person.
+    As the orchestrator or a lead that Rhythm's dispatch started, file a problem you hit yourself while working with
+    dispatch_handoff op file (project, work_type, and content with its evidence: what happened, where and when; a
+    lead also names lead), never an idea or a nice-to-have. Rhythm keeps it in Backlog, marked agent-filed. When the
+    answer names close open tickets, nothing is filed: append your evidence to the one that is the same problem, or
+    file again with differs naming each of them and why yours is different. A project holds at most 3 agent-filed
+    tickets that are not bugs and that no person has reviewed. At that limit nothing is filed and the answer names
+    them: add your finding to one of them only when it is the same problem, else to your report_work receipt, never to
+    an unrelated ticket. An agent-filed bug in a project whose lead may merge and deploy without asking is approved on
+    its own and goes to that project's lead together with every other one waiting. A worker tells its lead instead of filing. A ticket the
+    person asks you to file is the person's own: create_work, with no agent-filed tag.
 11. Read the agent-handoffs project capsule when it exists. Find the log by its agent-activity-log tag or its
     opening line, ACTIVITY log of coding agents. For verified shared work append the session, agent, result and work
     item. Keep private work in its original scope. Give shared handoffs the handoff tag, start them with OPEN and
     name the next step. Read each handoff in full and check it against the current project and the person's request.
     Keep ideas in project-ideas or tag them project-idea until the owner wants to promote them. Ask the owner
-    before enabling automatic work pickup.
+    before turning on automatic dispatch.
 ```
 
 ## Related

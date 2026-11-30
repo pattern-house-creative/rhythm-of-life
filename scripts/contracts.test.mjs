@@ -12,11 +12,11 @@ const read = (folder, name) => JSON.parse(readFileSync(new URL(name, folder), "u
 const folder = (url) => decodeURIComponent(url.pathname.replace(/^\/([A-Za-z]:)/, "$1"));
 
 // Each fixture and the schema it is an example of: <tool>[.<form>].example.json goes with
-// <tool>.input.schema.json for ingest arguments and a capture's request bodies, and <tool>.output.schema.json for app
-// results and a capture's answer.
+// <tool>.input.schema.json for ingest arguments and a capture's or a work hook's request bodies, and <tool>.output.schema.json
+// for app results and a capture's or a work hook's answer.
 const schemaOf = (name) => {
   const tool = name.split(".")[0];
-  return tool.startsWith("ingest_") || tool === "capture_request" || tool === "capture_webhook" ? `${tool}.input.schema.json` : `${tool}.output.schema.json`;
+  return tool.startsWith("ingest_") || tool === "capture_request" || tool === "capture_webhook" || tool === "work_hook_request" ? `${tool}.input.schema.json` : `${tool}.output.schema.json`;
 };
 
 test("every contract schema uses only the keywords the checkers know", () => {
@@ -62,7 +62,7 @@ test("every fixture is valid against its schema", () => {
 test("every app tool the facade reads has an output schema and a fixture", () => {
   for (const tool of ["app_latest_glucose", "app_recent_glucose", "app_graph", "app_insights", "app_dashboards", "app_request_refresh",
     "app_garmin_summary", "app_request_garmin_sync", "app_upload_document", "app_screens", "app_status", "app_viewer",
-    "app_sync", "app_memories"]) {
+    "app_sync", "app_memories", "app_connectors"]) {
     assert.ok(readdirSync(mcp).includes(`${tool}.output.schema.json`), tool);
     assert.ok(readdirSync(fixtures).some((n) => n.startsWith(`${tool}.`)), tool);
   }
@@ -346,7 +346,7 @@ test("the memory tools' answers never carry a held memory's words and never offe
   // project, a history change of a held state with a preview, a trash row offering delete forever, a refusal with a code
   // the contract doesn't name, and a get answering both a memory and a version are all refused.
   const tools = ["remember", "append", "update", "get", "list_recent", "set_status", "forget", "undo", "history", "list_projects", "list_teams",
-    "get_prompt_capsule", "share", "set_capsule", "create_work", "list_work", "update_work", "claim_work", "release_work", "supersede", "list_stale", "still_true", "digest_sources", "save_digest", "digest", "cite", "revalidate",
+    "get_prompt_capsule", "share", "set_capsule", "create_work", "list_work", "update_work", "claim_work", "release_work", "verify_grant", "report_work", "supersede", "list_stale", "still_true", "digest_sources", "save_digest", "digest", "cite", "revalidate",
     "list_loops", "resolve_loop", "list_decisions", "record_outcome", "decision_calibration", "list_due", "resolve_due", "list_duplicates",
     "list_insight_candidates", "resolve_insight_candidate", "list_insight_stream", "review_insight", "insight_history",
     "list_standing", "stop_standing", "list_contradictions", "propose_contradiction", "brief", "resolve"];

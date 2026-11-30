@@ -129,6 +129,7 @@ public static partial class DoctorCommand
         // From the database itself, whether or not the engine answers: a recorded mode that does not match rhythm.yaml
         // is just what stops the engine's start, so the stack is then down while Postgres still runs.
         if (config is not null) await Scopes(report, config, database, ct);
+        if (config is not null) await Connections(report, deploy, config, database, mounts is null, ct);
         o.WriteLine(report.Failures == 0 ? "No problems found." : $"{report.Failures} problem{(report.Failures == 1 ? "" : "s")} found.");
         return report.Failures == 0 ? 0 : 1;
     }
@@ -301,7 +302,7 @@ public static partial class DoctorCommand
         { report.Note("the engine reports no model states: it is older than this command (./rhythm upgrade)"); return; }
         static string? Text(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         if (Text(root, "version") is { } version && root.TryGetProperty("schema", out var schema) && schema.ValueKind == JsonValueKind.Number)
-            report.Ok($"engine {version}, schema {schema.GetRawText()}");
+            report.Ok($"engine {version}{(Text(root, "build") is { } build ? $" (build {build})" : "")}, schema {schema.GetRawText()}");
         foreach (var model in models.EnumerateArray().Where(m => m.ValueKind == JsonValueKind.Object))
         {
             var (job, role, name, state) = (Text(model, "job"), Text(model, "role"), Text(model, "name"), Text(model, "state"));
@@ -350,6 +351,41 @@ public static partial class DoctorCommand
             if (state == "on" && index.ValueKind == JsonValueKind.Object && Text(index, "pausedUntil") is not null)
                 report.Note($"{label}'s index job is paused: a sweep embedded nothing (./rhythm logs engine)");
         }
+    }
+
+    // Connections (docs/dev/connectors.md), as Sources & settings shows them: each installed provider's host token, then each
+    // live connection's health apart from its data's age. A key that no longer works, a provider that refuses this host or
+    // speaks another protocol fails; a provider that did not answer, an unchecked or ingest-only connection is a note.
+    static async Task Connections(Report report, DeployFolder deploy, RhythmConfig config, Func<NpgsqlDataSource>? database, bool host, CancellationToken ct)
+    {
+        NpgsqlDataSource? owned = null;
+        try
+        {
+            var source = database?.Invoke()
+                ?? (owned = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(Engine.EngineConnection()) { Timeout = 5 }.ConnectionString));
+            var overview = await Knowledge.Connectors.ConnectorStatus.Overview(source, config, null, ct);
+            foreach (var c in overview["connectors"]!.AsArray().OfType<System.Text.Json.Nodes.JsonObject>().Where(c => (string)c["origin"]! == "installed"))
+            {
+                var id = (string)c["id"]!;
+                if (host && !File.Exists(deploy.AdapterSecret($"connector-{id}", "host_token")))
+                    report.Fail($"connector {id}: its host token is missing: ./rhythm connector install <its folder> makes it");
+                else if (c["compatible"]?.GetValue<bool>() == false) report.Fail($"connector {id} {c["version"]} speaks a protocol this engine does not");
+                else report.Ok($"connector {id} {c["version"]} is installed (protocol {c["protocol"]})");
+            }
+            foreach (var c in overview["connections"]!.AsArray().OfType<System.Text.Json.Nodes.JsonObject>())
+            {
+                var line = $"connection {c["connector"]} \"{c["label"]}\": {Knowledge.Cli.ConnectorCommand.Line(c)}";
+                switch ((string)c["health"]!["state"]!)
+                {
+                    case "ok": report.Ok(line); break;
+                    case "unauthorized" or "incompatible" or "error" when (string)c["mode"]! != "paused": report.Fail(line); break;
+                    default: report.Note(line); break;
+                }
+            }
+        }
+        catch (Exception e) when (e is NpgsqlException or ConfigException or TimeoutException or System.Net.Sockets.SocketException or InvalidOperationException)
+        { report.Skip("the database is not reachable from here: connection checks skipped"); }
+        finally { if (owned is not null) await owned.DisposeAsync(); }
     }
 
     sealed class Report(TextWriter o)

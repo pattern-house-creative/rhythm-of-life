@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Team, version 9</title>
+<style>
+  :root { --bg:#f4f7fa; --bg2:#e7eef4; --ink:#14202b; --soft:#5a6b78; --line:rgba(30,60,80,.16); --glass:rgba(255,255,255,.75);
+    --mint:#1f8f74; --mintbg:rgba(31,143,116,.12); --run:#1f9f7e; --wait:#b57a12; --stuck:#c2415a; --idle:#8797a3; --limit:#2f84a8;
+    --sun1:#fff3cf; --sun2:#f6b04f; --orbit:rgba(40,90,120,.25); --panel:#ffffff; --btnink:#ffffff; --sky1:#dcebf5; --sky2:#f6efe2; }
+  :root[data-theme="dark"] { --bg:#0b1828; --bg2:#14203b; --ink:#eef4f3; --soft:#9fb4ba; --line:rgba(143,169,183,.22); --glass:rgba(24,40,52,.6);
+    --mint:#a4daca; --mintbg:rgba(164,218,202,.14); --run:#75d8b9; --wait:#e0b56a; --stuck:#e08a97; --idle:#8fa9b7; --limit:#9ccfe0;
+    --sun1:#fff6dd; --sun2:#f3b768; --orbit:rgba(156,198,214,.22); --panel:rgba(16,30,42,.8); --btnink:#0b1015; --sky1:#10263c; --sky2:#173b4e; }
+  @media (prefers-color-scheme: dark) { :root[data-theme="auto"] { --bg:#0b1828; --bg2:#14203b; --ink:#eef4f3; --soft:#9fb4ba; --line:rgba(143,169,183,.22);
+    --glass:rgba(24,40,52,.6); --mint:#a4daca; --mintbg:rgba(164,218,202,.14); --run:#75d8b9; --wait:#e0b56a; --stuck:#e08a97; --idle:#8fa9b7; --limit:#9ccfe0;
+    --sun1:#fff6dd; --sun2:#f3b768; --orbit:rgba(156,198,214,.22); --panel:rgba(16,30,42,.8); --btnink:#0b1015; --sky1:#10263c; --sky2:#173b4e; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .bar { position: sticky; top: 0; z-index: 9; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 16px;
+    background: #22313c; color: #eef4f3; font-size: 12.5px; }
+  .bar b { font-weight: 650; }
+  .bar .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(255,255,255,.12); }
+  .bar .seg button { border: 0; background: none; color: #d8e4e8; padding: 3px 10px; border-radius: 999px; font: inherit; cursor: pointer; min-height: 28px; }
+  .bar .seg button[aria-pressed="true"] { background: #eef4f3; color: #14202b; }
+  .stage { padding: 16px; display: flex; justify-content: center; }
+  .device { width: 100%; max-width: 1180px; transition: max-width .2s; }
+  .device.phone { max-width: 390px; }
+  .page { background: linear-gradient(160deg, var(--sky1), var(--bg) 55%, var(--sky2)); border: 1px solid var(--line); border-radius: 18px; padding: 16px; min-height: 80vh; }
+  .device.phone .page { padding: 10px; border-radius: 24px; }
+  h1 { margin: 0; font-size: 22px; } h2 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--soft); margin: 18px 0 4px; font-weight: 650; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .crumbs { font-size: 13px; color: var(--soft); display: flex; gap: 4px; flex-wrap: wrap; }
+  .crumbs button { background: none; border: 0; padding: 0; color: var(--mint); text-decoration: underline; font: inherit; cursor: pointer; min-height: 0; }
+  .status { display: flex; gap: 8px; align-items: center; font-size: 12.5px; flex-wrap: wrap; }
+  .status b { font-weight: 700; }
+  button, select, input, textarea { font: inherit; color: var(--ink); }
+  .pill { min-height: 32px; padding: 4px 14px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); cursor: pointer; font-size: 12.5px; }
+  .pill.primary { background: var(--mint); border-color: var(--mint); color: var(--btnink); font-weight: 650; }
+  .pill:disabled { opacity: .45; cursor: default; }
+  .link { background: none; border: 0; padding: 0; color: var(--mint); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; font-size: 12.5px; }
+  select, input[type=text], input[type=time], textarea { min-height: 32px; padding: 4px 12px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); font-size: 12.5px; }
+  textarea { border-radius: 12px; width: 100%; min-height: 64px; }
+  .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); margin: 12px 0; max-width: 100%; overflow-x: auto; }
+  .tabs button { border: 0; background: none; min-height: 32px; padding: 3px 12px; border-radius: 999px; color: var(--soft); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
+  .tabs button[aria-selected="true"] { background: var(--mintbg); color: var(--ink); }
+  .badge { font-size: 11px; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--line); text-align: center; line-height: 17px; }
+  .badge.hot { background: var(--wait); color: #14110a; }
+  .pane[hidden] { display: none; }
+  .note { font-size: 12.5px; color: var(--soft); margin: 4px 0; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; flex: none; }
+  .run { background: var(--run); } .wait { background: var(--wait); } .stuck { background: var(--stuck); } .idle { background: var(--idle); } .limit { background: var(--limit); }
+  .hollow { background: transparent; border: 2px solid var(--idle); }
+  .rows { list-style: none; margin: 0; padding: 0; }
+  .rows li { display: flex; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+  .rows li:last-child { border-bottom: 0; }
+  .rows .q { flex: 1; min-width: 0; } .rows .q small { display: block; color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
+  .rows .state { font-size: 12px; color: var(--soft); white-space: nowrap; }
+  .indent { padding-left: 22px !important; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin: 10px 0; }
+  .card .t { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; } .card small { display: block; color: var(--soft); font-size: 12px; }
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 8px 0; }
+  .opt { text-align: start; padding: 9px 12px; border-radius: 12px; background: var(--glass); border: 1px solid var(--line); cursor: pointer; display: flex; gap: 8px; align-items: flex-start; }
+  .opt[aria-checked="true"] { border-color: var(--mint); box-shadow: 0 0 0 1px var(--mint) inset; background: var(--mintbg); }
+  .opt .box { width: 16px; height: 16px; border: 1.5px solid var(--soft); border-radius: 50%; flex: none; margin-top: 2px; }
+  .opt.multi .box { border-radius: 4px; }
+  .opt[aria-checked="true"] .box { background: var(--mint); border-color: var(--mint); }
+  .opt .why { display: block; font-size: 12px; color: var(--soft); }
+  .part { border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 10px; }
+  .part h3 { margin: 0; font-size: 13.5px; font-weight: 650; }
+  .acts { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .chip { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--soft); white-space: nowrap; }
+  .chip.warn { color: var(--wait); border-color: var(--wait); } .chip.bad { color: var(--stuck); border-color: var(--stuck); } .chip.good { color: var(--run); border-color: var(--run); }
+  .chip.lim { color: var(--limit); border-color: var(--limit); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; font-size: 13px; margin: 6px 0; } .kv span:nth-child(odd) { color: var(--soft); }
+  .sky { width: 100%; display: block; }
+  .sky text { fill: var(--ink); font-size: 12px; text-anchor: middle; font-family: system-ui, sans-serif; }
+  .sky text.sub { fill: var(--soft); font-size: 10.5px; }
+  .sky .hit { cursor: pointer; }
+  .seg2 { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line); flex-wrap: wrap; }
+  .seg2 button { border: 0; background: none; padding: 3px 10px; border-radius: 999px; color: var(--soft); cursor: pointer; min-height: 28px; font-size: 12.5px; }
+  .seg2 button[aria-pressed="true"] { background: var(--mintbg); color: var(--ink); }
+  .tl { list-style: none; margin: 0; padding: 0; } .tl li { display: grid; grid-template-columns: 52px 14px 1fr; gap: 6px; font-size: 13px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+  .tl time { color: var(--soft); font: 11.5px ui-monospace, monospace; padding-top: 2px; }
+  .pool li { flex-wrap: wrap; }
+  .pool .ord { width: 22px; text-align: center; color: var(--soft); font-weight: 700; }
+  /* The target's name keeps the whole first line beside its number; its controls sit on the line below. */
+  .pool .q { flex: 1 1 calc(100% - 40px); }
+  .pool .ctl, .pool .state.ro { margin-left: 32px; }
+  .pool .ctl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .sq { min-width: 32px; min-height: 32px; padding: 0; border-radius: 10px; }
+  .grid2 { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; } .device.phone .grid2, .grid2.one { grid-template-columns: 1fr; }
+  @media (max-width: 700px) { .grid2 { grid-template-columns: 1fr; } }
+  .toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: #20303b; color: #eef4f3; border-radius: 999px; padding: 8px 16px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100vw - 32px); }
+  .toast.show { opacity: 1; }
+  .ro { display: none; } body.locked .ro { display: block; } body.locked .ed { display: none !important; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+  .switch i { width: 38px; height: 22px; border-radius: 999px; background: var(--line); position: relative; display: inline-block; }
+  .switch i::after { content: ""; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: var(--panel); top: 3px; left: 3px; border: 1px solid var(--line); transition: left .15s; }
+  .switch[aria-checked="true"] i { background: var(--mint); } .switch[aria-checked="true"] i::after { left: 19px; }
+</style>
+</head>
+<body>
+<div class="bar" role="toolbar" aria-label="How this picture is shown">
+  <span><b>Agent Team, version 9</b> · A picture with invented data. Nothing here is sent anywhere.</span>
+  <span>Theme <span class="seg" id="theme"><button data-v="auto" aria-pressed="true">Auto</button><button data-v="light" aria-pressed="false">Light</button><button data-v="dark" aria-pressed="false">Dark</button></span></span>
+  <span>Width <span class="seg" id="width"><button data-v="desktop" aria-pressed="true">Desktop</button><button data-v="phone" aria-pressed="false">Phone</button></span></span>
+  <span>Changing settings from this page <span class="seg" id="lock"><button data-v="on" aria-pressed="true">Allowed</button><button data-v="off" aria-pressed="false">Not allowed</button></span></span>
+</div>
+<div class="stage"><div class="device" id="device"><div class="page">
+
+  <div class="top">
+    <div><h1>Agent Team</h1><div class="crumbs" id="crumbs"></div></div>
+    <div class="status"><span class="dot run"></span><b>4</b> running · <b>5</b> need you · <b>1</b> at a limit · <b>2</b> to pick up
+      <button class="pill" data-say="Dispatch paused: running work continues, nothing new starts">⏸ Pause dispatch</button></div>
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="sky" aria-selected="true">Sky</button>
+    <button role="tab" data-tab="needs" aria-selected="false">Needs you <span class="badge hot">5</span></button>
+    <button role="tab" data-tab="pick" aria-selected="false">Pick up <span class="badge">2</span></button>
+    <button role="tab" data-tab="models" aria-selected="false">Models <span class="badge hot">1</span></button>
+  </div>
+
+  <!-- ================= SKY ================= -->
+  <section class="pane" id="pane-sky">
+    <svg class="sky" viewBox="0 0 900 330" role="img" aria-label="The team as a solar system">
+      <defs>
+        <radialGradient id="sun"><stop offset="0" stop-color="var(--sun1)"/><stop offset=".45" stop-color="var(--sun2)" stop-opacity=".55"/><stop offset="1" stop-color="var(--sun2)" stop-opacity="0"/></radialGradient>
+      </defs>
+      <ellipse cx="450" cy="165" rx="150" ry="62" fill="none" stroke="var(--orbit)"/>
+      <ellipse cx="450" cy="165" rx="260" ry="108" fill="none" stroke="var(--orbit)"/>
+      <ellipse cx="450" cy="165" rx="400" ry="150" fill="none" stroke="var(--orbit)" stroke-dasharray="2 6"/>
+      <circle cx="450" cy="165" r="58" fill="url(#sun)"/><circle cx="450" cy="165" r="10" fill="var(--sun1)"/>
+      <text x="450" y="16">Orchestrator</text><text x="450" y="30" class="sub">dispatch · 3 leads · on steady</text>
+      <!-- demo-app -->
+      <g class="hit" data-view="project"><circle cx="318" cy="198" r="24" fill="var(--wait)" opacity=".25"/><circle cx="318" cy="198" r="6" fill="var(--ink)"/>
+        <circle cx="290" cy="186" r="6" fill="none" stroke="var(--wait)" stroke-width="2.5"/><circle cx="290" cy="186" r="3.6" fill="var(--wait)"/>
+        <circle cx="342" cy="214" r="3" fill="var(--run)"/><circle cx="330" cy="176" r="3" fill="var(--run)"/>
+        <text x="318" y="236">Demo app</text><text x="318" y="249" class="sub">3 agents · needs you</text></g>
+      <!-- demo-site -->
+      <g class="hit" data-view="project2"><circle cx="690" cy="120" r="22" fill="var(--run)" opacity=".22"/><circle cx="690" cy="120" r="6" fill="var(--ink)"/>
+        <circle cx="667" cy="110" r="6" fill="none" stroke="var(--run)" stroke-width="2.5"/><circle cx="667" cy="110" r="3.6" fill="var(--run)"/>
+        <text x="690" y="156">Demo site</text><text x="690" y="169" class="sub">1 agent · running</text></g>
+      <!-- field-notes -->
+      <g><circle cx="560" cy="221" r="20" fill="var(--idle)" opacity=".2"/><circle cx="560" cy="221" r="5" fill="var(--ink)"/>
+        <text x="560" y="255">Field notes</text><text x="560" y="268" class="sub">idle · 2 Ready</text></g>
+      <!-- outer ring -->
+      <g class="hit" data-view="outside"><circle cx="86" cy="140" r="16" fill="var(--idle)" opacity=".2"/><circle cx="86" cy="140" r="4" fill="none" stroke="var(--soft)" stroke-dasharray="2 2"/>
+        <circle cx="64" cy="128" r="4" fill="none" stroke="var(--run)" stroke-width="2"/><circle cx="104" cy="152" r="4" fill="none" stroke="var(--stuck)" stroke-width="2"/>
+        <text x="86" y="176">Outside T3</text><text x="86" y="189" class="sub">2 branches · 1 claim ran out</text></g>
+      <g><circle cx="808" cy="250" r="16" fill="var(--idle)" opacity=".2"/><circle cx="808" cy="250" r="4" fill="none" stroke="var(--soft)" stroke-dasharray="2 2"/>
+        <text x="808" y="284">🔒 Personal</text><text x="808" y="297" class="sub">1 session</text></g>
+    </svg>
+    <p class="note" style="text-align:center">Larger moon with a ring: a project lead. Amber: needs you. Red: stuck. Blue: out of usage. Dashed: outside T3, read-only.</p>
+
+    <div class="seg2" id="views" aria-label="Show">
+      <button data-view="all" aria-pressed="true">Everything</button><button data-view="project" aria-pressed="false">Demo app</button>
+      <button data-view="agent" aria-pressed="false">An agent</button><button data-view="outside" aria-pressed="false">Outside T3</button><button data-view="lane" aria-pressed="false">A branch outside T3</button>
+    </div>
+
+    <div class="grid2">
+    <div>
+    <!-- level 0 -->
+    <div class="view" id="v-all">
+      <h2>Projects</h2>
+      <ul class="rows">
+        <li><span class="dot wait"></span><div class="q">Demo app<small>3 agents · 2 tickets wait behind its project lead's question</small></div><span class="state">needs you</span></li>
+        <li><span class="dot run"></span><div class="q">Demo site<small>1 agent</small></div><span class="state">running</span></li>
+        <li><span class="dot idle"></span><div class="q">Field notes<small>idle · 2 Ready</small></div><span class="state">idle</span></li>
+        <li><span class="dot hollow"></span><div class="q">Outside T3<small>2 branches · 1 claim ran out</small></div><span class="state">read-only</span></li>
+      </ul>
+      <p class="note">Done this week: 7 tickets.</p>
+    </div>
+
+    <!-- level 1: a project -->
+    <div class="view" id="v-project" hidden>
+      <h2>Demo app · leads</h2>
+      <p class="note"><span class="dot wait"></span><button class="link" data-tab-go="needs">3 need you</button> · 2 tickets wait behind the project lead's question to you</p>
+      <ul class="rows">
+        <li><span class="dot wait"></span><div class="q"><b>Project lead</b> · Checkout flow<small>alpha · Model One · xhigh · asking you a question for 14 min</small></div><span class="state">needs you</span></li>
+        <li class="indent"><span class="dot run"></span><div class="q">Lead · Search index<small>answers to the project lead · beta · Model Two · moved to spare while beta is out</small></div><span class="state">running</span></li>
+        <li class="indent"><span class="dot run"></span><div class="q">Worker · Fix cart totals<small>works for the project lead · branch fix-cart-totals · claim until 16:40</small></div><span class="state">running</span></li>
+      </ul>
+      <h2>Conflicts</h2>
+      <ul class="rows">
+        <li><span class="dot wait"></span><div class="q">Search index and Checkout flow both want migration 112<small>raised by Lead · Search index · with the project lead · 9 min</small></div><span class="state">open</span></li>
+        <li><span class="dot idle"></span><div class="q">Order of merges for the cart and the search<small>settled by the project lead · 2 leads told · yesterday</small></div><span class="state">settled</span></li>
+        <li><span class="dot idle"></span><div class="q">Shared style file with Demo site<small>across projects · settled by the orchestrator · Tue</small></div><span class="state">settled</span></li>
+      </ul>
+      <p class="note">The project lead settles a conflict inside its project; the orchestrator settles one across projects.</p>
+      <h2>Waiting</h2>
+      <ul class="rows">
+        <li><span class="dot wait"></span><div class="q">Saved carts survive a sign-out<small>approved 25 min ago · waits behind the project lead's question to you</small></div></li>
+        <li><span class="dot limit"></span><div class="q">Faster search suggestions<small>pinned to beta only · waits for a model until 15:20 CET</small></div></li>
+      </ul>
+      <h2>Rules</h2>
+      <ul class="rows">
+        <li><div class="q">Lead may merge and deploy without asking<small class="ro">Changing these from a page is off for this T3. On the engine's host: rhythm dispatch configure --page-settings on</small></div>
+          <span class="switch ed" role="switch" aria-checked="false" tabindex="0" data-say="demo-app: its lead may now merge and deploy without asking"><i></i><span>Off</span></span><span class="state ro">Off</span></li>
+        <li><div class="q">Its leads run on</div>
+          <select class="ed" aria-label="Lead pin"><option>the pool's order</option><option>alpha (falls back)</option><option>beta (falls back)</option><option>beta only (waits)</option></select><span class="state ro">the pool's order</span></li>
+        <li><div class="q">Approved in advance<small>set on the engine's host</small></div><span class="state">bug, task</span></li>
+        <li><div class="q">Permission for its leads<small>set on the engine's host</small></div><span class="state">auto</span></li>
+      </ul>
+      <h2>Dispatch pipeline</h2>
+      <ul class="rows">
+        <li><div class="q">Ready · 1<small>Faster search suggestions</small></div></li>
+        <li><div class="q">Active · 2<small>Fix cart totals</small></div></li>
+        <li><div class="q">Review · 2<small>Search index rebuild</small></div></li>
+        <li><div class="q">Done this week · 4<small>Receipt e-mails</small></div></li>
+      </ul>
+      <p class="note">End or appoint a lead on the engine's host: rhythm dispatch end, rhythm dispatch appoint.</p>
+    </div>
+
+    <!-- level 2: an agent -->
+    <div class="view" id="v-agent" hidden>
+      <h2>Worker · Demo app · running</h2>
+      <div class="card"><div class="t">Fix cart totals</div><small>Works for the project lead (Checkout flow)</small>
+        <div class="kv"><span>Ticket</span><span>Active · claim until 16:40</span><span>Model</span><span>alpha · Model One · xhigh</span>
+          <span>Permissions</span><span>auto</span><span>Running</span><span>38 min</span><span>Branch</span><span>fix-cart-totals</span></div>
+        <div class="acts"><input type="text" placeholder="Message this worker…" aria-label="Message" style="flex:1;min-width:150px"><button class="pill primary" data-say="Message queued">Send</button></div>
+        <div class="acts"><button class="link" data-say="Interrupted the current run">Interrupt</button><button class="link" data-say="Opens the thread in T3">Open in T3 ↗</button>
+          <select aria-label="Switch model"><option>Switch model…</option><option>alpha · Model One · xhigh</option><option>beta · Model Two · xhigh · out until 15:20</option>
+            <option>spare · Model One · xhigh · reserve</option><option>steady · Model Three · high</option></select></div>
+        <p class="note">Switch model lists your targets by name, so two accounts on the same model read apart. A model you choose stays until this thread next runs out of usage.</p>
+      </div>
+    </div>
+
+    <!-- level 1: outside -->
+    <div class="view" id="v-outside" hidden>
+      <h2>Outside T3 · read-only</h2>
+      <ul class="rows">
+        <li><span class="dot run"></span><div class="q"><b>feat-offline-cache</b> · Demo app<small>Outside/3f9a12c0 - Claude Code · 2 tickets · 3 receipts · last 14:02</small></div><span class="state">working</span></li>
+        <li class="indent"><div class="q">Cache pages for offline use<small>Active · claimed until 16:05</small></div></li>
+        <li class="indent"><div class="q">Offline banner wording<small>Review · <span class="chip warn">waiting for your check</span></small></div></li>
+        <li><span class="dot stuck"></span><div class="q"><b>fix-typos</b> · Demo site<small>Outside/9c1e77d2 - Codex · 1 ticket · 1 receipt · last 11:40</small></div><span class="state">stuck</span></li>
+        <li class="indent"><div class="q">Fix typos on the About page<small><span class="chip bad">its claim ran out at 13:10 with the ticket Active</span> · a session on this branch can claim it again</small></div></li>
+      </ul>
+      <p class="note">Rhythm sees these through the claims they hold and the receipts they leave. It can't message or stop them.</p>
+    </div>
+
+    <!-- level 2: a lane -->
+    <div class="view" id="v-lane" hidden>
+      <h2>feat-offline-cache · outside T3 · read-only</h2>
+      <div class="card"><div class="t">Branch feat-offline-cache, Demo app</div>
+        <div class="kv"><span>Session</span><span>Outside/3f9a12c0 - Claude Code</span><span>Tickets</span><span>2 (1 Active, 1 in Review)</span><span>Receipts</span><span>3 · last 14:02</span>
+          <span>Controls</span><span>None. Rhythm can't reach a session outside T3.</span></div>
+        <h2>Your check of this branch</h2>
+        <ul class="tl">
+          <li><time>14:02</time><span class="dot wait"></span><span>Waiting for you to check the work on feat-offline-cache · Offline banner wording</span></li>
+          <li><time>11:20</time><span class="dot stuck"></span><span>You marked it as not working · Offline banner wording</span></li>
+          <li><time>10:55</time><span class="dot wait"></span><span>Closing report on feat-offline-cache · waiting for your check</span></li>
+        </ul>
+        <div class="acts"><button class="link" data-tab-go="needs">Go to the check under Needs you</button></div>
+      </div>
+    </div>
+    </div>
+
+    <div>
+      <div class="top"><h2 style="margin-top:18px">Timeline</h2>
+        <div class="seg2"><button aria-pressed="true">All</button><button aria-pressed="false">Dispatch</button><button aria-pressed="false">Activity</button><button aria-pressed="false">Hand-offs</button></div></div>
+      <ul class="tl">
+        <li><time>14:12</time><span class="dot wait"></span><span><span style="color:var(--soft)">Rhythm · </span>Raised a conflict · Search index</span></li>
+        <li><time>14:05</time><span class="dot limit"></span><span><span style="color:var(--soft)">Rhythm · </span>Stopped on a usage limit on beta · continued on spare</span></li>
+        <li><time>14:02</time><span class="dot idle"></span><span><span style="color:var(--soft)">Claude Code · </span>Receipt on feat-offline-cache · Cache pages for offline use</span></li>
+        <li><time>13:58</time><span class="dot wait"></span><span><span style="color:var(--soft)">Rhythm · </span>Waiting for the owner to merge and deploy on feat-search-index</span></li>
+        <li><time>13:10</time><span class="dot stuck"></span><span><span style="color:var(--soft)">Codex · </span>Claim ran out with the ticket Active on fix-typos · Fix typos on the About page</span></li>
+        <li><time>12:44</time><span class="dot run"></span><span><span style="color:var(--soft)">Rhythm · </span>Appointed project lead · Demo site</span></li>
+      </ul>
+      <button class="link">Show more (34)</button>
+    </div>
+    </div>
+  </section>
+
+  <!-- ================= NEEDS YOU ================= -->
+  <section class="pane" id="pane-needs" hidden>
+    <div class="card">
+      <div class="t">Demo app: three things before the checkout release</div>
+      <small>Checkout flow · Project lead · waiting 14 min · <b>2 tickets wait behind this question</b></small>
+      <div class="part"><h3>Test account</h3><small>Which payment test account should the checks use?</small>
+        <div class="options" role="radiogroup">
+          <button class="opt" role="radio" aria-checked="true"><span class="box"></span><span>Sandbox A (Recommended)<span class="why">The one the last release used</span></span></button>
+          <button class="opt" role="radio" aria-checked="false"><span class="box"></span><span>Sandbox B<span class="why">Has the new card types</span></span></button>
+        </div></div>
+      <div class="part"><h3>Browsers</h3><small>Which browsers must pass before release? Choose any.</small>
+        <div class="options" role="group">
+          <button class="opt multi" role="checkbox" aria-checked="true"><span class="box"></span><span>Chrome</span></button>
+          <button class="opt multi" role="checkbox" aria-checked="true"><span class="box"></span><span>Firefox</span></button>
+          <button class="opt multi" role="checkbox" aria-checked="false"><span class="box"></span><span>Safari</span></button>
+        </div></div>
+      <div class="part"><h3>Anything else</h3><small>Anything you want checked before it ships? Answer in your own words.</small>
+        <textarea aria-label="Your answer">Check the receipt e-mail on a phone too.</textarea></div>
+      <div class="acts"><button class="pill primary" data-say="Answering all three parts… Undo">Confirm all three</button><button class="link" data-say="Opens the thread in T3">Open in T3 ↗</button><button class="link">Open the ticket</button></div>
+    </div>
+
+    <div class="card">
+      <div class="t">Demo app: Merge and deploy branch feat-search-index, then mark this completed.</div>
+      <small>Search index rebuild · household · This project's lead may not merge and deploy without asking.</small>
+      <small>Afterward · The tickets verified in this lane become Done.</small>
+      <div class="acts"><button class="pill primary" data-say="Recording “Completed”… Undo">Mark completed</button><button class="pill" data-say="Recording “Didn't work”… Undo">Didn't work</button><button class="link">Open the ticket</button></div>
+    </div>
+
+    <div class="card">
+      <div class="t">Demo app: Check the work on branch feat-offline-cache, merge it if that is still to do, then mark this completed.</div>
+      <small>Offline banner wording · A session outside T3 (Outside/3f9a12c0 - Claude Code) finished it. Outside work has no lead, so you check it.</small>
+      <small>Afterward · The tickets its closing report names become Done.</small>
+      <div class="acts"><button class="pill primary" data-say="Recording “Completed”… Undo">Mark completed</button><button class="pill" data-say="Recording “Didn't work”… Undo">Didn't work</button><button class="link">Open the ticket</button></div>
+    </div>
+
+    <ul class="rows">
+      <li><div class="q">Field notes: Add a sitemap<small>Ready · waiting for your approval on Projects</small></div><button class="link">Ticket</button><button class="pill primary" data-say="Opens the Projects board">Approve</button></li>
+      <li><div class="q">Personal: Plan the spring trip<small>Personal session · T3 holds a request Rhythm can't answer here (1)</small></div><button class="link">Show on the sky</button><button class="pill primary" data-say="Opens the thread in T3">Open in T3 ↗</button></li>
+    </ul>
+    <p class="note">An answer waits five seconds with Undo before it is sent. A permission request is answered in T3.</p>
+  </section>
+
+  <!-- ================= PICK UP ================= -->
+  <section class="pane" id="pane-pick" hidden>
+    <ul class="rows">
+      <li><div class="q">Notes on the garden plan<small>Notebook - Claude Code · 10:40</small></div><button class="link">Copy</button><button class="link">Done</button><button class="pill primary">Continue in T3</button></li>
+      <li><div class="q">🔒 Reading list for the course<small>Desk - Codex · Mon</small></div><button class="link">Copy</button><button class="link">Done</button><button class="pill primary">Continue in T3</button></li>
+      <li style="opacity:.6"><div class="q">Budget sheet clean-up<small>Picked up by you · copied · Sun</small></div><button class="link">Done</button></li>
+    </ul>
+    <p class="note">Conversations that aren't tickets. Continue one with an agent; it's marked picked up so no other session takes it.</p>
+  </section>
+
+  <!-- ================= MODELS ================= -->
+  <section class="pane" id="pane-models" hidden>
+    <div class="grid2">
+      <div>
+        <h2>Your model pool, in order</h2>
+        <p class="note">Rhythm takes the first target with usage left. A reserve is used only when every other target is out. A pin on a ticket or a project goes first.</p>
+        <ul class="rows pool">
+          <li><span class="ord">1</span><div class="q"><b>alpha</b> · Account A · Model One<small><span class="chip good">has usage</span></small></div>
+            <span class="ctl ed"><button class="pill sq" aria-label="Move up" disabled>↑</button><button class="pill sq" aria-label="Move down">↓</button>
+              <select aria-label="Effort"><option>xhigh</option><option>high</option><option>medium</option></select><button class="link">Reserve</button><button class="link">Remove</button></span><span class="state ro">xhigh</span></li>
+          <li><span class="ord">2</span><div class="q"><b>beta</b> · Account C · Model Two<small><span class="chip lim">out until 15:20 CET · T3 said</span></small></div>
+            <span class="ctl ed"><button class="pill sq" aria-label="Move up">↑</button><button class="pill sq" aria-label="Move down">↓</button>
+              <select aria-label="Effort"><option>xhigh</option><option>high</option></select><button class="link">Reserve</button><button class="link">Remove</button></span><span class="state ro">xhigh</span></li>
+          <li><span class="ord">3</span><div class="q"><b>spare</b> · Account B · Model One<small><span class="chip">reserve: used only when the others are out</span> <span class="chip good">has usage</span></small></div>
+            <span class="ctl ed"><button class="pill sq" aria-label="Move up">↑</button><button class="pill sq" aria-label="Move down" disabled>↓</button>
+              <select aria-label="Effort"><option>xhigh</option><option>high</option></select><button class="link">Not reserve</button><button class="link">Remove</button></span><span class="state ro">xhigh</span></li>
+          <li><span class="ord">·</span><div class="q"><b>steady</b> · Account A · Model Three<small><span class="chip">pin only: used when something is pinned to it</span> <span class="chip good">has usage</span></small></div>
+            <span class="ctl ed"><select aria-label="Effort"><option>high</option><option>xhigh</option></select><button class="link">Remove</button></span><span class="state ro">high</span></li>
+        </ul>
+        <div class="acts ed">
+          <span>The orchestrator runs on</span><select aria-label="Orchestrator pin"><option>steady</option><option>alpha</option><option>the pool's order</option></select>
+        </div>
+        <div class="acts ed">
+          <select aria-label="Add a target"><option>Add a target…</option><option>Account C · Model Four</option><option>Account B · Model Three</option></select>
+          <button class="pill primary" data-say="Pool saved: 4 targets, spare kept for last">Save the pool</button>
+        </div>
+        <div class="ro card"><small>Changing these from a page is off for this T3. On the engine's host: rhythm dispatch configure --page-settings on, or rhythm dispatch pool set &lt; pool.json</small></div>
+      </div>
+      <div>
+        <h2>Usage limits</h2>
+        <ul class="rows">
+          <li><span class="dot limit"></span><div class="q">beta<small>out until 15:20 CET · T3 said</small></div><button class="pill" data-say="beta's limit cleared">Clear</button></li>
+          <li><span class="dot limit"></span><div class="q">Account C · every model<small>out until 15:20 CET · from its error words</small></div><button class="pill" data-say="Account C's limit cleared">Clear</button></li>
+        </ul>
+        <div class="acts"><span>Mark</span><select aria-label="Target"><option>alpha</option><option>spare</option><option>steady</option></select><span>out until</span><input type="time" value="18:00" aria-label="Until"><button class="pill" data-say="alpha marked out until 18:00 CET">Mark</button></div>
+        <p class="note">When every model is out, work waits and this page shows until when. Nothing else alerts you.</p>
+        <h2>Recent moves</h2>
+        <ul class="tl">
+          <li><time>14:05</time><span class="dot limit"></span><span>Search index: stopped on a usage limit on beta · continued on spare</span></li>
+          <li><time>09:12</time><span class="dot run"></span><span>Orchestrator set to steady</span></li>
+          <li><time>Tue</time><span class="dot idle"></span><span>Fix cart totals: switched by hand to alpha · stays until it next runs out</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+</div></div></div>
+<div class="toast" id="toast" role="status"></div>
+<script>
+  const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  function seg(id, fn) { $$(`#${id} button`).forEach((b) => b.addEventListener("click", () => { $$(`#${id} button`).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); fn(b.dataset.v); })); }
+  seg("theme", (v) => document.documentElement.dataset.theme = v);
+  seg("width", (v) => $("#device").classList.toggle("phone", v === "phone"));
+  seg("lock", (v) => document.body.classList.toggle("locked", v === "off"));
+  let hide;
+  function say(t) { const b = $("#toast"); b.textContent = t + " (picture only)"; b.classList.add("show"); clearTimeout(hide); hide = setTimeout(() => b.classList.remove("show"), 2600); }
+  document.addEventListener("click", (e) => { const t = e.target.closest("[data-say]"); if (t) say(t.dataset.say); });
+  function tab(k) { $$(".tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === k))); $$(".pane").forEach((p) => p.hidden = p.id !== `pane-${k}`); }
+  $$(".tabs button").forEach((b) => b.addEventListener("click", () => tab(b.dataset.tab)));
+  document.addEventListener("click", (e) => { const t = e.target.closest("[data-tab-go]"); if (t) tab(t.dataset.tabGo); });
+  const crumbs = { all: ["Everything"], project: ["Everything", "Demo app"], agent: ["Everything", "Demo app", "Worker: Fix cart totals"],
+    outside: ["Everything", "Outside T3"], lane: ["Everything", "Outside T3", "feat-offline-cache"] };
+  function view(v) {
+    if (v === "project2") v = "project";
+    $$(".view").forEach((x) => x.hidden = x.id !== `v-${v}`);
+    $$("#views button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === v)));
+    const c = $("#crumbs"); c.replaceChildren();
+    const parents = { all: [], project: ["all"], agent: ["all", "project"], outside: ["all"], lane: ["all", "outside"] }[v];
+    crumbs[v].forEach((w, i, a) => { if (i) c.append(" › "); const el = document.createElement(i < a.length - 1 ? "button" : "span"); el.textContent = w; if (i < a.length - 1) el.onclick = () => view(parents[i]); c.append(el); });
+  }
+  $$("#views button").forEach((b) => b.addEventListener("click", () => view(b.dataset.view)));
+  $$(".sky .hit").forEach((g) => g.addEventListener("click", () => view(g.dataset.view)));
+  $$(".opt").forEach((o) => o.addEventListener("click", () => {
+    if (o.getAttribute("role") === "radio") $$(".opt", o.parentElement).forEach((x) => x.setAttribute("aria-checked", String(x === o)));
+    else o.setAttribute("aria-checked", String(o.getAttribute("aria-checked") !== "true"));
+  }));
+  $$(".switch").forEach((s) => s.addEventListener("click", () => { const on = s.getAttribute("aria-checked") !== "true"; s.setAttribute("aria-checked", String(on)); s.querySelector("span").textContent = on ? "On" : "Off"; }));
+  view("all");
+</script>
+</body>
+</html>

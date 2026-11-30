@@ -216,6 +216,7 @@ describe.each(["phone", "desktop"] as const)("story 14 on a %s", (size) => {
     render(<DashboardView id={id} session={session} onOpenStar={() => {}} />);
     await screen.findByTitle(`${dashboard.title} dashboard`);
     const p = await framePage(before);
+    fireEvent.click(screen.getByRole("button", { name: "Dashboard settings" }));
     const allow = screen.getByRole("switch", { name: "Allow edits" });
     await act(async () => fireEvent.click(allow));
     await waitFor(() => expect(allow).toHaveAttribute("aria-checked", "true"));

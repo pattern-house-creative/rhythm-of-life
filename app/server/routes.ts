@@ -12,10 +12,21 @@ import { handleDocumentFile } from "./documentFile.js";
 import { handleStatus } from "./status.js";
 import { handleSync } from "./sync.js";
 import { handleMemories } from "./memories.js";
+import { handleConnections } from "./connections.js";
 import { maxMemoryBody } from "../src/memories.js";
 import { catalogProvider, settings } from "./config.js";
 import { answerRejected, engineMode } from "./engine.js";
 import { withViewerSessions } from "./viewer.js";
+import { handleWatchDaily } from "./watchDaily.js";
+import { handleWatchGlucose, handleWatchGlucoseNow } from "./watchGlucose.js";
+import { handleWatchTraining } from "./watchTraining.js";
+
+const watchHandlers: Record<string, (request: Request) => Promise<Response>> = {
+  "/api/watch/glucose": request => handleWatchGlucose(request),
+  "/api/watch/glucose-now": request => handleWatchGlucoseNow(request),
+  "/api/watch/daily": request => handleWatchDaily(request),
+  "/api/watch/training": request => handleWatchTraining(request),
+};
 
 // The app's own /api routes: web-standard Request-to-Response handlers, run by the Node
 // server (server/node.ts), by Vite in development (server/devApi.ts) and by a hosted front end
@@ -108,26 +119,40 @@ export async function handleGraphRefresh(request: Request) {
   return json(await requestRebuild(request));
 }
 
-// /api/status, /api/sync and /api/memories from one hosted function, app/api/sources.ts
-// (deploy/vercel/): Vercel Hobby deploys at most twelve functions, so vercel.json rewrites each
-// path to it, naming the route (?route=status, ?route=sync or ?route=memories). Which one is the
-// path the browser asked for when the function sees it, else the route the rewrite named; any
-// other is 404. The Node server and Vite route each path to its own handler and never come here.
+// /api/status, /api/sync, /api/memories and /api/connections from one hosted function,
+// app/api/sources.ts (deploy/vercel/): Vercel Hobby deploys at most twelve functions, so
+// vercel.json rewrites each path to it, naming the route (?route=status, ?route=sync,
+// ?route=memories or ?route=connections). Which one is the path the browser asked for when the
+// function sees it, else the route the rewrite named; any other is 404. The Node server and Vite
+// route each path to its own handler and never come here.
 export async function handleSources(request: Request) {
   const url = new URL(request.url);
+  if (Object.hasOwn(watchHandlers, url.pathname)) return watchHandlers[url.pathname](request);
+  const rewritten = "/api/" + url.searchParams.get("route");
+  if (url.pathname === "/api/sources" && Object.hasOwn(watchHandlers, rewritten)) {
+    if (url.searchParams.size !== 1) return json({}, 400);
+    url.pathname = rewritten;
+    url.search = "";
+    return watchHandlers[rewritten](new Request(url, {
+      method: request.method, headers: request.headers, signal: request.signal,
+    }));
+  }
   const route =
     url.pathname === "/api/status" ||
     url.pathname === "/api/sync" ||
-    url.pathname === "/api/memories"
+    url.pathname === "/api/memories" ||
+    url.pathname === "/api/connections"
       ? url.pathname.slice("/api/".length)
       : url.searchParams.get("route");
   if (route === "status") return handleStatus(request);
   if (route === "sync") return handleSync(request);
   if (route === "memories") return handleMemories(request);
+  if (route === "connections") return handleConnections(request);
   return json({ error: "Not found" }, 404);
 }
 
 const handlers: Record<string, (request: Request) => Promise<Response>> = {
+  ...watchHandlers,
   "/api/instance": handleInstance,
   "/api/health": handleHealth,
   "/api/observatory": handleObservatory,
@@ -144,6 +169,8 @@ const handlers: Record<string, (request: Request) => Promise<Response>> = {
   "/api/sync": (request) => handleSync(request),
   // The Memories view (SB-P3-12), only while the engine's memory.tools is on: GET whether, POST one op.
   "/api/memories": (request) => handleMemories(request),
+  // Connections in Sources & settings (docs/dev/connectors.md): the list (GET) and one change to a connection (POST).
+  "/api/connections": (request) => handleConnections(request),
 };
 
 // The route table: the handlers above, and /api/viewer. Only while app.viewers is on (which this

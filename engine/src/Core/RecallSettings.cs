@@ -59,7 +59,7 @@ public static class RecallServing
         // The hops follow made links only with the memory tools on (SB-P4-02).
         options = options with { MadeLinks = MemorySettings.ToolsOn(config) };
         var db = services.GetRequiredService<Database>();
-        var log = Log(config, options, db.Source);
+        var log = Mcp.ReadOnlyHarness.Active(services) ? null : Log(config, options, db.Source);
         if (services.GetService<RecallFactory>() is { } factory) return factory(options, log);
         var embeddings = services.GetRequiredService<Embeddings>();
         var serving = PassageSources.For(EmbeddingSettings.From(config), services.GetRequiredService<AdapterRegistry>().Enabled, true);

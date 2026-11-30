@@ -23,6 +23,7 @@ export const allAppTools: AppTool[] = [
   "app_screens",
   "app_status",
   "app_sync",
+  "app_connectors",
 ];
 // Built at runtime, so no file holds a token-shaped value.
 export const appToken = ["fictional", "app", "token"].join("-");

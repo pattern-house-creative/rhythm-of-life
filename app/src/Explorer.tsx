@@ -45,11 +45,13 @@ import {
   isProjectStar,
   primaryGroup,
   viewLimit,
+  skyLimit,
   linkLabel,
   replacedBy,
   replacements,
   workLabel,
   workOf,
+  offSkyReason,
 } from "./graphView";
 import { Constellation } from "./Constellation";
 import { useMapPartShown } from "./parts/mapParts";
@@ -65,19 +67,28 @@ import {
   memoryText,
   neighborhood,
   noteLinks,
+  readable as servedStar,
   safeSourceUrl,
   starSource,
   tracePath,
 } from "./knowledge";
 import type { GraphEdge, GraphNode } from "./knowledge";
-import { drawsOn, isDashboardStar } from "./dashboards";
+import type { GraphSession } from "./liveGraph";
+import {
+  dashboardOf,
+  dashboardStar as boardStar,
+  drawsOn,
+  isDashboardStar,
+  markLeadsTo,
+} from "./dashboards";
+import type { DashboardSummary } from "./dashboards";
 import { Markdown } from "./markdown";
 import { originalPath, uploadAccept, uploadable } from "./documents";
 import type { DocumentOriginal } from "./documents";
 import DocumentView from "./DocumentView";
 import { ShowOn } from "./ShowOn";
 import type { ShowOnScreens } from "./ShowOn";
-import { DashboardActions } from "./DashboardActions";
+import { DashboardSizeButton } from "./DashboardActions";
 import MemoryView, {
   nativeMemoryId,
   nativeProjectId,
@@ -194,6 +205,50 @@ function RecallList({
       )}
     </section>
   );
+}
+// Search beyond the sky: the sky holds a bounded part of the map (the
+// engine's overview, about 300 stars, and what was opened since), so a search also asks the
+// engine's own, which reaches every star this person can read, a moment after the words stop
+// changing. The engine accepts 1–200 characters.
+const beyondPause = 300;
+const beyondLongest = 200;
+// One page of the engine's search (app_graph search: titles, then overviews, exact titles first,
+// over every star the reader is served, RelationshipEngine.Searched), the stars the app may show.
+// A read the app's server could not answer comes back empty with its issue
+// (server/relationshipGraph.ts), so that is a failure here, never "nothing found".
+async function searchPage(
+  session: GraphSession,
+  words: string,
+  cursors: Record<string, string | null> | undefined,
+  signal: AbortSignal,
+) {
+  const result = await session.retrieve("search", words, cursors, signal);
+  const nodes = result.nodes.filter(servedStar);
+  if (!nodes.length && result.issues.length) throw new Error("Unanswered");
+  return { nodes, cursors: result.cursors };
+}
+const morePages = (cursors: Record<string, string | null>) =>
+  Object.values(cursors).some(Boolean);
+// Closest first, as the engine's search orders them: the title itself, then a title that starts
+// with the words, then one that holds them, then the rest (a match in its overview), each group in
+// the order given. Without words, the order given.
+function closest<N extends { title: string }>(nodes: N[], words: string): N[] {
+  const wanted = words.trim().toLowerCase();
+  if (!wanted) return nodes;
+  const rank = (n: N) => {
+    const title = n.title.trim().toLowerCase();
+    return title === wanted
+      ? 0
+      : title.startsWith(wanted)
+        ? 1
+        : title.includes(wanted)
+          ? 2
+          : 3;
+  };
+  return nodes
+    .map((n, i) => ({ n, i, r: rank(n) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.n);
 }
 // A link's type on screen: its plain words only while the engine serves the
 // memories (SB-P4-11), so an install with every setting off reads as before.
@@ -325,6 +380,9 @@ export default function Explorer({
   onOpenOriginal,
   automaticLinks = true,
   workItems = true,
+  dashboards,
+  keepStar,
+  keepDashboard,
 }: {
   knowledge: KnowledgeController;
   selected: string | null;
@@ -377,6 +435,14 @@ export default function Explorer({
   automaticLinks?: boolean;
   // Whether the sky draws work items' stars ("Work items on the sky", Sources & settings).
   workItems?: boolean;
+  // Every saved dashboard (App.tsx useDashboards), so a search finds one the sky does not show:
+  // the sky has one only beside a star it reads (withDashboards). And keeping on the sky, until
+  // Home, a star or a dashboard a search found off it, once it is opened (App.tsx keptStar and
+  // keptDashboard), so a refresh that brings back only the overview leaves it there. Without
+  // keepDashboard a dashboard off the sky is not listed, since it could not be opened.
+  dashboards?: DashboardSummary[];
+  keepStar?: (id: string) => void;
+  keepDashboard?: (id: string) => void;
 }) {
   const { page, accept, session } = knowledge;
   // The Memories view (SB-P3-13, MemoryView.tsx): only while the engine serves it (its memory.tools on). It opens where
@@ -402,6 +468,8 @@ export default function Explorer({
   // On phones the details sheet rests low over the sky and can be pulled up.
   const [sheet, setSheet] = useState<Sheet>("peek");
   const [searchOpen, setSearchOpen] = useState(false);
+  // DashboardView mounts the gear beside the host navigation.
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
   const searchInput = useRef<HTMLInputElement>(null),
     searchToggle = useRef<HTMLButtonElement>(null),
     readerHeading = useRef<HTMLHeadingElement>(null);
@@ -485,14 +553,126 @@ export default function Explorer({
   );
   // A source is the provider a star's records came from: CSV readings and added documents
   // filter as CSV and Documents, though the engine keeps their stars.
+  // Closest titles first, so a search that names a star lists it first.
   const filtered = useMemo(
     () =>
-      (filterNodes(page.nodes, query, "all", type) as GraphNode[]).filter(
-        (n) => source === "all" || starSource(n) === source,
+      closest(
+        (filterNodes(page.nodes, query.trim(), "all", type) as GraphNode[]).filter(
+          (n) => source === "all" || starSource(n) === source,
+        ),
+        query,
       ),
     [page.nodes, query, source, type],
   );
   const filteredView = Boolean(query || source !== "all" || type !== "all");
+  // The search beyond the sky (beyondPause above): the engine's answer for the words shown, a page
+  // at a time, kept here and never drawn. Its stars the sky does not hold, and the saved dashboards
+  // it does not show, are listed apart (`elsewhere`), under the same source and type filters, and
+  // join the sky only once one is opened (openFound).
+  const asked = query.trim();
+  const [beyond, setBeyond] = useState<{
+    session: GraphSession;
+    query: string;
+    state: "searching" | "ready" | "failed";
+    nodes: GraphNode[];
+    cursors: Record<string, string | null>;
+  } | null>(null);
+  const beyondMore = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (!session || !asked || asked.length > beyondLongest) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      beyondMore.current?.abort();
+      const searching = { session, query: asked, state: "searching" as const };
+      // A refresh keeps the current list in place until its replacement arrives.
+      setBeyond((now) =>
+        now?.session === session && now.query === asked
+          ? { ...now, ...searching }
+          : { ...searching, nodes: [], cursors: {} },
+      );
+      searchPage(session, asked, undefined, controller.signal).then(
+        (found) => {
+          if (!controller.signal.aborted)
+            setBeyond({ session, query: asked, state: "ready", ...found });
+        },
+        () => {
+          if (!controller.signal.aborted)
+            setBeyond({
+              session,
+              query: asked,
+              state: "failed",
+              nodes: [],
+              cursors: {},
+            });
+        },
+      );
+    }, beyondPause);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      beyondMore.current?.abort();
+    };
+    // A refresh (its epoch) asks again: what was revoked since leaves the list.
+  }, [session, asked, knowledge.epoch]);
+  const shownBeyond =
+    beyond?.session === session && beyond?.query === asked ? beyond : null;
+  const hasNextPage = !!shownBeyond && morePages(shownBeyond.cursors);
+  const searchingBeyond = shownBeyond?.state === "searching" ||
+    (!shownBeyond && !!session && !!asked && asked.length <= beyondLongest);
+  const incomplete =
+    asked.length > beyondLongest ||
+    hasNextPage ||
+    searchingBeyond ||
+    shownBeyond?.state === "failed";
+  const offSky = useMemo(() => {
+    if (!asked) return [];
+    const boards = keepDashboard
+      ? (dashboards ?? [])
+          .map((d) => boardStar(d, !!session?.demo))
+          .filter((n) => filterNodes([n], asked, "all", "all").length)
+      : [];
+    const found = new Map<string, GraphNode>();
+    for (const n of [...boards, ...(shownBeyond?.nodes ?? [])]) {
+      if (!knownIds.has(n.id) && !found.has(n.id) && (!isDashboardStar(n) || keepDashboard))
+        found.set(n.id, n);
+    }
+    return closest([...found.values()], asked);
+  }, [asked, knownIds, keepDashboard, dashboards, session?.demo, shownBeyond?.nodes]);
+  const elsewhere = useMemo(
+    () => offSky.filter((n) =>
+      (source === "all" || starSource(n) === source) &&
+      (type === "all" || n.type === type),
+    ),
+    [offSky, source, type],
+  );
+  const [elsewhereCount, setElsewhereCount] = useState(50);
+  // The next page of the engine's matches, once every one read so far is listed.
+  const moreBeyond = () => {
+    if (!session || !shownBeyond || shownBeyond.state === "searching") return;
+    const { query: words, nodes, cursors } = shownBeyond;
+    if (!morePages(cursors)) return;
+    beyondMore.current?.abort();
+    const controller = new AbortController();
+    beyondMore.current = controller;
+    setBeyond({ ...shownBeyond, state: "searching" });
+    searchPage(session, words, cursors, controller.signal).then(
+      (found) => {
+        if (controller.signal.aborted) return;
+        const had = new Set(nodes.map((n) => n.id));
+        setBeyond({
+          session,
+          query: words,
+          state: "ready",
+          nodes: [...nodes, ...found.nodes.filter((n) => !had.has(n.id))],
+          cursors: found.cursors,
+        });
+      },
+      () => {
+        if (!controller.signal.aborted)
+          setBeyond({ ...shownBeyond, state: "failed" });
+      },
+    );
+  };
   // The combined search's answer for the search shown now: its stars still on the map, best
   // first, under the same source and type filters as the title matches.
   const shownRecall =
@@ -513,13 +693,14 @@ export default function Explorer({
         : [],
     [shownRecall, page.nodes, source, type],
   );
-  // Every provider with a star on the map, by its display name; an unknown id reads as itself.
+  // A provider can appear first in the search results. Keep it selectable across pages.
   const providers = useMemo(
     () =>
-      [...new Set(page.nodes.map(starSource))]
+      [...new Set([...page.nodes.map(starSource), ...offSky.map(starSource),
+        ...(source === "all" ? [] : [source])])]
         .map((id) => [id, sourceName(id)] as const)
         .sort((a, b) => a[1].localeCompare(b[1])),
-    [page.nodes],
+    [page.nodes, offSky, source],
   );
   const [trail, setTrail] = useState(initialTrail ?? null);
   const trailIds = useMemo(
@@ -539,7 +720,7 @@ export default function Explorer({
     () =>
       graphWindow(
         { nodes: eligible, edges: page.edges },
-        viewLimit,
+        skyLimit({ nodes: eligible }),
         knowledge.pins,
       ),
     [eligible, page.edges, knowledge.pins],
@@ -579,7 +760,7 @@ export default function Explorer({
         ? sky
         : graphWindow(
             { nodes: eligible, edges: page.edges },
-            viewLimit,
+            skyLimit({ nodes: eligible }),
             knowledge.pins,
             required,
           ),
@@ -755,6 +936,46 @@ export default function Explorer({
     if (!knownIds.has(id)) return;
     choose(id);
     if (page.nodes.find((n) => n.id === id)?.type === "note") setDocumentId(id);
+  };
+  // What a search found off the sky, opened. A dashboard joins the sky, kept there until Home, and
+  // opens in the reader beside its star. Re-read a star with its links before opening it: its
+  // access may have changed since the search. Keep the chosen star until Home. The
+  // sky's own filters stay as they were: "Work items on the sky" off still shows a chosen one.
+  const openFound = async (n: GraphNode) => {
+    if (isDashboardStar(n) && !n.catalogOnly) {
+      keepDashboard?.(dashboardOf(n)!);
+      choose(n.id);
+      setDocumentId(n.id);
+      return;
+    }
+    if (!session) return;
+    abort.current?.abort();
+    const controller = new AbortController();
+    abort.current = controller;
+    setBusy(true);
+    setNotice("");
+    const near = await session
+      .retrieve("neighbors", n.id, undefined, controller.signal)
+      .catch(() => null);
+    if (controller.signal.aborted) return;
+    setBusy(false);
+    if (!near || !near.nodes.some((x) => x.id === n.id && servedStar(x))) {
+      if (near && !near.issues.length) {
+        setBeyond((now) =>
+          now && { ...now, nodes: now.nodes.filter((x) => x.id !== n.id) },
+        );
+        setNotice("This item is no longer available.");
+      } else {
+        setNotice("Couldn’t open this item right now. Try again in a moment.");
+      }
+      return;
+    }
+    accept(near, [n.id]);
+    choose(n.id);
+    if (isDashboardStar(n)) {
+      keepDashboard?.(dashboardOf(n)!);
+      setDocumentId(n.id);
+    } else keepStar?.(n.id);
   };
   useEffect(() => {
     if (panel.current) panel.current.scrollTop = 0;
@@ -1148,6 +1369,10 @@ export default function Explorer({
       if (
         e.key === "Escape" &&
         !behindRef.current &&
+        !(
+          e.target instanceof Element &&
+          e.target.closest("[data-settings-open]")
+        ) &&
         !document.documentElement.hasAttribute("data-arranging") &&
         clearRef.current()
       )
@@ -1185,7 +1410,7 @@ export default function Explorer({
             {blocked
               ? "Sample unavailable"
               : filteredView
-                ? `${filtered.length} ${filtered.length === 1 ? "match" : "matches"} lit · select one to explore`
+                ? `${filtered.length} ${filtered.length === 1 ? "match" : "matches"} lit${elsewhere.length ? ` · ${elsewhere.length} more not on the sky` : ""} · select one to explore`
                 : mode === "trace"
                   ? "Verified links in the loaded graph · traversed in either direction"
                   : mode === "discover"
@@ -1511,17 +1736,17 @@ export default function Explorer({
                 {sourceName(node.provenance.sourceId)}
               </span>
               <span className="detail-actions">
-                <button
-                  className="icon-button"
-                  aria-pressed={pinned}
-                  aria-label={
-                    pinned ? "Unpin from overview" : "Pin to overview"
-                  }
-                  title={pinned ? "Unpin from overview" : "Pin to overview"}
-                  onClick={() => knowledge.togglePin(node.id)}
-                >
-                  {pinned ? <PinOff size={16} /> : <Pin size={16} />}
-                </button>
+                {!node.catalogOnly && (
+                  <button
+                    className="icon-button"
+                    aria-pressed={pinned}
+                    aria-label={pinned ? "Unpin from overview" : "Pin to overview"}
+                    title={pinned ? "Unpin from overview" : "Pin to overview"}
+                    onClick={() => knowledge.togglePin(node.id)}
+                  >
+                    {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+                  </button>
+                )}
                 <button
                   className="icon-button"
                   aria-label="Clear focus"
@@ -1594,16 +1819,25 @@ export default function Explorer({
             <span className="eyebrow">SEARCH</span>
             <h2 ref={heading} tabIndex={-1}>
               {filtered.length
-                ? `${filtered.length} ${filtered.length === 1 ? "match" : "matches"}`
+                ? elsewhere.length
+                  ? `${filtered.length} on the sky · ${elsewhere.length} more`
+                  : `${filtered.length} ${filtered.length === 1 ? "match" : "matches"}`
                 : recallStars.length
                   ? `${recallStars.length} found by words and meaning`
-                  : "No stars match your search"}
+                  : elsewhere.length
+                    ? `${elsewhere.length} ${elsewhere.length === 1 ? "match" : "matches"} not on the sky now`
+                    : incomplete
+                      ? "No stars on the sky match"
+                      : "No stars match your search"}
             </h2>
-            {!filtered.length && !recallStars.length && (
-              <p>
-                Try another word, or clear the filters to see the whole sky.
-              </p>
-            )}
+            {!filtered.length &&
+              !recallStars.length &&
+              !elsewhere.length &&
+              !incomplete && (
+                <p>
+                  Try another word, or clear the filters to see the whole sky.
+                </p>
+              )}
             <div className="result-actions">
               <button className="text-button" onClick={reset}>
                 Reset filters
@@ -1611,7 +1845,7 @@ export default function Explorer({
             </div>
             {query.trim() && (
               <div className="source-search-action">
-                <button disabled={busy} onClick={searchSources}>
+                <button disabled={busy || asked.length > beyondLongest} onClick={searchSources}>
                   {busy
                     ? "Searching…"
                     : session?.demo
@@ -1619,10 +1853,12 @@ export default function Explorer({
                       : "Search authorized graph"}
                 </button>
                 <span role="status">
-                  {notice ||
+                  {asked.length > beyondLongest
+                    ? `Use up to ${beyondLongest} characters to search beyond the sky.`
+                    : notice ||
                     (session?.demo
                       ? "Search beyond the loaded graph across each source."
-                      : "Search the loaded map. Broader source discovery is not available.")}
+                      : "Light every match on the sky, a page at a time.")}
                 </span>
               </div>
             )}
@@ -1654,6 +1890,73 @@ export default function Explorer({
               >
                 Show 50 more matches
               </button>
+            )}
+            {(elsewhere.length > 0 ||
+              hasNextPage ||
+              searchingBeyond ||
+              shownBeyond?.state === "failed") && (
+              <section
+                className="beyond-results"
+                aria-label="Not on the sky now"
+                aria-busy={searchingBeyond || undefined}
+              >
+                <span className="eyebrow recall-eyebrow">
+                  NOT ON THE SKY NOW
+                </span>
+                {searchingBeyond && (
+                  <p className="recall-status" role="status">
+                    Looking through everything you can read…
+                  </p>
+                )}
+                {shownBeyond?.state === "failed" && (
+                  <p className="recall-status" role="status">
+                    {shownBeyond.nodes.length
+                      ? "More matches couldn’t be read right now. Try again in a moment."
+                      : "Rhythm couldn’t search beyond the sky right now. Loaded stars and saved dashboards are still searchable."}
+                  </p>
+                )}
+                {elsewhere.length > 0 && (
+                  <ul className="item-rows" aria-label="Not on the sky now">
+                    {elsewhere.slice(0, elsewhereCount).map((n) => (
+                      <li key={n.id}>
+                        <button
+                          className="row-main"
+                          disabled={busy}
+                          onClick={() => void openFound(n)}
+                        >
+                          <KindIcon node={n} />
+                          <span className="row-title">
+                            {displayTitle(n.title)}
+                          </span>
+                          <small
+                            className="row-relation"
+                            title={offSkyReason(n) ?? undefined}
+                          >
+                            {workOf(n) ? "Work item" : kindName(n)}
+                            {n.place && ` · ranked ${n.place.rank} of ${n.place.of}`}
+                          </small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {elsewhere.length > elsewhereCount ? (
+                  <button
+                    className="text-button"
+                    onClick={() => setElsewhereCount((n) => n + 50)}
+                  >
+                    Show 50 more
+                  </button>
+                ) : (
+                  shownBeyond &&
+                  shownBeyond.state !== "searching" &&
+                  morePages(shownBeyond.cursors) && (
+                    <button className="text-button" onClick={moreBeyond}>
+                      Look for more
+                    </button>
+                  )
+                )}
+              </section>
             )}
           </>
         ) : (
@@ -1810,6 +2113,9 @@ export default function Explorer({
                   <h2 ref={heading} tabIndex={-1}>
                     {node.title}
                   </h2>
+                  {node.catalogOnly && (
+                    <p className="quiet-note">Pinning and screen placement need a mapped star.</p>
+                  )}
                   {/* A replaced fact (SB-P4-11) says so before anything else, and leads to what replaced it. */}
                   <Truth node={node} nodes={page.nodes} choose={choose} />
                   {/* A work item (migration 079) says what it is and where it stands. */}
@@ -1919,7 +2225,7 @@ export default function Explorer({
                         )}
                       </>
                     )}
-                    {showOn && (
+                    {showOn && !node.catalogOnly && (
                       <ShowOn key={node.id} star={node} screens={showOn} />
                     )}
                   </div>
@@ -2328,14 +2634,18 @@ export default function Explorer({
                 <Download size={14} aria-hidden="true" />
               </a>
             )}
-            {dashboardStar && dashboardScreen && (
+            {dashboardStar && (
               <div className="reader-actions">
-                <DashboardActions
-                  id={dashboardStar.resource.identity.externalId}
-                  screen={dashboardScreen}
-                  className="secondary-action reader-open"
-                  label="reader-label"
-                />
+                {dashboardScreen && (
+                  <DashboardSizeButton
+                    onClick={() =>
+                      dashboardScreen.fullScreen(
+                        dashboardStar.resource.identity.externalId,
+                      )
+                    }
+                  />
+                )}
+                <div ref={setActionSlot} />
               </div>
             )}
           </header>
@@ -2351,9 +2661,21 @@ export default function Explorer({
                 id={dashboardStar.resource.identity.externalId}
                 session={session}
                 {...dashboardParts}
+                toolbar={{
+                  slot: actionSlot,
+                  screen: dashboardScreen,
+                }}
                 onOpenStar={(id) => {
-                  // A mark on the page leads back into the sky, to a star on the map.
-                  if (knownIds.has(id)) choose(id);
+                  // A mark on the page leads back into the sky, to a star on the map;
+                  // one that names a saved dashboard opens that dashboard full screen.
+                  const to = markLeadsTo(
+                    id,
+                    (d) => dashboardScreen?.saved?.(d) ?? false,
+                    (star) => knownIds.has(star),
+                  );
+                  if (!to) return;
+                  if ("dashboard" in to) dashboardScreen?.fullScreen(to.dashboard);
+                  else choose(to.star);
                 }}
               />
             </Suspense>

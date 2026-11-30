@@ -282,7 +282,11 @@ export function createGraph(
         })
         .strength((e) => e.strength * 0.08),
     );
-  if (loose.size) {
+  // A seed that knows every record places them all itself (below), so the
+  // settling passes would be thrown away: the explorer opening on the ambient
+  // sky's own stars skips them and opens at once.
+  const seeded = !!seed && points.every((p) => seed.positions.has(p.id));
+  if (!seeded && loose.size) {
     // Settle the linked records first: verified links pull their ends
     // together while each cluster keeps a gentle pull towards its slot, so
     // hubs end up among the records they cite. The settled positions become
@@ -322,7 +326,23 @@ export function createGraph(
       .force("edge", null);
     x.strength(0.2);
     y.strength(0.2);
-  } else simulation.tick(45);
+  } else if (!seeded) {
+    // With no quiet ring the layout settles in a few passes, and is final from
+    // there as above: each record eases towards where they left it, inside the
+    // sky, so the sky comes to rest instead of wandering under its own forces.
+    simulation.tick(45);
+    containGraph(points, height);
+    for (const p of points) {
+      p.anchorX = p.x;
+      p.anchorY = p.y;
+    }
+    simulation
+      .force("charge", null)
+      .force("collision", null)
+      .force("links", null);
+    x.strength(0.2);
+    y.strength(0.2);
+  }
   // Records the seed knows keep their places in the sky and only ease towards
   // them from here. A taller frame (a phone's explorer) stretches the sky
   // downwards so its records keep their spacing; a shorter one shrinks it

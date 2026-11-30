@@ -1,5 +1,5 @@
-import { hasMeasurement, healthStatus } from "./health";
-import type { ObservatoryData } from "./model";
+import { hasMeasurement, healthStatus } from "./health.js";
+import type { ObservatoryData } from "./model.js";
 
 // Medtronic's trend arrows (its pump and Guardian Connect user guides): the rate
 // is the sensor glucose change over the last 20 minutes, in mg/dL per minute.

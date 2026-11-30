@@ -1,0 +1,6 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="fixture-garden-view" android:shortcutShortLabel="@string/fixture_shortcut">
+    <intent android:action="android.intent.action.VIEW" android:targetPackage="io.github.pattern_house_creative.rhythm.launcher.fixture"
+      android:targetClass="io.github.pattern_house_creative.rhythm.launcher.FixtureShortcutActivity"/>
+  </shortcut>
+</shortcuts>

@@ -35,7 +35,7 @@ public static class JsonRpc
 
     // A well-formed request: jsonrpc 2.0, an id (but none on notifications/initialized), one of initialize, ping,
     // tools/list or tools/call, and for tools/call exactly {name, arguments} with an object of unique members.
-    public static bool Envelope(JsonElement request, out string? method, out string? tool, out JsonElement arguments)
+    public static bool Envelope(JsonElement request, out string? method, out string? tool, out JsonElement arguments, bool resources = false)
     {
         method = null; tool = null; arguments = default;
         if (!Unique(request) || request.EnumerateObject().Any(x => x.Name is not ("jsonrpc" or "id" or "method" or "params"))
@@ -46,7 +46,11 @@ public static class JsonRpc
             && (!request.TryGetProperty("params", out var notification) || Unique(notification) && !notification.EnumerateObject().Any());
         if (!request.TryGetProperty("id", out var id) || id.ValueKind is not (JsonValueKind.String or JsonValueKind.Number)) return false;
         if (method == "initialize") return !request.TryGetProperty("params", out var init) || Unique(init);
-        if (method is "ping" or "tools/list") return !request.TryGetProperty("params", out var empty) || Unique(empty) && !empty.EnumerateObject().Any();
+        if (method is "ping" or "tools/list" || resources && method is ("resources/list" or "resources/templates/list"))
+            return !request.TryGetProperty("params", out var empty) || Unique(empty) && !empty.EnumerateObject().Any();
+        if (resources && method == "resources/read")
+            return request.TryGetProperty("params", out arguments) && Unique(arguments) && arguments.EnumerateObject().Count() == 1
+                && arguments.TryGetProperty("uri", out var uri) && uri.ValueKind == JsonValueKind.String;
         if (method != "tools/call" || !request.TryGetProperty("params", out var p) || !Unique(p)
             || p.EnumerateObject().Count() != 2 || !p.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String
             || !p.TryGetProperty("arguments", out var args) || !Unique(args)) return false;

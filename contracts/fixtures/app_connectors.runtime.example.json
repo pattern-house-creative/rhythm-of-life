@@ -1,0 +1,28 @@
+{
+  "ok": true,
+  "op": "finish",
+  "connection": {
+    "id": "00000000-0000-4000-8000-0000000000d2", "connector": "t3", "origin": "runtime", "label": "DEMO T3",
+    "subject": "household", "account": "env-demo-0001", "accountLabel": "DEMO environment", "managedBy": "rhythm", "mode": "paused",
+    "credential": "present",
+    "health": { "state": "ok", "reason": null, "checkedAt": "2026-10-28T12:00:00Z" },
+    "data": { "syncedAt": null, "records": null, "newestAt": null, "failedAt": null, "reason": null },
+    "actions": { "open": 0, "recent": [] },
+    "createdAt": "2026-10-28T12:00:00Z", "updatedAt": "2026-10-28T12:00:00Z",
+    "runtime": {
+      "address": "https://t3.example.invalid/mcp", "server": { "name": "t3-code", "version": "0.1.11" }, "access": "operate", "level": "full", "signIn": 1,
+      "signedInAt": "2026-10-28T12:00:00Z", "expiresAt": "2026-11-27T12:00:00Z",
+      "capabilities": {
+        "observe": { "supported": true, "reason": null },
+        "steer": { "supported": false, "reason": "Actions are off for this connection. Allow them in Settings → Connections." },
+        "interrupt": { "supported": false, "reason": "Actions are off for this connection. Allow them in Settings → Connections." },
+        "launch": { "supported": false, "reason": "Actions are off for this connection. Allow them in Settings → Connections." },
+        "resume": { "supported": false, "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead." },
+        "link": { "supported": true, "reason": null },
+        "answer": { "supported": false, "reason": "Actions are off for this connection. Allow them in Settings → Connections." }
+      },
+      "projects": []
+    }
+  },
+  "disconnected": null
+}

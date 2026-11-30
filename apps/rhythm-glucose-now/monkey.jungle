@@ -1,0 +1,4 @@
+project.manifest = manifest.xml
+base.sourcePath = source;../connect-iq/shared;../connect-iq/widget/app;../connect-iq/glucose
+base.resourcePath = resources;../connect-iq/resources;../rhythm-sky/resources/drawables
+base.excludeAnnotations = fixture

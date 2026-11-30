@@ -9,6 +9,12 @@ complete, working example.
 Out-of-repo plugins (the CareLink plugin, `docs/adapters/carelink.md`) are not adapters: they run in their own container and write only through
 the `ingest_*` MCP tools (`contracts/README.md` section 4).
 
+Installed connector providers are not adapters either: they run in their own container, are installed with
+`./rhythm connector install` without a new engine build, and the engine calls them (contract:
+`contracts/connectors/README.md`). One adapter in this tree, the connector host, speaks for all of them; see
+[connectors.md](connectors.md). Choose a provider for a source with several accounts, one that needs code the engine
+should not carry, or one an operator should add or upgrade on their own; an adapter for a source every install may use.
+
 ## The pieces
 
 All in `engine/src/Core/Adapters/Adapters.cs`.
@@ -23,6 +29,7 @@ All in `engine/src/Core/Adapters/Adapters.cs`.
 | `ITitleModel` | TitleModel | `Title(text)` for stars whose title is still their excerpt | a short title, or null |
 | `IImportSource` | (any) | `Import()` at start and every `Interval`, for files it copies into the catalog (a drop folder) | nothing; what it saves shows as the catalog's own stars |
 | `ISyncNow` | a MeasurementSource or ImportSource, optionally | `SyncNow(principal, sink)` for one batch someone asked for from the app's Sources view (`app_sync`, `Core/SyncRequests.cs`), at most once per `SyncLimit` (never under a minute), between the scheduler's own jobs. Without it a request is one `Sync` or `Import` call, at most once per `Interval`. Implement it when your regular call alone would not reach the source when asked (Garmin asks for its two-day job first), when the source limits how often it may be asked (Garmin's 15 minutes), or when your `Sync` can return without asking the source (Nightscout's back-off after a failed poll) | `true` once the batch reached the source; `false` when the source's own rule turned it away, so the batch ends `failed`, never `complete`, and the log says why |
+| `IConnectionCheck` | an adapter that reads one outside account, optionally | `Account` and `CheckConnection()` for Settings → Connections: the adapter becomes a settings-managed connection there ([connectors.md](connectors.md)) | the account part of its keys; whether Rhythm can reach the account now (`ok`, `unauthorized`, `unreachable`, `error`) without reading content, or null when it cannot tell |
 | `IDocumentUpload` | DocumentSource | `Upload(principal, name, bytes, landing?)` for `app_upload_document`, which exists only while one is on; `landing` (only while `app.viewers` is on) names the subject it lands in, else the adapter's own setting | `{document: {...}}` (with `scope` when a landing is given), or throw `DocumentRefused` with a reason to show |
 
 `AdapterContext` gives `Configure` the adapter's own settings (`context.Settings`: `Bool`, `Int`, `String`, `List`,

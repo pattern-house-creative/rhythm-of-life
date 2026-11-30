@@ -53,18 +53,23 @@ Every caller of `/mcp` is a principal with exactly one role (`contracts/README.m
 database keeps only each token's SHA-256 hash; the token itself lives in one file and is shown to no
 one.
 
+An operator can issue a separate `reader` bearer credential for an external client's access to the existing MCP endpoint. With `--read-as`, the reader uses the selected harness credential's identity for approved read tools and MCP resources. Searches and direct reads run the same identity, record and source checks as the original credential. The reader cannot call write tools or their aliases. Its reads leave the original credential's recall history unchanged. Authentication checks both credentials' status on every request. Revoking the reader ends only its access. Rotating the original credential requires a new binding.
+
+With `--project`, the reader searches and reads one owner-approved active shared collection by UUID through `search_records`, `read_record` and `rhythm://records/{id}`. Held, expired, trashed and private records are excluded. Archiving or deleting the collection removes its records from view. Both modes require explicit issuance and an allowed host. See the [CLI guide](../cli/README.md).
+
 | Token | Made by | Role | Can | Cannot |
 |---|---|---|---|---|
-| the app token, `secrets/app_token` | `rhythm init` | `app` | the `app_*` tools: reads for the screen, insight feedback, refresh requests, dashboards' declared writes, screen commands; for a screen bound to it that a [Studio](dev/studio.md) draft is on, reading that draft and validating, feeding back on, cancelling, discarding or saving it (`app_studio`), a save publishing the dashboard as the AI client that began the draft (its harness principal, whose access to the draft's sources is checked again then), not as the app; with `memory.tools` on, the Memories view (`app_memories`), a person's channel: it saves and changes memories as the household view, reviews held ones and releases one or several, puts a memory into a capsule slot and deletes a memory from the trash for good, links two memories (a person's link, verified, which confirms an AI client's or an automatic one) or unlinks them, dismisses or takes back a map suggestion, says a memory is still true and takes its flags for a check off, marks a task done or received, snoozes or clears a date and records how a decision turned out, forgets, restores, deletes for good or (with `memory.share` on) shares several at once, undoes an AI client's group of changes, makes, changes, archives and deletes a project, keeps both of a possible copy, settles a possible contradiction, decides a pair of memories worth a look and confirms or dismisses an insight (with memory scopes on it reviews none, since the household view is no one's: a person reviews from the terminal), under the author lock (with memory scopes on, Family's memories only, and a person's Family memory not at all) | any harness or ingest tool |
-| one per AI client, `secrets/harness_<name>_token` | `rhythm token create <name>`, with `--person <id>` to speak for one person | `harness` | read everything in the install (with [memory scopes](#per-person-memory-scopes) on: its person's records and Family's, or Family's alone without a person); save insights, dashboards (pages, feeds, declared writes) and document copies; delete a dashboard when asked; change what an open screen shows; draft a dashboard live on a screen in Studio and change a saved dashboard's typed selections there | the app's and plugins' tools; turning on a dashboard's edits (only a person in the app can) |
+| the app token, `secrets/app_token` | `rhythm init` | `app` | the `app_*` tools: reads for the screen, insight feedback, refresh requests, dashboards' declared writes, screen commands; for a screen bound to it that a [Studio](dev/studio.md) draft is on, reading that draft and validating, feeding back on, cancelling, discarding or saving it (`app_studio`), a save publishing the dashboard as the AI client that began the draft (its harness principal, whose access to the draft's sources is checked again then), not as the app; with `memory.tools` on, the Memories view (`app_memories`), a person's channel: it saves and changes memories as the household view, reviews held ones and releases one or several, puts a memory into a capsule slot and deletes a memory from the trash for good, links two memories (a person's link, verified, which confirms an AI client's or an automatic one) or unlinks them, dismisses or takes back a map suggestion, says a memory is still true and takes its flags for a check off, marks a task done or received, snoozes or clears a date and records how a decision turned out, forgets, restores, deletes for good or (with `memory.share` on) shares several at once, undoes an AI client's group of changes, makes, changes, archives and deletes a project, keeps both of a possible copy, settles a possible contradiction, decides a pair of memories worth a look and confirms or dismisses an insight, and on a work item uses its Projects card's controls (sets its status, deletes, closes, notes and grills it through the card's own writes, which end a lead's work, a claim and its checks first; `ticket_*`) (with memory scopes on it reviews none, since the household view is no one's: a person reviews from the terminal), under the author lock (with memory scopes on, Family's memories only, and a person's Family memory not at all) | any harness or ingest tool |
+| one per AI client, `secrets/harness_<name>_token` | `rhythm token create <name>`, with `--person <id>` to speak for one person | `harness` | read everything in the install (with [memory scopes](#per-person-memory-scopes) on: its person's records and Family's, or Family's alone without a person); save insights, dashboards (pages, feeds, declared writes) and document copies; delete marked test fixtures independently, or any other permitted dashboard after the person confirms its exact current title in chat; change what an open screen shows; draft a dashboard live on a screen in Studio and change a saved dashboard's typed selections there | the app's and plugins' tools; turning on a dashboard's edits (only a person in the app can) |
 | one per external plugin, `secrets/plugin_<name>_token` | `rhythm token create --role ingest --plugin <name>` | `ingest` | `ingest_measurements`, `ingest_records`, only for the providers and people its `plugins.<name>` entry lists | anything else, or anything while its entry is off |
 | one terminal login per person, no token file | `rhythm remember`, `rhythm recall` or `rhythm list --person <id>` on the host, or with `memory.tools` on `rhythm release`, `rhythm capsule`, `rhythm delete-forever`, `rhythm forget`, `rhythm set-status`, `rhythm link`, `rhythm unlink`, `rhythm still-true`, `rhythm clear-flags` or `rhythm undismiss --person <id>` (and with `memory.share` on `rhythm share-memory`), on first use for a current person (`rhythm token list` shows its role as `terminal`) | `harness`, bound to that person and marked terminal | through the terminal's commands only: save a memory as that person and list and recall what that person reads, as their own AI client would; with `memory.tools` on, that person's own steps no AI client takes (`rhythm release`, `rhythm capsule`, `rhythm delete-forever`: release a hold at the revision read, a capsule slot, delete for good from the trash once they type the memory's id; `rhythm queues`, `rhythm duplicates`, `rhythm contradictions`, `rhythm insight-candidates`, `rhythm insights` and `rhythm resolve`: a person's review queues, a settling and an insight's review among them), forget a memory into the trash, set its status and read a capsule as AI clients are served it, link two memories or unlink them, say one is still true, take its flags for a check off and take back a dismissed suggestion on their map, and with `memory.share` on share a memory with Family or take one back (`rhythm share-memory`), under the author lock; the only login that writes through the terminal's channel (`cli`), a person's own channel, which no AI client's token reaches | `/mcp`: the door refuses it, and no token for it exists to give anyone (its hash is of random bytes nobody keeps); anything once its person is suspended, after `rhythm token revoke --all`, or after a restore, which disable it as they disable every token (the next command for a current person makes a new one) |
 | one per viewer session (only with `app.viewers` on) | the engine, when the app's server registers it with a one-time code from `rhythm viewer invite <person>` | `app`, bound to that person | what the app token can, as that person (with memory scopes on, their records and Family's; a document it adds is that person's own unless it chooses Family) | registering another session; anything once it is signed out, revoked or past its 30 days, its person suspended, or while `app.viewers` is off (401) ([below](#viewer-sessions)) |
 | one per capture connection (only with `memory.capture` on), `secrets/capture_<name>_token` | `rhythm capture connect <name>`, with `--person <id>` to write into that person's scope | `capture` | `POST /capture`: save a memory into its one scope, as a draft or held for a person | read anything; write any other scope; reach `/mcp` or the app's routes; confirm, release or change a memory; [below](#capturing-from-outside) |
+| one per computer that runs work hooks (only with `memory.work` on), `secrets/work-hook_<name>_token` | `rhythm token create <name> --role work-hook`, with `--person <id>` to read as that person | `work-hook` | `POST /work-hook`: for one project slug it names and one branch, the open lane's ticket ids, first lines and states (none for a ticket held for review), and one session tag's live claims and receipt count | write anything; read a ticket's text past its first line, a receipt's words, a claim's id or any other memory; reach `/mcp`, `/capture` or the app's routes; [below](#work-hooks) |
 
 - **One token per client**, so you can revoke one (`rhythm token revoke <name>`) without touching the
   others. A revoked token gets `401` at once.
-- Add `--expires-at` with a UTC timestamp at creation to limit a harness, plugin or capture token's lifetime.
+- Add `--expires-at` with a UTC timestamp at creation to limit a harness, plugin, capture or work-hook token's lifetime.
   An underlying harness token's expiry also ends its OAuth access and refresh. Existing tokens keep their
   original lifetime. `rhythm token list` shows expiry, last successful authentication, and the credential's public
   ID. Each authenticated request logs that ID, its role, and a fixed route label. It logs no credential or payload.
@@ -113,7 +118,8 @@ works the other way round from the rest: nothing listens for the internet, and t
 ## What the engine and the app check
 
 - **Engine:** only `POST /mcp`, `GET /health`, `GET /app/documents/<id>` (a document's original file, for the app's
-  token alone) and, with `memory.capture` on beside `memory.tools`, `POST /capture` (for a capture token alone) exist;
+  token alone), with `memory.capture` on beside `memory.tools`, `POST /capture` (for a capture token alone) and, with
+  `memory.work` on beside `memory.tools`, `POST /work-hook` (for a work-hook token alone) exist;
   the `Host` header must be in `engine.allowedHosts` (default `localhost`, `127.0.0.1`, `[::1]`, `engine`), which stops
   DNS rebinding and names you did not plan for; any request with an `Origin` header is refused, so no web page can call
   the engine's data routes from a browser; request bodies are capped. With `engine.oauth.enabled`,
@@ -170,6 +176,43 @@ the app as any address does: nothing to save, and nothing of the page sent anywh
   signed-out visitor to its sign-in page, browsers carry everything after the `#` along to that page, which can read
   it, and it is lost on the way back: you see the app, not the page for saving. Open the app and sign in, then click
   the bookmark again.
+
+## Work hooks
+
+With `memory.work` on beside `memory.tools`, `POST /work-hook` answers a work hook on a person's computer
+([harness/hooks/work-hooks.md](../harness/hooks/work-hooks.md), [contracts/README.md](../contracts/README.md) section 7).
+Off, the route answers as an unknown route does.
+
+- **It reads one project's lane and one session's claims, and nothing else.** A work-hook token names a project slug, a
+  branch and a session tag in each call, and gets that project's open lane on that branch (ticket ids, first lines and
+  states; no title for a ticket held for review) and the tag's live claims and receipt count. With memory scopes on it sees
+  the household's work and, bound to a person, that person's. It writes nothing and reaches no other route; `readable_subjects`
+  grants its role nothing, so no other read path would give it anything either.
+- **It reads any project it names.** Anyone holding the token can ask about any project slug, branch or tag and see what a
+  Projects board shows of it. Keep it as you keep a reader token, in a file only you can read, outside any repository; the
+  hook never prints it, puts it in a client's settings or a command line.
+- **It is revocable** as every token is: `rhythm token revoke <name>` and `rhythm token revoke --all` refuse it at once,
+  suspending its person disables it, and a restore disables it.
+- **What a session outside T3 claims is checked as any AI client's claim.** It needs no approval, and is refused on a ticket
+  dispatch has ever handed to a lead or on the branch of a lane dispatch works in T3 ([dev/work-layer.md](dev/work-layer.md#outside-t3)).
+
+## Dispatch settings from a page
+
+Agent Team and Projects can change a T3's model pool, a project's ship rule (whether its lead may merge and deploy
+without asking) and its leads' pin, and only where the operator allows it on the engine's host
+([dev/agent-team.md](dev/agent-team.md#settings-from-a-page)):
+
+- **Off until you turn it on, per T3**: `./rhythm dispatch configure --page-settings on` (and `off` again). With it off,
+  the pages show the values, the reason and the command, and a write sent anyway is refused in the same words.
+- **Only an app login**: with memory scopes off, the household's shared app login; with memory scopes on, only a Family
+  admin's own app login (`./rhythm family admin <id>`), as the shared app login then speaks for nobody. A harness,
+  reader, work-hook or system token gets "Changing dispatch settings is not available to this login".
+- **Only for a project that T3 dispatches**: a page on one T3 never sets the rules of a project another T3 dispatches
+  (where page settings may be off), nor of a project no T3 dispatches yet.
+- **Never auto-approval or the permission mode**: those stay the operator's (`./rhythm dispatch rules <project>
+  --auto-approve ... --mode ...`). Each change is in dispatch's log with who made it (`by`: `page` or `operator`).
+- **Usage limits** need only Allow edits on the page: marking a target out of usage or clearing its limit moves which
+  model runs next, never what an agent may do.
 
 ## Capturing from outside
 
@@ -559,6 +602,62 @@ through the map, its description reaches them through `dashboard_data`, read fro
 send you an invitation can write all three. They are data: tool descriptions tell models that source text is untrusted
 (`dashboard_data`'s says so while this adapter is on), and hidden characters, the Unicode tag characters among them, are taken
 out, but they do not pass through the holds a memory's words do.
+
+## Connector providers
+
+An installed connector provider ([dev/connectors.md](dev/connectors.md)) is a program the operator chose to trust and
+installed with `./rhythm connector install`. Installing one is the operator's step on the host; nothing in the app or an
+AI client can install or upgrade one. What it can reach is limited:
+
+- **Its own container**, on the stack's internal network only unless its own compose file joins egress, with no published
+  port, a read-only root filesystem and no capabilities. It never reaches the database or the engine's files.
+- **Only the engine calls it**, with a host token made for that provider alone
+  (`secrets/adapters/connector-<id>_host_token`, owner 1654, group 1000, mode 0640). Another container on the network
+  without it is refused.
+- **One connection's key per call.** A person's key for an account is kept in the engine's data folder (mode 0600), never
+  in the database, an answer, a log line or the backup, and travels only in the body of a call made for that connection.
+  The provider never holds the keys of accounts it is not being asked about.
+- **What it returns is data.** Titles, overviews and text are untrusted: nothing follows them as instructions, the engine
+  logs none of it, and a refusal is shown in the engine's own words, never the provider's.
+- **Actions only when three people-level switches agree:** the dashboard declared the action, a person allowed edits on
+  that dashboard, and the connection allows actions (Connections, operate). Each action is recorded before it is sent
+  and the provider applies its request id once, so a lost answer is read back, never sent again.
+
+Remove a provider you no longer trust: disconnect its connections in Connections, then
+`docker compose -p rhythm-connector-<id> down` and delete its host token file.
+
+## T3 Code environments
+
+A T3 Code environment connected in Connections ([dev/agent-sessions.md](dev/agent-sessions.md)) is reached by the
+engine directly, over T3's own MCP server, with a token from T3's own sign-in for outside clients (OAuth with PKCE):
+
+- **https only**, or plain http to the engine's own machine. Rhythm never signs in over plain http to another machine,
+  never follows T3's sign-in metadata to another host, and never falls back to another transport or a desktop
+  credential when a call fails.
+- **A person approves in T3, with proof.** T3's approval page takes a one-time sign-in code made on the T3 side
+  (where the page's own hint says), or, on T3 Connect's approval page, a sign-in to the T3 Connect account the
+  environment is linked to. Rhythm never makes or holds that code. A `t3 auth pairing create --ttl 10m` code
+  ([dev/agent-sessions.md](dev/agent-sessions.md#what-a-person-does)) ends after ten minutes or one use.
+- **The person chooses the level in T3.** Read only lets Rhythm watch sessions; Full access lets it do everything it
+  does (dispatch, Grill it, hand-offs, model moves, and messaging, stopping or answering its sessions), which runs at
+  Full access. Supervised, Auto-accept edits and Auto steer only sessions running at or below that level. T3 refuses a
+  launch above the level approved and any control of a session above it, so nothing Rhythm starts or steers runs with
+  more permissions than approved; below Full access Rhythm sends no launch that asks for Full access and says why
+  ([dev/agent-sessions.md](dev/agent-sessions.md#the-sign-ins-level)). Connections shows the level.
+  Revoke Rhythm in T3's Settings → Sharing & access to cut it off at once; the token lasts 30 days, and disconnecting
+  ends it at T3 too.
+- **The token is a key like any other**: in the engine's data folder (mode 0600), never in the database, an answer, a
+  log or the backup. The code exchange's verifier stays in the engine's memory for ten minutes and is used once.
+- **Mappings first.** Only sessions of a T3 project mapped to a collection are listed, kept, shown or controlled, and
+  the mapping is checked again at every action, link and session link.
+- **No words kept.** Rhythm keeps execution metadata only: no prompt, message or transcript. A message is sent once
+  and kept only as a SHA-256 fingerprint; T3's title, shortened, is the one piece of a session's words shown.
+- **Controls only when four switches agree:** the dashboard declared the verb, a person allowed edits on it, the
+  connection allows actions (operate) and its sign-in may act. An action is recorded before it is sent, confirmed only
+  by observation, and a lost answer is never sent again on its own. A session linked to work held by a claim is
+  controlled only by that claim's holder.
+- **A page opens only its own links.** `rhythm.openLink` opens a session's `https` link in a new tab only when the
+  dashboard's sessions feed gave it; a page can't send the browser anywhere else.
 
 ## What never to expose
 

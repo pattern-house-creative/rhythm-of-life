@@ -1,40 +1,43 @@
 {
   "title": "Agents",
-  "description": "Current claims, reviews, activity and open handoffs.",
+  "description": "Agent Team: answer questions and checks, close what waits in Review for you, steer agents, keep the model pool and pick up hand-offs from one drill-down page.",
   "feeds": [
-    {
-      "name": "teamStatus",
-      "kind": "memories",
-      "where": { "project": "agent-handoffs", "tag": "t3-team-status", "work": false },
-      "fullText": true,
-      "limit": 2
-    },
-    {
-      "name": "teamWork",
-      "kind": "memories",
-      "where": { "work": true },
-      "limit": 200
-    },
+    { "name": "team", "kind": "team" },
+    { "name": "sessions", "kind": "sessions" },
     {
       "name": "work",
       "kind": "memories",
       "where": {
         "work": true,
-        "state": ["active", "review"]
+        "state": ["ready", "active", "review"]
       },
-      "fullText": true,
       "limit": 200
     },
     {
-      "name": "handoffs",
+      "name": "milestones",
       "kind": "memories",
       "where": {
-        "project": "agent-handoffs",
-        "work": false
+        "work": true,
+        "workType": "feature",
+        "state": { "not": ["done", "cancelled"] },
+        "status": { "not": ["deprecated"] }
       },
-      "fullText": true,
-      "limit": 200
+      "limit": 60
     }
   ],
-  "note": "Installed from the Rhythm starter templates, version 1."
+  "writes": [
+    { "name": "steer", "kind": "session", "verb": "steer" },
+    { "name": "interrupt", "kind": "session", "verb": "interrupt" },
+    { "name": "model", "kind": "session", "verb": "model" },
+    { "name": "archive", "kind": "session", "verb": "archive" },
+    { "name": "fresh", "kind": "session", "verb": "fresh" },
+    { "name": "answer", "kind": "team", "verb": "answer" },
+    { "name": "dispatch", "kind": "team", "verb": "dispatch" },
+    { "name": "handoff", "kind": "team", "verb": "handoff" },
+    { "name": "pool", "kind": "team", "verb": "pool" },
+    { "name": "limit", "kind": "team", "verb": "limit" },
+    { "name": "rules", "kind": "team", "verb": "rules" },
+    { "name": "close", "kind": "team", "verb": "close" }
+  ],
+  "note": "Installed from Rhythm starter version 16. Needs you lists each ticket in Review that is yours to close, milestones included, with Close and its one line."
 }

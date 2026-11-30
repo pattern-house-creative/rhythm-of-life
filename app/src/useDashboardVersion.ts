@@ -14,6 +14,15 @@ import type { Layout } from "./parts";
 // While a dashboard is open its feeds are read again every two minutes (and
 // after Sync now has had time to land), with no AI call.
 export const refreshMs = 120_000;
+// One that reads Agent Team (a team or sessions feed) is read every 15 seconds:
+// the engine observes T3 as often while such a feed is read
+// (docs/dev/agent-team.md), so a change shows within about half a minute.
+export const watchedRefreshMs = 15_000;
+export function refreshFor(dashboard: Pick<Dashboard, "feeds"> | null | undefined) {
+  return dashboard?.feeds.some((f) => f.kind === "team" || f.kind === "sessions")
+    ? watchedRefreshMs
+    : refreshMs;
+}
 
 // A version saved here (Studio's Save): every open view of that dashboard looks for it at once.
 const savedEvent = "rhythm:dashboard-saved";
@@ -33,7 +42,8 @@ export interface Arrangement {
 // (DashboardView.tsx): the version asked for (null: the latest), read from the
 // cache at once and again from the engine; the fallback to the version before
 // when the newest doesn't draw; what its feeds hold now, read on open, every
-// two minutes while visible and on request; and how it is arranged, which the
+// two minutes while visible (every 15 seconds for Agent Team, refreshFor) and
+// on request; and how it is arranged, which the
 // feed read brings when another screen changed it (docs/dev/screens.md 10.7),
 // without any frame loading again. A newer version, saved meanwhile by an AI or
 // in Studio, is looked for as often, from the saved dashboards' list (which has
@@ -114,6 +124,7 @@ export function useDashboardVersion(
           !d ||
           d.version !== kept.version ||
           d.html !== kept.html ||
+          d.test !== kept.test ||
           d.editsAllowed !== kept.editsAllowed
         )
           setLoaded({ key, dashboard: d });
@@ -198,7 +209,7 @@ export function useDashboardVersion(
     recheckNow.current = recheck;
   });
 
-  // What its feeds hold now: on open, every two minutes while visible, and on request.
+  // What its feeds hold now: on open, every two minutes (or 15 seconds) while visible, and on request.
   const read = useCallback(
     async (signal?: AbortSignal) => {
       if (!dashboard || !session.dashboardData) return;
@@ -254,11 +265,22 @@ export function useDashboardVersion(
         refreshFailed: false,
       });
     void read(controller.signal);
+    // The feeds every beat; a newer version, which reads the dashboards' list,
+    // every two minutes still. A beat while the last beat's read is under way
+    // is skipped, so a slow engine never has reads pile up.
+    const every = refreshFor(dashboard);
+    const recheckEvery = Math.max(1, Math.round(refreshMs / every));
+    let beats = 0;
+    let reading = false;
     const interval = setInterval(() => {
+      const recheck = ++beats % recheckEvery === 0;
       if (document.hidden) return setNow(Date.now());
-      void read(controller.signal);
-      void recheckNow.current(controller.signal);
-    }, refreshMs);
+      if (!reading) {
+        reading = true;
+        void read(controller.signal).finally(() => (reading = false));
+      }
+      if (recheck) void recheckNow.current(controller.signal);
+    }, every);
     const visible = () => {
       if (document.hidden) return;
       void read(controller.signal);

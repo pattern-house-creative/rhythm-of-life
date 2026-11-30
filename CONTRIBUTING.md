@@ -30,6 +30,7 @@ Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first; security problems g
 | `engine/` | the .NET engine: catalog, graph, dashboards, insights, retrieval, MCP server, adapters, migrations, tests |
 | `apps/android-launcher/` | the Android launcher (Kotlin, Compose): a phone's Home screen with dashboard previews. A development build |
 | `contracts/` | the agreement between app, engine, adapters and plugins: JSON Schemas and fictional fixtures. Change it with every side in mind |
+| `connectors/` | connector providers packaged apart from the engine, each in its own folder with its manifest, compose file and tests; `connectors/reference/` is the worked example ([docs/dev/connectors.md](docs/dev/connectors.md)) |
 | `deploy/` | the compose files and the install and exposure recipes |
 | `harness/` | connecting AI clients over MCP, prompt templates, session hooks |
 | `cli/`, `rhythm`, `rhythm.ps1`, `engine/src/Cli/` | the `rhythm` command: its guide, its end-to-end tests, the two wrappers and the commands inside the engine image |
@@ -43,7 +44,7 @@ runs them again.
 
 | What | Command |
 |---|---|
-| Repository script tests | `npm test` |
+| Repository script tests (and the reference connector provider's) | `npm test` |
 | Scrub check, every tracked file | `node scripts/scrub-check.mjs --all --public-only` |
 | App: tests, build and smoke | `npm --prefix app ci`, then `npm --prefix app run verify` |
 | App: lint (every warning fails CI) | `npm --prefix app run lint` |

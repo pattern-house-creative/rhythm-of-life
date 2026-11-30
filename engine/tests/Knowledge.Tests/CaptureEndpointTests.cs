@@ -653,7 +653,7 @@ public sealed class CaptureEndpointTests(DatabaseFixture fixture) : IClassFixtur
 
         // The ordinary token command still makes no capture token, and a capture token is one more name it never overwrites.
         var e = await Assert.ThrowsAsync<ArgumentException>(() => People.Create("gone-role", "capture", null, null, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")), default));
-        Assert.Equal("role is harness or ingest", e.Message);
+        Assert.Equal("role is harness, ingest, reader or work-hook", e.Message);
     }
 
     // What the person owes is theirs to say: the tag task from outside, as a field or in the words, is dropped and reported, so a
@@ -1085,7 +1085,7 @@ public sealed class CaptureEndpointTests(DatabaseFixture fixture) : IClassFixtur
             Assert.Contains("Revoked 1 token(s)", o.ToString());
             // The token command takes no capture role: the setting's own command makes them.
             var refused = await Assert.ThrowsAsync<ArgumentException>(() => TokenCommand.Token(deploy, ["create", "cli-role", "--role", "capture"], new StringWriter(), People));
-            Assert.Equal("role is harness or ingest", refused.Message);
+            Assert.Equal("role is harness, ingest, reader or work-hook", refused.Message);
         }
         finally { Directory.Delete(root, true); }
     }
@@ -1136,7 +1136,7 @@ public sealed class CaptureEndpointTests(DatabaseFixture fixture) : IClassFixtur
         var (hook, token) = await Connect("revoked-all");
         var o = new StringWriter();
         Assert.Equal(0, await TokenCommand.Token(deploy, ["revoke", "--all"], o, People));
-        Assert.Contains("every harness, plugin and capture token and every viewer credential", o.ToString());
+        Assert.Contains("every harness, reader, plugin and capture token and every viewer credential", o.ToString());
         Assert.Contains("; capture tokens with ./rhythm capture connect <name>, which keeps that connection's mirrors.", o.ToString());
         Assert.Null(await fixture.Db.Authenticate(token, default));
         Assert.Equal(false, await Scalar("SELECT enabled FROM principals WHERE id=@p", ("p", hook)));
@@ -1144,7 +1144,7 @@ public sealed class CaptureEndpointTests(DatabaseFixture fixture) : IClassFixtur
         // With no capture token enabled it says what it always said.
         o = new StringWriter();
         Assert.Equal(0, await TokenCommand.Token(deploy, ["revoke", "--all"], o, People));
-        Assert.Contains("Revoked 0 token(s): every harness and plugin token and every viewer credential. Nothing turns them on again.", o.ToString());
+        Assert.Contains("Revoked 0 token(s): every harness, reader and plugin token and every viewer credential. Nothing turns them on again.", o.ToString());
         Assert.Contains("Make new ones with ./rhythm token create <name> (delete the old token files first: a file is never overwritten).", o.ToString());
         Assert.DoesNotContain("capture", o.ToString());
     }

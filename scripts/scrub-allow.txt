@@ -15,4 +15,5 @@ release:image-digest deploy/exposure/reverse-proxy/README.md -- public image dig
 release:image-digest app/Dockerfile -- public image digests verified against the deploy inventory
 release:image-digest engine/Dockerfile -- public image digests verified against the deploy inventory
 release:image-digest engine/backup/Dockerfile -- public image digests verified against the deploy inventory
+release:image-digest connectors/reference/Dockerfile -- public image digests verified against the deploy inventory
 release:image-digest engine/tests/upstream/compose.yaml -- public image digests verified against the deploy inventory

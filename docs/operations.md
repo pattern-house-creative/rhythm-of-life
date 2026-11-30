@@ -45,7 +45,7 @@ PowerShell type `.\rhythm.ps1` where this page says `./rhythm`.
    repository, and checks them against their checksums ([models.md](models.md),
    [configuration.md](configuration.md#embedding-models)).
 3. **Look around the app.** The sky holds the demo's fictional stars, two dashboards and an insight, all labelled DEMO,
-   and the sample notes, CSV readings and documents as stars of their own. Sources & settings lists every source with
+   and the sample notes, CSV readings and documents as stars of their own. Settings → Sources lists every source with
    its state: the glucose source, Garmin, Google Drive, Second Brain and the calendar each say Not connected, with the
    `./rhythm connect` command that would connect it, and the Rhythm engine and its models are listed below them.
 4. **Check it**: `./rhythm doctor` checks the settings, the secret files and their modes, the engine, MCP and the app,
@@ -154,17 +154,27 @@ prompt, into a file under `secrets/adapters/`) and only then turns it on.
 
 | Connector | Needs, outside Rhythm | On a new install | Where it says so | To connect |
 |---|---|---|---|---|
-| Nightscout, `adapters.nightscout` | your own Nightscout site and, if it asks for one, a `readable` access token | off, not connected | Sources & settings (the glucose source: Not connected), `./rhythm connect` | `./rhythm connect nightscout` ([adapters/nightscout.md](adapters/nightscout.md)) |
-| Garmin, `adapters.garmin` | a Garmin Connect account: its Personal API key, or its exported files | off, not connected | Sources & settings (Garmin: Not connected), `./rhythm connect` | `./rhythm connect garmin` ([adapters/garmin.md](adapters/garmin.md)) |
-| Google Drive, `adapters.drive` | your own Google Cloud project, and your consent in a browser | off, not connected | Sources & settings (Google Drive: Not connected), `./rhythm connect` | `./rhythm connect drive` ([adapters/drive.md](adapters/drive.md)) |
-| Second Brain, `adapters.second-brain` | a Second Brain service and a token for it | off, not connected | Sources & settings (Second Brain: Not connected), `./rhythm connect` | `./rhythm connect second-brain` ([adapters/second-brain.md](adapters/second-brain.md)) |
-| Calendar, `adapters.calendar` | your own calendar's private ICS link (Google, Outlook or iCloud), which only you enter | off, not connected: it reads nothing until you turn it on and enter your own link | Sources & settings (Calendar: Not connected), `./rhythm connect` | `./rhythm connect calendar` ([adapters/calendar.md](adapters/calendar.md)) |
-| Local titles, `adapters.titles` | no account: Ollama in the `titles` profile, and a model you pull once (about 2.5 GB for the suggested one) | off, not connected: no titles service runs | `./rhythm connect`, and the titles model under Models in Sources & settings | `./rhythm connect titles` ([adapters/titles.md](adapters/titles.md)) |
+| Nightscout, `adapters.nightscout` | your own Nightscout site and, if it asks for one, a `readable` access token | off, not connected | Settings → Sources (the glucose source: Not connected), `./rhythm connect` | `./rhythm connect nightscout` ([adapters/nightscout.md](adapters/nightscout.md)) |
+| Garmin, `adapters.garmin` | a Garmin Connect account: its Personal API key, or its exported files | off, not connected | Settings → Sources (Garmin: Not connected), `./rhythm connect` | `./rhythm connect garmin` ([adapters/garmin.md](adapters/garmin.md)) |
+| Google Drive, `adapters.drive` | your own Google Cloud project, and your consent in a browser | off, not connected | Settings → Sources (Google Drive: Not connected), `./rhythm connect` | `./rhythm connect drive` ([adapters/drive.md](adapters/drive.md)) |
+| Second Brain, `adapters.second-brain` | a Second Brain service and a token for it | off, not connected | Settings → Sources (Second Brain: Not connected), `./rhythm connect` | `./rhythm connect second-brain` ([adapters/second-brain.md](adapters/second-brain.md)) |
+| Calendar, `adapters.calendar` | your own calendar's private ICS link (Google, Outlook or iCloud), which only you enter | off, not connected: it reads nothing until you turn it on and enter your own link | Settings → Sources (Calendar: Not connected), `./rhythm connect` | `./rhythm connect calendar` ([adapters/calendar.md](adapters/calendar.md)) |
+| Local titles, `adapters.titles` | no account: Ollama in the `titles` profile, and a model you pull once (about 2.5 GB for the suggested one) | off, not connected: no titles service runs | `./rhythm connect`, and the titles model under Settings → Models | `./rhythm connect titles` ([adapters/titles.md](adapters/titles.md)) |
 | Tailscale, `adapters.tailscale` | a Tailscale account | off, not connected: no exposure container runs | `./rhythm connect` | [../deploy/exposure/tailscale/](../deploy/exposure/tailscale/README.md) |
 | Cloudflare, `adapters.cloudflare` | a Cloudflare account, a domain on it and a tunnel | off, not connected: no exposure container runs | `./rhythm connect` | [../deploy/exposure/cloudflare/](../deploy/exposure/cloudflare/README.md) |
 | OpenAI tunnel, `adapters.openai-tunnel` | an OpenAI platform organization with a Secure MCP Tunnel, and a restricted runtime key | off, not connected: no exposure container runs | `./rhythm connect` | [../deploy/exposure/openai-tunnel/](../deploy/exposure/openai-tunnel/README.md) |
 | CareLink, `plugins.carelink` | a CareLink account, and the separate, unofficial plugin repository | off, not connected: `rhythm.yaml` lists no plugin (`plugins: {}`) | [adapters/carelink.md](adapters/carelink.md) | its own repository, then `./rhythm token create --role ingest --plugin carelink` |
+| A T3 Code environment | T3 Code reachable from the engine over https (its T3 Connect address, or Tailscale HTTPS), and a person to approve the sign-in in T3 | none connected: Agent Team's Sessions view says so | Settings → Connections (Agent runtimes) | Connections: *Connect a T3 environment*, approve in T3, return to Connections (paste the return address if prompted), map its projects, turn it on ([dev/agent-sessions.md](dev/agent-sessions.md)) |
+| An installed connector provider (the [reference board](../connectors/reference/README.md), or another) | the provider's own package, and an account with it | none installed, nothing connected: the connector host is on and does nothing until then | Settings → Connections; `./rhythm connector list` | `./rhythm connector install <folder>`, then Connections ([../cli/README.md](../cli/README.md#connector), [dev/connectors.md](dev/connectors.md)) |
 | The capture endpoint, `memory.capture` | nothing: your own webhook, CI job or shortcut | off, not connected: `POST /capture` is no route, and no capture token exists | [security.md](security.md#capturing-from-outside) | `memory.capture: on` beside `memory.tools: on`, then `./rhythm capture connect <name>` |
+
+**Settings → Connections** lists every connector this install knows and every connection, each with its health
+(whether Rhythm can reach the account now, and when it last checked) apart from its data's age (when Rhythm last had a
+whole listing or an accepted call, and how many records): a healthy connection with old data, a failed check that keeps
+its last-known data, a plugin that only writes in, and an optional connector nobody configured each say so. A connection
+of an installed provider is made, checked, turned on, allowed actions, renamed, given a new key or disconnected there. One
+of a built-in adapter or a plugin is shown and checked there, and changed only in `rhythm.yaml` with `./rhythm connect`.
+Your AI client reads the same in `get_sync_status`.
 
 Two more things live outside Rhythm and connect only when you do it yourself: **your AI client** (an account with
 ChatGPT, Claude or another MCP client), which the first `up` makes a token file for and which reads nothing until you
@@ -180,7 +190,7 @@ agents, which nothing installs ([../harness/hooks/README.md](../harness/hooks/RE
 | the CSV import folder and the documents folder | looked at every minute | each adapter |
 | Nightscout | every `pollSeconds` (300) | the adapter |
 | Garmin | with a key, every `pollSeconds` (21600, 6 hours); exported files whenever you drop them | the adapter |
-| Sync now | within seconds of someone asking in Sources & settings, one batch at a time, within each source's own limit | a person |
+| Sync now | within seconds of someone asking in Settings → Sources, one batch at a time, within each source's own limit | a person |
 | the embeddings index | a few documents a minute, resuming where it stopped | the embeddings model |
 | the daily jobs | at the engine's start, then every 24 hours: ingest keys over 90 days, screen commands over 30 days and screens unseen for 180 days pruned; memories in the trash past their 14 days deleted for good, at most 1000 a day; memory idempotency keys over 30 days and the recall log's rows over 30 days pruned | always (each does nothing when there is nothing to do) |
 | an offboarding under way | after the trash purge in the daily jobs: once the purge has taken a person's private memories, their emptied private projects are deleted and the offboarding recorded finished; it never starts one, and waits while the person is brought back ([../cli/README.md](../cli/README.md#offboarding-a-person)) | `./rhythm person offboard <id>` (nothing to do when none is under way) |
@@ -214,7 +224,7 @@ rest at its next run ([dev/engine.md](dev/engine.md)).
 
 - **The map** is rebuilt every `graph.refreshSeconds` and shows as stale once it is older than `graph.freshnessSeconds`
   (2100 seconds, 35 minutes).
-- **Sources & settings** shows, for each source, when its newest reading was observed, its last successful sync and when
+- **Settings → Sources** shows, for each source, when its newest reading was observed, its last successful sync and when
   the app retrieved it. A reading that is missing stays missing: it is never replaced with demo data. The Rhythm engine's
   row is connected by its own stars on the map (data, saved documents and dashboards, under the catalog provider id:
   `rhythm`, unless an install kept an older engine's with `RHYTHM_CATALOG_PROVIDER`), observed at the newest of them;
@@ -256,7 +266,15 @@ images and packages.
 - **Scopes**: `memory.scopes` stays `off` until you decide otherwise; how to switch, and what it does not protect, is in
   [security.md](security.md#per-person-memory-scopes).
 - **Upgrades** keep every setting, secret and connector as they were; a setting newer than your `rhythm.yaml` answers off
-  ([../cli/README.md](../cli/README.md#upgrade)).
+  ([../cli/README.md](../cli/README.md#upgrade)). Take a backup before every upgrade ([backups.md](backups.md)): a
+  migration that drops tables (109 drops the 14 dispatch no longer uses) can be undone only from it. Each migration
+  prints its counts as `Migration notice: ...` lines; read them against what you expect. A migration that refuses
+  changes nothing and says what to settle, on the version you ran before, since the new one does not start until it
+  applies. Pause dispatch before an upgrade whose notes ask for it.
+- **Dispatch** ([dev/agent-work.md](dev/agent-work.md)): `./rhythm dispatch status` and `inbox` say what it does and what
+  waits for a person; `./rhythm dispatch pause` stops new launches and lets running work finish; page settings
+  (`./rhythm dispatch configure --page-settings on|off`) let Agent Team and Projects change the pool and a project's ship
+  rule and lead pin ([security.md](security.md#dispatch-settings-from-a-page)).
 - **Someone leaving**: `./rhythm person offboard <id>` on the host, after a preview and their id typed, ends the access
   bound to them at once (their tokens and sessions, Family and source shares) and moves their private memories to the
   trash, from which the purge deletes them after 14 days; the Family memories they wrote stay with them as their

@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { afterEach, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -33,12 +34,8 @@ it("offers every dashboard for every corner, the tall slot included", async () =
   const user = userEvent.setup();
   render(<App />);
   await screen.findByTitle("Week at a glance card");
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
-  const sources = await screen.findByRole("dialog", {
-    name: "Sources & settings",
-  });
+  await openSettings(user, "Home & this screen");
+  const sources = await screen.findByRole("region", { name: "Home & this screen settings" });
   // Named for Home's places, not corners, which several layouts don't have.
   expect(
     within(sources).getByRole("heading", { name: "Home previews" }),
@@ -64,7 +61,7 @@ it("offers every dashboard for every corner, the tall slot included", async () =
     "",
   );
   await user.click(
-    within(sources).getByRole("button", { name: "Close sources" }),
+    screen.getByRole("link", { name: / home$/i }),
   );
   expect(
     await screen.findByText(/A dashboard can live here: choose one/),
@@ -75,12 +72,8 @@ it("draws a corner's new dashboard at once when the choice changes", async () =>
   const user = userEvent.setup();
   const { container } = render(<App />);
   await screen.findByTitle("Week at a glance card");
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
-  const sources = await screen.findByRole("dialog", {
-    name: "Sources & settings",
-  });
+  await openSettings(user, "Home & this screen");
+  const sources = await screen.findByRole("region", { name: "Home & this screen settings" });
   await user.selectOptions(
     within(sources).getByRole("combobox", { name: "Main corner" }),
     "Sample training week",

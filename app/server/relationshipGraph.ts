@@ -14,7 +14,7 @@ const enginePage = /^o:[0-9]{1,5}$/;
 
 // The map from the engine (app_graph). Discovery and refresh read the overview; one star's
 // record, text or readings are read when it is opened. Search and neighbours run in the engine
-// over every star a person can read, not only the overview's, a page at a time.
+// over readable stars and native catalog records beyond the refresh, one page at a time.
 export async function readRelationshipGraph(
   request: Request,
   input: Record<string, unknown>,

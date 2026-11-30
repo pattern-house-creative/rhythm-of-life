@@ -1,0 +1,10 @@
+{
+  "id": "reference",
+  "name": "Reference board",
+  "version": "1.0.0",
+  "protocol": [1],
+  "service": "connector-reference",
+  "port": 8080,
+  "compose": "compose.yaml",
+  "docs": "README.md"
+}

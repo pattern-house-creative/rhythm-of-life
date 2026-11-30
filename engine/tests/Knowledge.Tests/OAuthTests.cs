@@ -197,6 +197,31 @@ public sealed class OAuthDatabaseTests(DatabaseFixture fixture) : IClassFixture<
         }
     }
 
+    [PostgresFact] public async Task Revoking_a_reader_preserves_the_original_bearer_and_the_separate_OAuth_grant()
+    {
+        var directory = Temp();
+        try
+        {
+            await using var server = await Open(directory);
+            var personal = await Credential(directory);
+            var oauth = await Credential(directory);
+            var verifier = Verifier();
+            var tokens = await TokenResponse(await Exchange(server.Client, await Code(server.Client, oauth.Token, verifier), verifier));
+            var principals = new Principals(fixture.Source);
+            var path = Path.Combine(directory, "reader");
+            await principals.Create("oauth-sample-reader", "reader", null, null, path, default, readAs: personal.Name);
+            using var readerConsent = await Consent(server.Client, await File.ReadAllTextAsync(path), Parameters(Verifier()));
+            Assert.Equal(HttpStatusCode.Unauthorized, readerConsent.StatusCode);
+            Assert.Equal(1, await principals.Revoke("oauth-sample-reader", default));
+            using var bearer = await Mcp(server.Client, personal.Token);
+            Assert.Equal(personal.Id.ToString(), await bearer.Content.ReadAsStringAsync());
+            using var access = await Mcp(server.Client, tokens.GetProperty("access_token").GetString());
+            Assert.Equal(oauth.Id.ToString(), await access.Content.ReadAsStringAsync());
+            await TokenResponse(await Refresh(server.Client, tokens.GetProperty("refresh_token").GetString()!));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [PostgresFact] public async Task Expiry_of_the_underlying_credential_ends_existing_OAuth_access_and_refresh()
     {
         var directory = Temp();

@@ -160,8 +160,10 @@ public sealed class EngineLoginTests(DatabaseFixture fixture) : IClassFixture<Da
     // operator last ran it, that no memory is in any more, in the trash or out, whoever calls it. A trigger (Triggers) has
     // no caller either: 072's offboarding_returned, on subjects, only records on the offboarding of a person made current
     // that they were brought back, which makes every step wait, and deletes and moves nothing (OffboardingTests).
+    // The work layer's minute pass (102) is one too: work_issue_standing approves only what a project's rule the operator set
+    // lists, under the native owner and the generation read, and work_lane_observe adds only the threads seen on a lane's branch.
     static readonly string[] Jobs = ["prune_memory_requests", "prune_recall_log", "purge_memory_trash", "memory_staleness_pass", "prune_made_links",
-        "memory_insight_accrue", "offboard_close"];
+        "memory_insight_accrue", "offboard_close", "dispatch_auto_approve", "work_lane_observe"];
     static readonly string[] Triggers = ["offboarding_returned"];
     static readonly string[] Operator = ["import_memory", "import_memory_commitment", "import_memory_decision", "import_memory_due", "import_memory_standing", "import_memory_work", "import_memory_link",
         "import_memory_project", "import_second_brain_link", "import_second_brain_memory", "import_second_brain_project", "disconnect_capture",
@@ -251,5 +253,180 @@ public sealed class EngineLoginTests(DatabaseFixture fixture) : IClassFixture<Da
         await tx.RollbackAsync();
     }
 
+    // A row lock (FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE, FOR KEY SHARE) needs UPDATE rights on its table, which the
+    // engine's login has on no memory table: taken straight from the engine's code it is refused ("permission denied for
+    // table memories", as Grill it's lock was before migration 115), while every database test, run as the table owner,
+    // passes. A memory row is locked inside its checked function instead (work_grill_hold, 115; those of 102 and 106). So
+    // no file of engine/src may hold one: the scan reads every string literal there (a run joined by + as one statement)
+    // and names the file and line of each lock whose tables, those named after FROM or JOIN before it in its statement (or
+    // only those OF names), include one checked_tables() lists. The scan is checked on statements made here.
+    [PostgresFact] public async Task No_engine_code_locks_a_row_of_a_memory_table()
+    {
+        var tables = (await MemoryRows.CheckedTables(Source)).ToHashSet(StringComparer.Ordinal);
+        string[] Locks(string code) => [.. SqlLocks.Find(code, tables).Select(x => $"{x.Line}:{x.Table}")];
+        Assert.Equal(["1:memories"], Locks("""await using var hold = new NpgsqlCommand("SELECT 1 FROM memories m WHERE m.id=@t FOR UPDATE", c, tx);"""));
+        Assert.Equal(["5:memory_work"], Locks(""""
+            var a = 1;
+            await using var cmd = Command($"""
+                SELECT w.state FROM memory_work w JOIN memories m ON m.id=w.memory_id
+                WHERE m.id=@t AND {Visible}
+                FOR NO KEY UPDATE OF w
+                """, readable);
+            """"));
+        Assert.Equal(["1:memory_trash"], Locks("""x("SELECT 1 FROM ONLY public.\"memory_trash\" t WHERE t.memory_id=@t FOR KEY SHARE");"""));
+        Assert.Equal(["2:memories"], Locks("x(\"SELECT 1 FROM memories \" +\n  \"WHERE id=@t FOR UPDATE\");"));
+        Assert.Equal(["1:memory_work"], Locks("""x($"SELECT 1 FROM memory_work WHERE state={(a ? "'ready'" : "'backlog'")} FOR UPDATE", '"');"""));
+        Assert.Equal(["1:memory_projects"], Locks("""var q = '"'; x(@"SELECT 1 FROM memory_projects WHERE slug=""a"" FOR SHARE");"""));
+        // Not a lock on a memory table: another table's, one OF leaves a memory table out of, a statement of its own after
+        // one that reads a memory table, a function's rows, and words in a comment.
+        Assert.Empty(Locks("""x("SELECT mode FROM dispatch_settings WHERE connection_id=@c FOR UPDATE");"""));
+        Assert.Empty(Locks("""x("SELECT s.status FROM subjects s JOIN memory_projects p ON p.subject_id=s.id WHERE s.id=@p FOR SHARE OF s");"""));
+        Assert.Empty(Locks("""x("SELECT 1 FROM memories WHERE false; SELECT 1 FROM dispatch_leads WHERE id=@l FOR UPDATE");"""));
+        Assert.Empty(Locks("""x("SELECT 1 FROM memory_work_waiting(@t) w FOR UPDATE");"""));
+        Assert.Empty(Locks("// The ticket's row is locked FOR UPDATE, FROM memories, in the function.\nx(\"SELECT 1\");"));
+
+        var src = Path.GetFullPath(Path.Combine(Here(), "..", "..", "src"));
+        var found = Directory.GetFiles(src, "*.cs", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
+            .SelectMany(f => SqlLocks.Find(File.ReadAllText(f), tables).Select(x => $"{Path.GetRelativePath(src, f).Replace('\\', '/')}:{x.Line} locks {x.Table}"))
+            .ToArray();
+        Assert.True(found.Length == 0, "A row lock needs UPDATE rights, which the engine's login has on no memory table: take it in a checked "
+            + "function, as work_grill_hold does. " + string.Join("; ", found));
+    }
+
+    // A collection reader's token (rhythm token create --role reader --project, on the engine's login like every token
+    // command): made and bound to its collection, which it reads without locking its row (the scan above).
+    [PostgresFact] public async Task A_collection_readers_token_is_made_under_the_engines_own_login()
+    {
+        await using var login = await TestLogin.Make(Source, fixture.Name);
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var harness = await Scoped.Principal(Source, "login-reader-maker-" + suffix, "harness");
+        var project = (await new MemoryStore(Source).CreateProject(harness, new("DEMO reader samples", Slug: "login-reader-" + suffix, Scope: "shared"),
+            MemoryLogins.Mcp, default)).Project;
+        var folder = Directory.CreateTempSubdirectory("rhythm-login-reader-");
+        try
+        {
+            await new Principals(login.Source).Create("login-reader-" + suffix, "reader", null, null, Path.Combine(folder.FullName, "token"), default,
+                readProject: project.Id);
+            Assert.Equal(project.Id, await MemoryRows.Scalar(Source, "SELECT read_project FROM principals WHERE name=@n", ("n", "login-reader-" + suffix)));
+        }
+        finally { folder.Delete(true); }
+    }
+
     static string Here([System.Runtime.CompilerServices.CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
+}
+
+// The row locks a C# file's SQL takes on the given tables (EngineLoginTests): each string literal (regular, verbatim, raw,
+// interpolated; a run of them joined by + read as one statement), with each lock clause's tables: those named after FROM
+// or JOIN since the statement's last ';', or only those whose name or alias OF lists. Comments and character literals
+// are skipped, and an interpolated string's holes are read as code, so a string inside one doesn't end it.
+internal static partial class SqlLocks
+{
+    [System.Text.RegularExpressions.GeneratedRegex("""\bFOR\s+(?:NO\s+KEY\s+UPDATE|UPDATE|KEY\s+SHARE|SHARE)\b(?:\s+OF\s+(?<of>[\w"\\]+(?:\s*,\s*[\w"\\]+)*))?""",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex Lock();
+
+    // A table after FROM or JOIN (ONLY, the schema and quotes, escaped or not, allowed; never a function's rows), and its alias.
+    [System.Text.RegularExpressions.GeneratedRegex("""\b(?:FROM|JOIN)\s+(?:ONLY\s+)?(?:\\?"?public\\?"?\s*\.\s*)?\\?"?(?<table>[A-Za-z_]\w*)(?!\w)\\?"?(?!\s*\()(?:\s+(?:AS\s+)?(?<alias>[A-Za-z_]\w*))?""",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex Named();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*\+\s*$")]
+    private static partial System.Text.RegularExpressions.Regex Plus();
+
+    public static IEnumerable<(int Line, string Table)> Find(string code, IReadOnlySet<string> tables)
+    {
+        var literals = new List<(int Start, int Content, int End, int After)>();
+        Code(code, 0, literals, false);
+        // A run of literals joined by + is one statement: from the first one's text to the last one's.
+        var statements = new List<(int Start, int End)>();
+        for (var i = 0; i < literals.Count; i++)
+        {
+            var (start, end) = (literals[i].Content, literals[i].End);
+            while (i + 1 < literals.Count && Plus().IsMatch(code[literals[i].After..literals[i + 1].Start])) end = literals[++i].End;
+            statements.Add((start, end));
+        }
+        foreach (var (start, end) in statements)
+        {
+            var sql = code[start..end];
+            foreach (System.Text.RegularExpressions.Match m in Lock().Matches(sql))
+            {
+                var before = sql[..m.Index];
+                before = before[(before.LastIndexOf(';') + 1)..];
+                var of = m.Groups["of"].Success
+                    ? m.Groups["of"].Value.Split(',').Select(x => x.Trim().Trim('"', '\\').ToLowerInvariant()).ToHashSet(StringComparer.Ordinal) : null;
+                var line = 1 + code.AsSpan(0, start + m.Index).Count('\n');
+                foreach (var table in Named().Matches(before)
+                    .Select(n => (Table: n.Groups["table"].Value.ToLowerInvariant(), Alias: n.Groups["alias"].Success ? n.Groups["alias"].Value.ToLowerInvariant() : null))
+                    .Where(n => tables.Contains(n.Table) && (of is null || of.Contains(n.Table) || n.Alias is not null && of.Contains(n.Alias)))
+                    .Select(n => n.Table).Distinct())
+                    yield return (line, table);
+            }
+        }
+    }
+
+    // Code from i to the end, or in an interpolation hole to the } that closes it (the index after it is returned).
+    static int Code(string s, int i, List<(int, int, int, int)> found, bool hole)
+    {
+        var depth = 0;
+        while (i < s.Length)
+        {
+            var c = s[i];
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '/') { var n = s.IndexOf('\n', i); i = n < 0 ? s.Length : n; continue; }
+            if (c == '/' && i + 1 < s.Length && s[i + 1] == '*') { var n = s.IndexOf("*/", i + 2, StringComparison.Ordinal); i = n < 0 ? s.Length : n + 2; continue; }
+            if (c == '\'')
+            {
+                var j = i + 1;
+                j += j < s.Length && s[j] == '\\' ? 2 : 1;
+                while (j < s.Length && s[j] != '\'') j++;
+                i = j + 1;
+                continue;
+            }
+            if (c is '"' or '$' or '@' && Literal(s, i, found) is var after && after > i) { i = after; continue; }
+            if (hole && c == '{') depth++;
+            else if (hole && c == '}' && depth-- == 0) return i + 1;
+            i++;
+        }
+        return i;
+    }
+
+    // The literal starting at i (its $ and @ first), recorded, and the index after it; i itself when none starts there.
+    static int Literal(string s, int i, List<(int, int, int, int)> found)
+    {
+        var j = i;
+        var (dollars, verbatim) = (0, false);
+        while (j < s.Length && s[j] is '$' or '@') { if (s[j] == '$') dollars++; else verbatim = true; j++; }
+        if (j >= s.Length || s[j] != '"') return i;
+        var quotes = 0;
+        while (j + quotes < s.Length && s[j + quotes] == '"') quotes++;
+        if (!verbatim && quotes >= 3)
+        {
+            var content = j + quotes;
+            var close = s.IndexOf(new string('"', quotes), content, StringComparison.Ordinal);
+            var end = close < 0 ? s.Length : close;
+            found.Add((i, content, end, Math.Min(s.Length, end + quotes)));
+            return Math.Min(s.Length, end + quotes);
+        }
+        if (!verbatim && quotes == 2) return j + 2;
+        var k = j + 1;
+        // A hole's own literals are part of this one's text: they are not recorded again.
+        var inner = new List<(int, int, int, int)>();
+        while (k < s.Length)
+        {
+            if (!verbatim && s[k] == '\\') { k += 2; continue; }
+            if (s[k] == '"')
+            {
+                if (verbatim && k + 1 < s.Length && s[k + 1] == '"') { k += 2; continue; }
+                break;
+            }
+            if (dollars > 0 && s[k] == '{')
+            {
+                if (k + 1 < s.Length && s[k + 1] == '{') { k += 2; continue; }
+                k = Code(s, k + 1, inner, true);
+                continue;
+            }
+            k++;
+        }
+        found.Add((i, j + 1, Math.Min(k, s.Length), Math.Min(k + 1, s.Length)));
+        return Math.Min(k + 1, s.Length);
+    }
 }

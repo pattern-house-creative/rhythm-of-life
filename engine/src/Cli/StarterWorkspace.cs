@@ -8,31 +8,46 @@ namespace Knowledge.Cli;
 
 // Each template and its installation receipt commit together. The receipt lives in the backed-up
 // database, so restarts and restores also preserve renamed, edited or deliberately removed content.
-public static class StarterWorkspace
+public static partial class StarterWorkspace
 {
     public static bool Available(RhythmConfig config) => MemorySettings.WorkOn(config) && MemorySettings.CapsulesOn(config);
 
+    public const string Usage = "Use starter workspace, starter groceries, starter project <slug>, starter agents <dashboard id> or starter projects <dashboard id> "
+        + "(add --replace to install over a page changed since the starter installed it).";
+
     public static async Task<int> Run(DeployFolder deploy, string[] args, TextWriter output, CancellationToken ct)
     {
-        if (args is not (["workspace"] or ["groceries"] or ["project", _]))
-            throw new ArgumentException("Use starter workspace, starter groceries, or starter project <slug>.");
+        var replace = args.Contains("--replace");
+        var plain = args.Where(a => a != "--replace").ToArray();
+        if (plain is not (["workspace"] or ["groceries"] or ["project", _] or ["agents", _] or ["projects", _]) || replace && plain[0] is not ("agents" or "projects"))
+            throw new ArgumentException(Usage);
         var config = RhythmConfig.Load(deploy.Settings);
         if (!RhythmConfig.Loaded) RhythmConfig.Current = config;
-        var project = args.Length == 2 ? args[1] : null;
-        if (project is not null && !Regex.IsMatch(project, @"\A[a-z0-9][a-z0-9-]{0,63}\z"))
+        var project = plain.Length == 2 ? plain[1] : null;
+        if (plain[0] == "project" && !Regex.IsMatch(project!, @"\A[a-z0-9][a-z0-9-]{0,63}\z"))
             throw new ArgumentException("Use a project slug of up to 64 lowercase letters, digits and hyphens.");
-        if (args[0] == "groceries" ? !MemorySettings.ToolsOn(config) : !Available(config))
-            throw new ArgumentException(args[0] == "groceries"
+        if (plain[0] is "agents" or "projects" && !Guid.TryParseExact(project, "D", out _))
+            throw new ArgumentException($"Name the {(plain[0] == "agents" ? "Agents" : "Projects")} dashboard by its id (the one in its address, such as 0f1e2d3c-...).");
+        if (plain[0] == "groceries" ? !MemorySettings.ToolsOn(config) : !Available(config))
+            throw new ArgumentException(plain[0] == "groceries"
                 ? "Enable memory.tools in rhythm.yaml and run rhythm up before adding Groceries."
                 : "Enable memory.tools, memory.work and memory.capsules in rhythm.yaml and run rhythm up before adding this template.");
         await using var db = NpgsqlDataSource.Create(Engine.EngineConnection());
-        await Install(db, config, args[0], project, output, ct);
+        await Install(db, config, plain[0], project, output, ct, replace);
         return 0;
     }
 
-    internal static async Task Install(NpgsqlDataSource db, RhythmConfig config, string template, string? project, TextWriter output, CancellationToken ct)
+    // The version of a packaged page a starter command installs over an existing dashboard, and the note it saves.
+    static int Version(string template) => template == "agents" ? AgentsVersion : ProjectsVersion;
+    static string PageNote(string template) => template == "agents"
+        ? $"Agent Team: Needs you lists each ticket in Review that is yours to close, milestones included, with Close and its one line (starter version {AgentsVersion})."
+        : $"Projects: the tickets agents filed, listed on their own with Good to go and Drop (starter version {ProjectsVersion}).";
+
+    internal static async Task Install(NpgsqlDataSource db, RhythmConfig config, string template, string? project, TextWriter output, CancellationToken ct,
+        bool replace = false)
     {
-        var key = "starter." + (project is null ? template : "project." +
+        var page = template is "agents" or "projects";
+        var key = "starter." + (project is null ? template : page ? $"{template}.{Version(template)}.{project}" : "project." +
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(project)))[..32]);
         if (await new Principals(db).HasSetting(key, ct)) return;
         var person = await TerminalLogin.For(db, config.FirstPerson, ct);
@@ -44,7 +59,9 @@ public static class StarterWorkspace
             return await cmd.ExecuteScalarAsync(ct);
         }
         await Query("SELECT pg_advisory_xact_lock(hashtextextended('rhythm.starter',0))");
-        if (await Query("INSERT INTO install_settings(key,value) VALUES(@k,'1') ON CONFLICT DO NOTHING RETURNING 1", ("k", key)) is null)
+        // A page's receipt is written once its version is saved, with the SHA-256 of the page it saved.
+        if (page ? await Query("SELECT 1 FROM install_settings WHERE key=@k", ("k", key)) is not null
+            : await Query("INSERT INTO install_settings(key,value) VALUES(@k,'1') ON CONFLICT DO NOTHING RETURNING 1", ("k", key)) is null)
             return;
 
         async Task Note(string? slug, string tag, string content, string? slot = null)
@@ -83,9 +100,7 @@ public static class StarterWorkspace
 
         async Task Board(string asset)
         {
-            var draft = JsonSerializer.Deserialize<DashboardDraft>(Asset(asset + ".json"), DashboardDraft.Json)! with
-                { Html = Asset("style.html") + (asset == "agents" ? Asset("team.html") : "") + Asset(asset + ".html") };
-            if (draft.Problem() is { } problem) throw new ConfigException("Invalid starter dashboard: " + problem);
+            var draft = Draft(asset);
             if (await Query("""
                 SELECT 1 FROM dashboards d JOIN LATERAL
                   (SELECT title FROM dashboard_versions WHERE dashboard_id=d.id ORDER BY version DESC LIMIT 1) v ON true
@@ -111,6 +126,46 @@ public static class StarterWorkspace
             case "project":
                 await ProjectCapsule(project!);
                 break;
+            case "agents" or "projects":
+            {
+                // The packaged Agent Team or Projects page as a new version of an existing dashboard: the same id and title,
+                // its earlier versions kept. Once per dashboard and template version (the receipt), and only over a page
+                // the starter put there and nobody changed since, unless --replace.
+                var board = Guid.ParseExact(project!, "D");
+                string title, html, note; int number; Guid savedBy;
+                await using (var cmd = Database.Command(conn, tx, """
+                    SELECT v.title,v.html,v.note,v.version,v.saved_by FROM dashboards d
+                    JOIN LATERAL (SELECT * FROM dashboard_versions WHERE dashboard_id=d.id ORDER BY version DESC LIMIT 1) v ON true
+                    WHERE d.id=@d AND d.subject_id='household'
+                    """, ("d", board)))
+                await using (var r = await cmd.ExecuteReaderAsync(ct))
+                {
+                    if (!await r.ReadAsync(ct)) throw new ArgumentException("No shared dashboard has that id.");
+                    (title, html, note, number, savedBy) = (r.GetString(0), r.GetString(1), r.IsDBNull(2) ? "" : r.GetString(2), r.GetInt32(3), r.GetGuid(4));
+                }
+                if (!replace)
+                {
+                    // The newest receipt of an earlier version for this dashboard: the page's hash from this release on,
+                    // '1' before it.
+                    var receipt = await Query("""
+                        SELECT value FROM install_settings WHERE key LIKE @prefix||'%' AND key LIKE '%.'||@id AND split_part(key,'.',3) ~ '^[0-9]+$'
+                        ORDER BY split_part(key,'.',3)::int DESC LIMIT 1
+                        """, ("prefix", $"starter.{template}."), ("id", board.ToString("D"))) as string;
+                    var unchanged = receipt is { Length: 64 } ? Hash(html) == receipt : StarterNote().IsMatch(note) && savedBy == person;
+                    if (!unchanged)
+                        throw new ArgumentException($"This dashboard was changed after the starter installed it (its newest version is {number}, \"{note}\"): "
+                            + $"add --replace to install starter version {Version(template)} over it (its versions are kept), or port the change by hand");
+                }
+                var draft = Draft(template);
+                var version = JsonSerializer.Serialize(new { Title = title, draft.Description, draft.Html, Note = PageNote(template),
+                    feeds = draft.Feeds.Select(f => f.Normalized()), writes = (draft.Writes ?? []).Select(w => w.Normalized()),
+                    stars = Array.Empty<DashboardStar>() }, DashboardDraft.Json);
+                await Query("SELECT save_dashboard(@p,@d,NULL,@version::jsonb,ARRAY[]::text[])", ("p", person), ("d", board), ("version", version));
+                var saved = (string)(await Query("SELECT html FROM dashboard_versions WHERE dashboard_id=@d ORDER BY version DESC LIMIT 1", ("d", board)))!;
+                if (await Query("INSERT INTO install_settings(key,value) VALUES(@k,@v) ON CONFLICT DO NOTHING RETURNING 1", ("k", key), ("v", Hash(saved))) is null)
+                    return;
+                break;
+            }
             case "groceries":
                 await Note("groceries", "grocery-list-guide", "Add what you need and mark items purchased as you shop. This shared list is stored in Rhythm.");
                 await Board("groceries");
@@ -119,9 +174,37 @@ public static class StarterWorkspace
         }
         await tx.CommitAsync(ct);
         output.WriteLine(template == "workspace" ? "Projects (including Ideas) and Agents are available in Dashboards."
-            : template == "groceries" ? "Groceries is available in Dashboards. Select Allow edits to use the shared list."
+            : template == "groceries" ? "Groceries is available in Dashboards. Open Dashboard settings and turn on Allow edits to use the shared list."
+            : template == "agents" ? $"Agent Team (starter version {AgentsVersion}) is the newest version of that dashboard. Select Allow edits on it to use its controls."
+            : template == "projects" ? $"Projects (starter version {ProjectsVersion}) is the newest version of that dashboard. Select Allow edits on it to use Good to go, Close, the status menu, notes and Grill it; "
+                + "dispatch takes it from the board it names (rhythm dispatch configure --board <this dashboard's id>)."
             : $"The project capsule for {project} is ready.");
     }
+
+    // The versions of the packaged Agents and Projects pages; each is installed over an existing dashboard once.
+    public const int AgentsVersion = 16;
+    public const int ProjectsVersion = 5;
+
+    static string Hash(string html) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(html)));
+
+    // The notes the starter itself has saved on a page, in every release before page hashes were kept.
+    [GeneratedRegex(@"\A(Installed from (Rhythm starter version \d+|the Rhythm starter templates, version \d+)\b.*|(Agent Team|Projects): .+ \(starter version \d+\)\.)\z")]
+    private static partial Regex StarterNote();
+
+    // A packaged starter dashboard: its manifest, and its page after the shared style.
+    internal static DashboardDraft Draft(string asset)
+    {
+        // A page that opts into its own launcher preview starts with the app's marker (launcherPreviewModel.ts), which the
+        // launcher reads only at the very start of the saved page: it leads, before the shared style.
+        var page = Asset(asset + ".html");
+        var marker = LauncherMarker().Match(page);
+        var draft = JsonSerializer.Deserialize<DashboardDraft>(Asset(asset + ".json"), DashboardDraft.Json)! with
+            { Html = marker.Success ? marker.Value.TrimStart() + Asset("style.html") + page[marker.Length..] : Asset("style.html") + page };
+        return draft.Problem() is { } problem ? throw new ConfigException("Invalid starter dashboard: " + problem) : draft;
+    }
+
+    [GeneratedRegex(@"\A\s*<meta\s+name=""rhythm-launcher-preview""\s+content=""1""\s*/?>\s*", RegexOptions.IgnoreCase)]
+    private static partial Regex LauncherMarker();
 
     static string Asset(string filename)
     {

@@ -136,28 +136,47 @@ public static class MemoryInstructions
             reason on the item when it affects acceptance or someone following up would otherwise need to settle it again.
             Bring consequential choices about privacy, security, significant cost, destructive actions or major product or
             architecture trade-offs to the person. Group outstanding questions and give a recommended default for each.
+            Ask them in your own conversation, with your question tool when you have one, and end your turn there: the
+            answer comes back to you. Never leave a question on a work item, in a report or in a memory for someone to find.
             Follow the project's approval rules for merging, deploying and publishing. Routine discretion grants no release
             permissions. Move an item as the work moves with update_work(id: ..., state: ...): active when
             you start, review when it waits for the person, and done or cancelled with summary: ... saying in a sentence or
-            two what was done or why it was dropped. Say only what is true: done means done. A project's own roadmap file
+            two what was done or why it was dropped. Say only what is true: done means done. Approved project work moves
+            by evidence instead: claim_work makes it active, release_work puts it back to ready, and report_work records
+            what you did and found, where a closing report hands it over for review and its lead's verification makes it
+            done; there update_work refuses a change of state (evidence), and no report lines go on tickets. Never name a model
+            in a dispatch decision: Rhythm picks each thread's model from the owner's pool, and a ticket's model pin (model:... or
+            model-require:...) is the owner's to change once the work is approved. A project's own roadmap file
             stays its plan; its work items are the single pieces of it. When one item cannot start until another is done,
             link(source_id: ..., target_id: ..., type: "depends_on") from the item that waits to the one it waits on: list_work
             then says blocked, and names what it waits on, until that one is done or cancelled. list_work(project: ...,
             state: "open", blocked: false, claimed: false) lists what can start now. Before you start on an item, call
-            claim_work(id: ..., label: "<session title> - <agent>") and keep the claim_id it answers: pass it to update_work as
+            claim_work(id: ..., label: "<session title> - <agent>") and keep the claim_id it answers: pass it to update_work or report_work as
             you move the item, renew it with claim_work(id: ..., claim_id: ...) while you work, and if you stop before it is done,
             release_work(id: ..., claim_id: ...). An item another session holds (claimed) is not yours to move: pick another.
+            A session outside T3 claims with the label its work hook's brief gives and closes its work with report_work kind
+            closing; the owner checks it.
             A refusal coded refused is a check the install added, in its own words: do what it says instead of retrying, since
             only unavailable means the store did not answer. One may refuse a claim on an item that still names an assignee,
             yours included: clear it with update_work(id: ..., clear: ["assignee"], expected_revision: ...), then claim again.
             A step of a project's roadmap that takes several pieces is a milestone: a work item of its own (a feature) that
             depends_on each piece, so it stays blocked until every piece is done or cancelled, and list_work's dependencies
             say how many pieces are done. When you finish its last piece, move the milestone to review for the person.
+            As the orchestrator or a lead that Rhythm's dispatch started, file a problem you hit yourself while working with
+            dispatch_handoff op file (project, work_type, and content with its evidence: what happened, where and when; a
+            lead also names lead), never an idea or a nice-to-have. Rhythm keeps it in Backlog, marked agent-filed. When the
+            answer names close open tickets, nothing is filed: append your evidence to the one that is the same problem, or
+            file again with differs naming each of them and why yours is different. A project holds at most 3 agent-filed
+            tickets that are not bugs and that no person has reviewed. At that limit nothing is filed and the answer names
+            them: add your finding to one of them only when it is the same problem, else to your report_work receipt, never to
+            an unrelated ticket. An agent-filed bug in a project whose lead may merge and deploy without asking is approved on
+            its own and goes to that project's lead together with every other one waiting. A worker tells its lead instead of filing. A ticket the
+            person asks you to file is the person's own: create_work, with no agent-filed tag.
         11. Read the agent-handoffs project capsule when it exists. Find the log by its agent-activity-log tag or its
             opening line, ACTIVITY log of coding agents. For verified shared work append the session, agent, result and work
             item. Keep private work in its original scope. Give shared handoffs the handoff tag, start them with OPEN and
             name the next step. Read each handoff in full and check it against the current project and the person's request.
             Keep ideas in project-ideas or tag them project-idea until the owner wants to promote them. Ask the owner
-            before enabling automatic work pickup.
+            before turning on automatic dispatch.
         """.ReplaceLineEndings("\n") + "\n";
 }

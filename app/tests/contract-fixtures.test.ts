@@ -7,6 +7,7 @@ import {
   requestGarminSync,
 } from "../server/additionalHealth";
 import { handleDocuments } from "../server/documents";
+import { handleConnections } from "../server/connections";
 import { readRelationshipGraph } from "../server/relationshipGraph";
 import { requestRebuild } from "../server/graphRefresh";
 import { cleanInsights, cleanRuns } from "../src/insights";
@@ -327,6 +328,51 @@ it("reads both upload examples, the saved document and the refused file", async 
     ok: false,
     reason: refused.reason,
   });
+});
+
+it("reads the connections examples: the list, a connection made and a refusal", async () => {
+  withEngine();
+  const answer = async (fixtureName: string, init?: RequestInit) =>
+    (
+      await handleConnections(
+        new Request("http://rhythm.example.invalid/api/connections", init),
+        vi.fn().mockResolvedValue(rpc(fixture(fixtureName))),
+      )
+    ).json();
+  const list = fixture("app_connectors.example.json");
+  expect(await answer("app_connectors.example.json")).toEqual({
+    available: true,
+    ...list,
+  });
+  const change = (body: unknown): RequestInit => ({
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const made = fixture("app_connectors.connect.example.json");
+  expect(
+    await answer(
+      "app_connectors.connect.example.json",
+      change({
+        op: "connect",
+        connector: "reference",
+        label: "Sam's board",
+        subject: "sam",
+        credential: "fictional",
+      }),
+    ),
+  ).toEqual({ available: true, ...made });
+  const refused = fixture("app_connectors.refused.example.json");
+  expect(
+    await answer(
+      "app_connectors.refused.example.json",
+      change({
+        op: "rotate",
+        connection: made.connection.id,
+        credential: "fictional",
+      }),
+    ),
+  ).toEqual({ available: true, ...refused });
 });
 
 it("names a provider after a known one when it carries a suffix", () => {

@@ -146,7 +146,9 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     at(size);
     const fake = fakeEngine({ memories: [memory(1, "DEMO: the list.")] });
     const region = await opened(fake.client);
-    const strip = within(region).getByRole("toolbar", { name: "Memory sections" });
+    const strip = within(region).getByRole("toolbar", {
+      name: "Memory sections",
+    });
     expect(
       within(strip)
         .getAllByRole("button")
@@ -388,6 +390,87 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     expect(fake.trash.size).toBe(0);
     await waitFor(() =>
       expect(within(list).getAllByRole("listitem")).toHaveLength(4),
+    );
+  });
+
+  it("asks before a forget of several ends a ticket's work, and says which ticket Delete won't take now", async () => {
+    at(size);
+    const work = { type: "task", state: "active", priority: null } as const;
+    const fake = fakeEngine({
+      memories: [
+        memory(1, "DEMO: a plain note."),
+        memory(2, "DEMO: Mend the gate.", { work }),
+        memory(3, "DEMO: Oil the hinge.", { work, status: "deprecated" }),
+      ],
+      working: [uuid(3)],
+    });
+    const region = await opened(fake.client);
+    const list = await within(region).findByRole("list", {
+      name: "Recent memories",
+    });
+    await within(list).findAllByRole("listitem");
+    // A plain memory alone: no words about tickets.
+    await userEvent.click(
+      within(list).getByRole("checkbox", { name: /a plain note/ }),
+    );
+    const bar = within(region).getByRole("group", {
+      name: "The memories you chose",
+    });
+    await userEvent.click(within(bar).getByRole("button", { name: "Forget…" }));
+    expect(
+      within(region).getByRole("group", { name: "Forget…" }),
+    ).not.toHaveTextContent("ticket");
+    await userEvent.click(
+      within(region).getByRole("button", { name: "Keep them" }),
+    );
+    // With tickets among them, the question says beforehand what Delete does.
+    for (const name of [/Mend the gate/, /Oil the hinge/])
+      await userEvent.click(within(list).getByRole("checkbox", { name }));
+    await userEvent.click(within(bar).getByRole("button", { name: "Forget…" }));
+    const ask = within(region).getByRole("group", { name: "Forget…" });
+    expect(ask).toHaveTextContent(
+      "Move these 3 memories to the trash? Each stays there 14 days, and you can bring it back. Where something still works on a ticket among them (a lead, a session's claim, a check under Needs you), that work ends first and the ticket is cancelled, as Delete does on Projects; it comes back cancelled.",
+    );
+    expect(fake.asked("forget_all")).toEqual([]);
+    await userEvent.click(
+      within(ask).getByRole("button", { name: "Move to the trash" }),
+    );
+    await waitFor(() => expect(fake.asked("forget_all")).toHaveLength(1));
+    const said = await within(region).findByRole("status");
+    expect(said).toHaveTextContent(
+      "Moved 2 memories to the trash, deleted for good after 14 days unless you bring them back. 1 ticket stays: something still works on it, and Delete won't take it now. Open it to see why.",
+    );
+    // The ticket that stays is not counted as someone else's.
+    expect(said).not.toHaveTextContent("not yours to change");
+    await waitFor(() =>
+      expect(within(list).getAllByRole("listitem")).toHaveLength(1),
+    );
+  });
+
+  it("names the one ticket chosen in the question", async () => {
+    at(size);
+    const fake = fakeEngine({
+      memories: [
+        memory(2, "DEMO: Mend the gate.", {
+          work: { type: "bug", state: "ready", priority: 2 },
+        }),
+      ],
+    });
+    const region = await opened(fake.client);
+    const list = await within(region).findByRole("list", {
+      name: "Recent memories",
+    });
+    await within(list).findAllByRole("listitem");
+    await userEvent.click(
+      within(list).getByRole("checkbox", { name: /Mend the gate/ }),
+    );
+    await userEvent.click(
+      within(region).getByRole("button", { name: "Forget…" }),
+    );
+    expect(
+      within(region).getByRole("group", { name: "Forget…" }),
+    ).toHaveTextContent(
+      "Move this memory to the trash? Each stays there 14 days, and you can bring it back. If something still works on this ticket (a lead, a session's claim, a check under Needs you), that work ends first and the ticket is cancelled, as Delete does on Projects; it comes back cancelled.",
     );
   });
 

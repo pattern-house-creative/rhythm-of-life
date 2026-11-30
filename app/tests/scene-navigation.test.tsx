@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -40,7 +41,7 @@ it("is named Rhythm of Life and has no mode switch, tab bar or footer", async ()
   // One route to sources: the settings control and the status line.
   expect(
     screen.getAllByRole("button", {
-      name: /Source status|Your sources|Sources and settings/,
+      name: /Source status|Your sources|^Settings$/,
     }),
   ).toHaveLength(2);
 });
@@ -172,10 +173,8 @@ it("adds one history entry however many views open before returning", async () =
   const push = vi.spyOn(history, "pushState");
   vi.spyOn(history, "back").mockImplementation(() => {});
   const { user } = await explore();
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
-  await screen.findByRole("dialog", { name: "Sources & settings" });
+  await openSettings(user);
+  await screen.findByRole("heading", { name: "Settings" });
   expect(push).toHaveBeenCalledTimes(1);
 });
 
@@ -208,9 +207,7 @@ it("returns focus to what opened the explorer", async () => {
 it("stays open when idle return is switched off", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Display");
   await user.click(
     await screen.findByRole("button", {
       name: "Return to the sky after 2 idle minutes: on",
@@ -221,7 +218,7 @@ it("stays open when idle return is switched off", async () => {
       name: "Return to the sky after 2 idle minutes: off",
     }),
   ).toHaveAttribute("aria-pressed", "false");
-  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("link", { name: / home$/i }));
   await user.click(screen.getByRole("button", { name: "Open Explorer" }));
   const explorer = await screen.findByRole("region", {
     name: "Knowledge explorer",

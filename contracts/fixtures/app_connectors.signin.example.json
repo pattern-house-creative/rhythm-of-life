@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "op": "signin",
+  "signIn": {
+    "id": "00000000-0000-4000-8000-0000000000d1",
+    "url": "https://t3.example.invalid/oauth/mcp/authorize?response_type=code&client_id=DEMO&redirect_uri=http%3A%2F%2Flocalhost%2Frhythm%2Ft3-signed-in&code_challenge=DEMO&code_challenge_method=S256&state=DEMO&resource=https%3A%2F%2Ft3.example.invalid%2Fmcp",
+    "expiresAt": "2026-10-28T12:10:00Z",
+    "redirect": "http://localhost/rhythm/t3-signed-in"
+  }
+}

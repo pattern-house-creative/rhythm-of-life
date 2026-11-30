@@ -94,7 +94,13 @@ public sealed class Retrieval(Database db, ISourceValidation? validation = null,
             FROM ingest_freshness f WHERE {Database.Allowed("f.subject_id","f.provider","CASE WHEN f.subject_id='household' THEN 'shared' ELSE 'private' END")}
             ORDER BY f.last_accepted_at DESC LIMIT 50
             """,ct);
-        return "{\"jobs\":"+jobs+",\"ingest\":"+ingest+"}";
+        // Every connection the caller reads, with health and data age apart, as Sources & settings shows them (ConnectorStatus);
+        // the engine's build and the connectors this install knows only for a caller that reads anything at all.
+        var readable=await Knowledge.Connectors.ConnectorStatus.Readable(db.Source,principal,ct);
+        var connections=await Knowledge.Connectors.ConnectorStatus.Overview(db.Source,RhythmConfig.Current,readable,ct);
+        var known=readable is null || readable.Count>0
+            ? ",\"engine\":"+connections["engine"]!.ToJsonString()+",\"connectors\":"+connections["connectors"]!.ToJsonString() : "";
+        return "{\"jobs\":"+jobs+",\"ingest\":"+ingest+known+",\"connections\":"+connections["connections"]!.ToJsonString()+"}";
     }
     static void Bound(int n,int max) { if(n<1 || n>max) throw new ArgumentException($"Limit must be 1–{max}"); }
     // The rows of `data` a reader may be served: an archive's, or a live source's whose source still holds that revision.

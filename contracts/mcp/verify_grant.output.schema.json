@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/verify_grant.output.schema.json",
+  "title": "verify_grant answer",
+  "description": "The memory tool verify_grant's answer (docs/dev/dispatch.md, Verifying a grant; migrations 102, 106 and 109): the dispatch approval in force for one work item the caller reads, so a worker verifies the same scoped reference its coordinator sees. Never a claim's id or a receipt's words; no project while the item is held for review.",
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "item",
+        "project",
+        "scope",
+        "grant",
+        "in_force",
+        "withdrawn",
+        "source",
+        "at",
+        "lead",
+        "dispatched",
+        "notice"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "item": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "project": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            }
+          ]
+        },
+        "scope": {
+          "const": "work item",
+          "description": "What one grant covers: this one work item, in its project."
+        },
+        "grant": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "format": "uuid"
+            }
+          ],
+          "description": "The grant in force: the approval's id a dispatched claim's label carries (\"T3 dispatch/<grant>/...\"); null when never approved or withdrawn."
+        },
+        "in_force": {
+          "type": "boolean"
+        },
+        "withdrawn": {
+          "type": "boolean",
+          "description": "An approval was recorded for it and is no longer in force."
+        },
+        "source": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "projects",
+                "standing",
+                "owner",
+                "filed"
+              ]
+            }
+          ]
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "format": "date-time"
+            }
+          ]
+        },
+        "lead": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "maxLength": 400
+            }
+          ],
+          "description": "The thread of the lead the approval was handed to, or null."
+        },
+        "dispatched": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "enum": [
+                "waiting",
+                "handed",
+                "working",
+                "review",
+                "done"
+              ]
+            }
+          ],
+          "description": "Where the approval stands: waiting for a lead, handed to one, worked under a claim, in review, or done; null with no approval in force."
+        },
+        "notice": {
+          "type": "string"
+        }
+      },
+      "description": "The approval in force for the work item."
+    },
+    {
+      "$ref": "memory.defs.schema.json#/$defs/refusal"
+    }
+  ]
+}

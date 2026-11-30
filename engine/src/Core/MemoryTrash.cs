@@ -54,10 +54,13 @@ public sealed partial class MemoryStore
 {
     // Into the trash (any channel: nothing is deleted). Expected: the revision the caller read, refused (conflict) when the
     // memory has moved on; null forgets it as it stands. One the caller does not read, one in the trash already and an
-    // unknown id answer alike (unknown).
-    public async Task<MemoryTrashed> Forget(Guid principal, Guid memory, int? expected, MemoryCall call, CancellationToken ct)
+    // unknown id answer alike (unknown). A ticket something still works on is never forgotten the plain way
+    // (MemoryTicketTrash.cs): with endWork (a person's bulk Forget) it goes through the card's Delete, which ends that work
+    // first; else it is refused in words that point to Delete.
+    public async Task<MemoryTrashed> Forget(Guid principal, Guid memory, int? expected, MemoryCall call, CancellationToken ct, bool endWork = false)
     {
-        var (doc, cascade) = await Trashing("SELECT forget_memory(@principal,@id,@expected,@channel,@client,@key)::text", principal, call, ct,
+        var (doc, cascade) = await Trashed("SELECT forget_memory(@principal,@id,@expected,@channel,@client,@key)::text", principal, call,
+            (c, tx, written) => TicketForgotten(c, tx, principal, memory, call, endWork, written, ct), ct,
             ("id", NpgsqlDbType.Uuid, memory), ("expected", NpgsqlDbType.Integer, expected));
         using var held = doc;
         var o = doc.RootElement;
@@ -176,11 +179,20 @@ public sealed partial class MemoryStore
 
     // The trash's write and, in its own transaction, what its cascade did (a trip into the trash retracts a memory and a
     // restore brings it back, migration 049).
-    async Task<(JsonDocument Doc, MemoryCascade? Cascade)> Trashing(string sql, Guid? principal, MemoryCall call, CancellationToken ct,
-        params (string Name, NpgsqlDbType Type, object? Value)[] args)
+    Task<(JsonDocument Doc, MemoryCascade? Cascade)> Trashing(string sql, Guid? principal, MemoryCall call, CancellationToken ct,
+        params (string Name, NpgsqlDbType Type, object? Value)[] args) => Trashed(sql, principal, call, null, ct, args);
+
+    // After the write, in its transaction: its answer kept, another write's answer in its place (the write taken back to the
+    // savepoint before it), or a refusal, which takes it back.
+    delegate Task<JsonDocument> AfterTrashing(NpgsqlConnection c, NpgsqlTransaction tx, JsonDocument written);
+    internal const string BeforeTrashing = "before_trashing";
+
+    async Task<(JsonDocument Doc, MemoryCascade? Cascade)> Trashed(string sql, Guid? principal, MemoryCall call, AfterTrashing? after,
+        CancellationToken ct, params (string Name, NpgsqlDbType Type, object? Value)[] args)
     {
         await using var c = await source.OpenConnectionAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
+        if (after is not null) await tx.SaveAsync(BeforeTrashing, ct);
         JsonDocument doc;
         await using (var cmd = new NpgsqlCommand(sql, c, tx))
         {
@@ -192,6 +204,7 @@ public sealed partial class MemoryStore
             try { doc = JsonDocument.Parse((string)(await cmd.ExecuteScalarAsync(ct))!); }
             catch (PostgresException e) when (Refusal(e) is { } refused) { throw refused; }
         }
+        if (after is not null) doc = await after(c, tx, doc);
         var cascade = doc.RootElement.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
             ? await Cascaded(c, tx, id.GetGuid(), ct) : null;
         await tx.CommitAsync(ct);

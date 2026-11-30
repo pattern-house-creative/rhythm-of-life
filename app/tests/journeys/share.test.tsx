@@ -11,6 +11,7 @@ import {
   appJson,
   inSandbox,
   journey,
+  leave,
   memories,
   memoriesView,
   run,
@@ -72,7 +73,7 @@ journey("sharing one memory exactly", () => {
         name: /Share with Family|Make private/,
       }),
     ).toBeNull();
-    view.unmount();
+    leave(view);
 
     // Story 2, at the terminal: its author shares it. An AI client's token could too; the app cannot.
     const shared = terminal("share-memory", "--person", "alex", saved.id);
@@ -101,7 +102,7 @@ journey("sharing one memory exactly", () => {
       workspace: "private",
     });
     expect(refused.code).toBe("forbidden");
-    again.view.unmount();
+    leave(again.view);
 
     // Its author takes it back, at the terminal: Sam's next read and the household view's find nothing of it.
     terminal("share-memory", "--person", "alex", "--private", saved.id);

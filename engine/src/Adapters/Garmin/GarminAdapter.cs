@@ -16,10 +16,12 @@ namespace Knowledge.Adapters.Garmin;
 //   Export files: Garmin Connect's own exports, read from importPath (GarminExport), with no developer access.
 // Runs on the engine's scheduler: Sync is called every minute and does nothing until a file, a job or the poll is due.
 // Ported from the private version's Garmin worker, which ran as its own container for one fixed person.
-public sealed class GarminAdapter : IMeasurementSource, ISyncNow
+public sealed class GarminAdapter : IMeasurementSource, ISyncNow, IConnectionCheck
 {
     public const string AdapterName = "garmin", Provider = "garmin";
     public string Name => AdapterName;
+    // One account an install: its readings' sources are keyed by provider, subject and external id (Connections).
+    public string Account => Provider;
     public IReadOnlyDictionary<string, ProviderPolicy> Providers { get; } =
         new Dictionary<string, ProviderPolicy> { [Provider] = new(SourceAuthority.AuthorizedArchive, "health") };
     public TimeSpan Interval => TimeSpan.FromMinutes(1);

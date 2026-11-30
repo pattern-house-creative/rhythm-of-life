@@ -110,6 +110,7 @@ try {
   assert.deepEqual((await call(port, "/launcher-companion.json")).json(), {
     version: 1,
     builtins: ["glucose"],
+    previewActions: true,
   });
   assert.equal((await call(port, "/some/view")).status, 200);
   assert.equal((await call(port, "/missing.js")).status, 404);
@@ -144,6 +145,10 @@ try {
   });
   assert.deepEqual((await call(port, "/api/dashboards")).json(), {
     dashboards: [],
+  });
+  // Connections in Sources & settings: the demo has no engine, so none.
+  assert.deepEqual((await call(port, "/api/connections")).json(), {
+    available: false,
   });
   assert.deepEqual((await post(port, "/api/graph-refresh")).json(), {
     accepted: false,

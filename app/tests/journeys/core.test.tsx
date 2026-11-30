@@ -1,3 +1,4 @@
+import { openSettings } from "../settings";
 // What a household already has keeps working (stories 14 and 18), against the real stack and its fictional data: the
 // glucose tile and its panel from a plugin's readings, a note's and a document's stars and readers, a document's original,
 // a data star's readings, a dashboard with its feeds read, and an insight. cli/journeys.sh runs this with every memory
@@ -85,9 +86,7 @@ journey(
         });
         try {
           // A card sits in a corner in place of its tile: Sources & settings gives the corner back to it.
-          await user.click(
-            screen.getByRole("button", { name: "Sources and settings" }),
-          );
+          await openSettings(user, "Home & this screen");
           const corner = await screen.findByRole("combobox", {
             name: /^Main.* corner$/,
           });
@@ -99,7 +98,7 @@ journey(
               (await appJson("/api/dashboards?cards=1")).cards.main ?? null,
             ).toBeNull(),
           );
-          await user.keyboard("{Escape}");
+          await user.click(screen.getByRole("link", { name: / home$/i }));
           await waitFor(() =>
             expect(
               screen.queryByRole("combobox", { name: /^Main.* corner$/ }),

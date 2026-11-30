@@ -233,6 +233,140 @@ public sealed class MemoryStarTests(DatabaseFixture fixture) : IClassFixture<Dat
     }
     static string Star(Guid memory, string subject = "household") => MemoryStars.Key(subject, memory).GraphId;
 
+    [PostgresFact] public async Task App_search_finds_an_older_dashboard_and_rechecks_its_latest_version_on_open()
+    {
+        const string title = "DEMO saffron conservatory";
+        var s = fixture.Source;
+        var who = await MemoryLogins.Make(s, "sky-dashboard-catalog");
+        await Scoped.Mode(s, "off");
+        var garden = (await Store.Create(who.Alex, new("DEMO: shared garden log", Scope: "shared"), MemoryLogins.Mcp, default)).Id;
+        DashboardStar[] stars = [new(Star(garden), "DEMO garden")];
+        using var map = await Rebuilt();
+        var dashboards = new DashboardStore(s, map.Host);
+        var draft = new DashboardDraft(title, "A fictional dashboard", "<p>DEMO</p>",
+            [new("garden", "contents", Star(garden))], "First");
+        var (id, _) = await dashboards.Save(who.Alex, null, null, draft, stars, "First", default);
+        var newer = new List<Guid>();
+        try
+        {
+            for (var i = 0; i < 100; i++)
+                newer.Add((await dashboards.Save(who.Alex, null, null, draft with { Title = $"DEMO later board {i}" }, stars, "First", default)).Id);
+            using var recent = JsonDocument.Parse(await dashboards.List(map.App, default));
+            Assert.Equal(100, recent.RootElement.GetArrayLength());
+            Assert.DoesNotContain(recent.RootElement.EnumerateArray(), row => row.GetProperty("id").GetGuid() == id);
+            var key = new ResourceKey("household", CatalogStars.Provider, "dashboard", id.ToString()).GraphId;
+            Task<GraphPage> Read(string operation, string value) =>
+                map.Host.Read(map.App, null, null, default, new GraphQuery(operation, value), includeCatalog: true);
+            var hit = Assert.Single((await Read("search", title)).nodes);
+            Assert.Equal(key, hit.id);
+            Assert.True(hit.catalogOnly);
+            Assert.Equal(title, Assert.Single((await Read("neighbors", key)).nodes).title);
+            await Scoped.Mode(s, "on");
+            await MemoryLogins.Family(s);
+            await dashboards.Save(who.Alex, id, null, draft with { Feeds = [draft.Feeds[0], new("private", "log", null!, Log: "notes", Subject: "alex")] }, stars, "Private feed", default);
+            for (var pass = 0; pass < 2; pass++)
+            {
+                Assert.Empty((await Read("search", title)).nodes);
+                Assert.Empty((await Read("get", key)).nodes);
+                Assert.Null(await dashboards.Get(map.App, id, null, true, default));
+            }
+        }
+        finally
+        {
+            await Scoped.Mode(s, "off");
+            await Scoped.Execute(s, "DELETE FROM dashboards WHERE id=ANY(@ids)", ("ids", newer.Append(id).ToArray()));
+        }
+    }
+
+    [PostgresFact] public async Task App_search_pages_and_opens_authorized_records_absent_from_the_map()
+    {
+        var s = fixture.Source;
+        var who = await MemoryLogins.Make(s, "sky-catalog");
+        await Scoped.Mode(s, "on");
+        await MemoryLogins.Family(s);
+        try
+        {
+            const string words = "Saffron ledger";
+            var visible = (await Store.Create(who.Alex, new(words + " volume one", Scope: "shared"), MemoryLogins.Mcp, default)).Id;
+            using var map = await Rebuilt(MemoryToolSettings.With("tools: on, work: on"));
+            var task = (await Store.CreateWork(who.Alex, new(words + " repair", Scope: "shared", Project: "sky-ledger"),
+                "bug", null, 2, null, MemoryLogins.Mcp, default)).Write.Id;
+            var project = (await Store.CreateProject(who.Alex, new(words, Scope: "shared"), MemoryLogins.Mcp, default)).Project;
+            var privateNote = (await Store.Create(who.Alex, new(words + " private"), MemoryLogins.Mcp, default)).Id;
+            var blocked = new List<Guid>();
+            foreach (var state in new[] { "held", "deleted", "ended", "deprecated" })
+            {
+                var id = (await Store.Create(who.Alex, new(words + " " + state, Scope: "shared"), MemoryLogins.Mcp, default)).Id;
+                blocked.Add(id);
+                await Scoped.Execute(s, state switch {
+                    "held" => "UPDATE memories SET hold='instructions' WHERE id=@id",
+                    "deleted" => "UPDATE resources SET status='deleted' WHERE id=@id",
+                    "ended" => "UPDATE memories SET valid_from=now()-interval '2 days',valid_until=now()-interval '1 day' WHERE id=@id",
+                    _ => "UPDATE memories SET status='deprecated' WHERE id=@id"
+                }, ("id", id));
+            }
+            var db = new Database(s);
+            await using (var c = await s.OpenConnectionAsync())
+            await using (var tx = await c.BeginTransactionAsync())
+            {
+                await db.Upsert(new("household", "documents", "ledger.txt", "document", "shared", words + " guide", null, "Fictional saved text."),
+                    [], c, tx, default);
+                await tx.CommitAsync();
+            }
+            var projectId = MemoryStars.ProjectKey("household", project.Id).GraphId;
+            var document = new ResourceKey("household", CatalogStars.Provider, "documents", "household:ledger.txt").GraphId;
+            Task<GraphPage> Read(string op, string value, string? cursor = null) =>
+                map.Host.Read(map.App, null, null, default, new GraphQuery(op, value, cursor), includeCatalog: true);
+            Assert.False(await map.Sees(map.App, Star(task)));
+            var hits = (await Read("search", words)).nodes;
+            Assert.Equal(projectId, hits[0].id);
+            Assert.Equal(new[] { projectId, document, Star(visible), Star(task) }.Order(), hits.Select(n => n.id).Order());
+            Assert.Null(hits.Single(n => n.id == Star(visible)).catalogOnly);
+            Assert.True(hits.Single(n => n.id == projectId).catalogOnly);
+            Assert.Equal(new GraphWork("bug", "backlog", 2), (await Read("neighbors", Star(task))).nodes.Single().work);
+            Assert.Equal("Fictional saved text.", (await Read("content", document)).nodes.Single().resource.content);
+            Assert.Equal(words + " repair", (await Read("content", Star(task))).nodes.Single().resource.content);
+            Assert.Equal(hits.Skip(2).Select(n => n.id), (await Read("search", words, "o:2")).nodes.Select(n => n.id));
+            foreach (var id in blocked.Append(privateNote))
+                Assert.Empty((await Read("neighbors", Star(id))).nodes);
+            await Scoped.Execute(s, "UPDATE memories SET hold='instructions' WHERE id=@id", ("id", task));
+            for (var pass = 0; pass < 2; pass++)
+            {
+                Assert.Empty((await Read("content", Star(task))).nodes);
+                Assert.Equal(hits.Where(n => n.id != Star(task)).Select(n => n.id), (await Read("search", words)).nodes.Select(n => n.id));
+            }
+        }
+        finally { await Scoped.Mode(s, "off"); }
+    }
+
+    [PostgresFact] public async Task An_archived_document_removed_between_refreshes_leaves_shared_app_search_and_detail()
+    {
+        const string title = "DEMO saffron archive removal";
+        var s = fixture.Source;
+        await Scoped.Mode(s, "off");
+        var db = new Database(s);
+        Guid id;
+        await using (var c = await s.OpenConnectionAsync())
+        await using (var tx = await c.BeginTransactionAsync())
+        {
+            id = await db.Upsert(new("household", "documents", "saffron.txt", "document", "shared", title, null, "Fictional text."),
+                [], c, tx, default);
+            await tx.CommitAsync();
+        }
+        using var map = await Rebuilt();
+        Task<GraphPage> Read(string op, string value) =>
+            map.Host.Read(map.App, null, null, default, new GraphQuery(op, value), includeCatalog: true);
+        var hit = Assert.Single((await Read("search", title)).nodes);
+        Assert.Null(hit.catalogOnly);
+        await Scoped.Execute(s, "UPDATE resources SET status='deleted' WHERE id=@id", ("id", id));
+        for (var pass = 0; pass < 2; pass++)
+        {
+            Assert.Empty((await Read("search", title)).nodes);
+            Assert.Empty((await Read("neighbors", hit.id)).nodes);
+            Assert.Empty((await Read("content", hit.id)).nodes);
+        }
+    }
+
     [PostgresFact] public async Task With_scopes_off_every_reader_has_every_native_memorys_star_and_its_text()
     {
         var s = fixture.Source;
@@ -396,6 +530,75 @@ public sealed class MemoryStarTests(DatabaseFixture fixture) : IClassFixture<Dat
             Assert.DoesNotContain(explored.stars, x => x.graphId == Star(old));
         }
         finally { try { Directory.Delete(state, true); } catch (IOException) { } }
+    }
+
+    // The sky's search: app_graph's search reaches every star a reader is served, past the
+    // overview's bounded page, work items and projects among them; a name it is given comes first, on the first page, even
+    // when the map ranks it last; and a held, trashed or retracted memory is no one's match, as it is no one's star.
+    [PostgresFact] public async Task A_search_reaches_past_the_overview_names_first_and_finds_no_hidden_memory()
+    {
+        var s = fixture.Source;
+        var who = await MemoryLogins.Make(s, "stars-sky-search");
+        await Scoped.Mode(s, "off");
+        // The oldest of them all, so the map ranks it last.
+        var bell = (await Store.Create(who.Alex, new("DEMO Tamsin bell\nRung at noon on fictional feast days."), MemoryLogins.Mcp, default)).Id;
+        var crowd = new List<Guid>();
+        for (var i = 1; i <= 12; i++) crowd.Add((await Store.Create(who.Alex, new($"DEMO Tamsin bell note {i}."), MemoryLogins.Mcp, default)).Id);
+        var roped = (await Store.CreateWork(who.Alex, new("DEMO: the rope of the Tamsin bell is fraying.", Project: "stars-sky-search-belfry"), "bug", null, 2,
+            null, MemoryLogins.Mcp, default)).Write;
+        var rope = roped.Id;
+        var held = (await Store.Create(who.Alex, new("DEMO Tamsin bell, a held note."), MemoryLogins.Mcp, default)).Id;
+        var trashed = (await Store.Create(who.Alex, new("DEMO Tamsin bell, a trashed note."), MemoryLogins.Mcp, default)).Id;
+        var wrong = (await Store.Create(who.Alex, new("DEMO Tamsin bell, a note marked wrong."), MemoryLogins.Mcp, default)).Id;
+        await Store.SetStatus(who.Alex, wrong, "deprecated", null, MemoryLogins.Mcp, default);
+
+        var config = MemoryToolSettings.With("tools: on, work: on");
+        var registry = new AdapterRegistry([]);
+        var db = new Database(s, registry.Policies(config));
+        var graph = await new Principals(s).System(Principals.GraphName, default);
+        var state = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var host = new RelationshipHost(db, () => RelationshipHostConfiguration.From(config, graph, state) with { GraphNodeLimit = 10 },
+            c => new CatalogRelationshipSource(c, registry, (wanted, ct) => CatalogReader.Inventory(db, c.Principal, wanted, ct)), registry);
+        using var map = new Map(host, state, Guid.Empty);
+        Assert.Equal("complete", await host.Refresh(false, default));
+        var belfry = MemoryStars.ProjectKey("household", roped.Project!.Id).GraphId;
+        // Held and trashed after the pass: no one's at once, with no pass between.
+        await Scoped.Execute(s, "UPDATE memories SET hold='instructions' WHERE id=@id", ("id", held));
+        await Scoped.Execute(s, "UPDATE resources SET status='deleted' WHERE id=@id", ("id", trashed));
+        async Task<List<GraphNode>> Every(string words)
+        {
+            var found = new List<GraphNode>();
+            for (string? cursor = null; ;)
+            {
+                var page = await host.Read(who.Sam, null, null, default, new GraphQuery("search", words, cursor), includeCatalog: true);
+                found.AddRange(page.nodes);
+                if (page.nextCursor is not { } next) return found;
+                cursor = next;
+            }
+        }
+
+        // The overview's page, bounded, leaves it out: the sky never holds it.
+        var overview = await host.Read(who.Sam, null, null, default);
+        Assert.NotNull(overview.nextCursor);
+        Assert.DoesNotContain(overview.nodes, n => n.id == Star(bell));
+        // Its name finds it first, on the first page, before the twelve that start with it.
+        var named = await host.Read(who.Sam, null, null, default, new GraphQuery("search", "DEMO Tamsin bell"), includeCatalog: true);
+        Assert.Equal(Star(bell), named.nodes[0].id);
+        Assert.Equal(10, named.nodes.Count);
+        Assert.NotNull(named.nextCursor);
+        // Every page: every current match, the work item with its work, and none of the hidden ones.
+        var all = await Every("Tamsin bell");
+        var ids = all.Select(n => n.id).ToHashSet();
+        Assert.Equal(all.Count, ids.Count);
+        Assert.Contains(Star(bell), ids);
+        Assert.All(crowd, m => Assert.Contains(Star(m), ids));
+        Assert.Equal(new GraphWork("bug", "backlog", 2), all.Single(n => n.id == Star(rope)).work);
+        foreach (var hidden in new[] { held, trashed, wrong }) Assert.DoesNotContain(Star(hidden), ids);
+        Assert.Equal(14, ids.Count);
+        // The work item's project, by its own name.
+        var project = (await map.Nodes(who.Sam)).Single(n => n.id == belfry);
+        Assert.Equal("project", project.type);
+        Assert.Equal(belfry, (await Every(project.title)).First().id);
     }
 
     // With scopes on a replaced private fact is its owner's alone, as any private star is (SB-P4-11).

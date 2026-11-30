@@ -8,8 +8,9 @@ namespace Knowledge;
 // is written once to a file and shown to no one. Roles: harness (an AI client), app (the app's facade: exactly one
 // with no person, the shared app token's; a viewer session's credential, still to come, is one bound to its person,
 // D-070), ingest (an external plugin, scoped by rhythm.yaml), capture (a webhook's, a CI job's or a shortcut's, which
-// saves a memory into one scope and reads nothing, SB-P7-01, migration 067) and system (the engine's own jobs, which have
-// no usable token).
+// saves a memory into one scope and reads nothing, SB-P7-01, migration 067), work-hook (the work hook on a person's
+// computer, which reads one project's open lane and one session's own claims through POST /work-hook and nothing else,
+// migration 108) and system (the engine's own jobs, which have no usable token).
 public sealed partial class Principals(NpgsqlDataSource source)
 {
     internal NpgsqlDataSource Source => source;
@@ -67,15 +68,17 @@ public sealed partial class Principals(NpgsqlDataSource source)
     public Task<Guid> Create(string name, string role, string? plugin, string output, CancellationToken ct) => Create(name, role, plugin, null, output, ct);
 
     public async Task<Guid> Create(string name, string role, string? plugin, string? person, string output, CancellationToken ct,
-        DateTimeOffset? expiresAt = null)
+        DateTimeOffset? expiresAt = null, Guid? readProject = null, string? readAs = null)
     {
         if (!NamePattern().IsMatch(name) || name is AppName or GraphName) throw new ArgumentException("name is 1-40 lower case letters, digits, '-', '_' or ':', and not app or graph");
-        if (role is not ("harness" or "ingest")) throw new ArgumentException("role is harness or ingest");
+        if (role is not ("harness" or "ingest" or "reader" or "work-hook")) throw new ArgumentException("role is harness, ingest, reader or work-hook");
+        if ((role == "reader") != (readProject.HasValue || readAs is not null) || readProject.HasValue && readAs is not null)
+            throw new ArgumentException("A reader requires exactly one of --read-as or --project; these options are for readers only");
         if (role == "ingest" != (plugin is not null) || plugin is not null && !RhythmConfig.AdapterPattern().IsMatch(plugin))
             throw new ArgumentException("an ingest token names its plugin (--plugin <name>), and only an ingest token does");
-        if (person is not null && role != "harness")
-            throw new ArgumentException("--person is for a harness token (an AI client); an ingest token writes for its plugin, never as a person");
-        return await Make(name, role, plugin, person, output, expiresAt, ct);
+        if (person is not null && role is not ("harness" or "work-hook"))
+            throw new ArgumentException("--person is for a harness or work-hook token (an AI client, or a work hook that reads as that person); an ingest token writes for its plugin, never as a person");
+        return await Make(name, role, plugin, person, output, expiresAt, ct, readProject, readAs);
     }
 
     // A capture token (rhythm capture connect, SB-P7-01): it writes into one scope, a person's private scope once scopes are
@@ -86,7 +89,8 @@ public sealed partial class Principals(NpgsqlDataSource source)
         return Make(name, "capture", null, person, output, expiresAt, ct);
     }
 
-    async Task<Guid> Make(string name, string role, string? plugin, string? person, string output, DateTimeOffset? expiresAt, CancellationToken ct)
+    async Task<Guid> Make(string name, string role, string? plugin, string? person, string output, DateTimeOffset? expiresAt, CancellationToken ct,
+        Guid? readProject = null, string? readAs = null)
     {
         if (expiresAt <= DateTimeOffset.UtcNow) throw new ArgumentException("The token expiry must be in the future");
         var full = Path.GetFullPath(output);
@@ -107,9 +111,27 @@ public sealed partial class Principals(NpgsqlDataSource source)
                         throw new ArgumentException($"{person} is not a person this install knows: people become known when the engine starts, "
                             + "so list them in rhythm.yaml and run ./rhythm up first");
                 }
-        await using (var insert = Database.Command(c, tx, "INSERT INTO principals(id,name,token_hash,role,plugin,person_id,expires_at) VALUES(@id,@n,@h,@r,@p,@person,@expires)",
-            ("id", id), ("n", name), ("h", Hashing.Hash(token)), ("r", role), ("p", plugin), ("person", person), ("expires", expiresAt?.ToUniversalTime())))
+        // The collection is read, not locked: a row lock needs UPDATE rights, which the engine's login (this command's) has
+        // on no memory table. The token's foreign key holds the collection's row while the token is made, so it can't be
+        // deleted in between, and every read checks again that it is still active and not held
+        // (Database.VisibleToCollectionReader), so one archived or held meanwhile gives a reader that reads nothing.
+        if (readProject is not null)
         {
+            await using var project = Database.Command(c, tx,
+                "SELECT 1 FROM memory_projects WHERE id=@id AND subject_id='household' AND status='active' AND NOT held", ("id", readProject));
+            if (await project.ExecuteScalarAsync(ct) is null) throw new ArgumentException("Choose an active shared collection for this reader");
+        }
+        Guid? sourceId = null;
+        if (readAs is not null)
+        {
+            await using var original = Database.Command(c, tx, $"SELECT id FROM principals p WHERE p.name=@name AND {ReadSource} FOR SHARE", ("name", readAs));
+            sourceId = await original.ExecuteScalarAsync(ct) as Guid? ?? throw new ArgumentException("--read-as needs a current non-terminal harness credential name");
+        }
+        await using (var insert = Database.Command(c, tx, "INSERT INTO principals(id,name,token_hash,role,plugin,person_id,expires_at,read_project,read_as) VALUES(@id,@n,@h,@r,@p,@person,@expires,@project,@source)",
+            ("id", id), ("n", name), ("h", Hashing.Hash(token)), ("r", role), ("p", plugin), ("person", person), ("expires", expiresAt?.ToUniversalTime()), ("project", readProject), ("source", sourceId)))
+        {
+            insert.Parameters["source"].NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid;
+            insert.Parameters["project"].NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid;
             insert.Parameters["p"].NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text;
             insert.Parameters["person"].NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text;
             insert.Parameters["expires"].NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.TimestampTz;
@@ -130,6 +152,7 @@ public sealed partial class Principals(NpgsqlDataSource source)
     // Enabled take this condition on `p`.
     public const string PersonCurrent = "(p.person_id IS NULL OR EXISTS(SELECT 1 FROM subjects s WHERE s.id=p.person_id AND s.status='current'))";
     public const string TokenCurrent = "p.enabled AND NOT p.terminal AND (p.expires_at IS NULL OR p.expires_at>clock_timestamp())";
+    public const string ReadSource = "p.role='harness' AND " + TokenCurrent + " AND " + PersonCurrent;
 
     // Whether a token still opens the engine as a harness (`rhythm up` checks the token files it points people to).
     public async Task<bool> Enabled(string token, CancellationToken ct)
@@ -139,21 +162,29 @@ public sealed partial class Principals(NpgsqlDataSource source)
         return await cmd.ExecuteScalarAsync(ct) is true;
     }
 
-    // rhythm token revoke <name>: a harness, plugin or capture token, or a viewer session's credential (an app principal bound
-    // to a person, D-070), which token list shows; never the shared app token's principal, whose file is its authority. A
+    // rhythm token revoke <name>: a harness, reader, plugin, capture or work-hook token, or a viewer session's credential (an
+    // app principal bound to a person, D-070), which token list shows; never the shared app token's principal, whose file is its authority. A
     // capture token's mirrors stay, read-only, until rhythm capture disconnect moves them to the trash (migration 067).
     public Task<int> Revoke(string name, CancellationToken ct) => AsHost(
-        "UPDATE principals SET enabled=false WHERE name=@n AND (role IN ('harness','ingest','capture') OR role='app' AND person_id IS NOT NULL) AND enabled",
+        "UPDATE principals SET enabled=false WHERE name=@n AND (role IN ('harness','reader','ingest','capture','work-hook') OR role='app' AND person_id IS NOT NULL) AND enabled",
         ct, ("n", name));
 
     // After a leak (rhythm token revoke --all): every token anyone was given is disabled at once, for good: each harness,
-    // plugin and capture token, a viewer session's credential (an app principal bound to a person, D-070) and any legacy one.
+    // reader, plugin, capture and work-hook token, a viewer session's credential (an app principal bound to a person, D-070)
+    // and any legacy one.
     // The shared app token's principal is left alone: its file is the authority and the engine takes it back from there
     // every minute (SyncApp), so it is replaced by writing a new file, not here. The engine's own principals have no
     // usable token. Nothing turns a disabled token on again: new ones are made with token create (capture connect for a
     // capture token).
     public Task<int> RevokeAll(CancellationToken ct) => AsHost(
-        "UPDATE principals SET enabled=false WHERE enabled AND (role IN ('harness','ingest','legacy','capture') OR role='app' AND person_id IS NOT NULL)", ct);
+        "UPDATE principals SET enabled=false WHERE enabled AND (role IN ('harness','reader','ingest','legacy','capture','work-hook') OR role='app' AND person_id IS NOT NULL)", ct);
+
+    // Whether any work-hook token is enabled now, which is what token revoke --all's message says.
+    public async Task<bool> AnyWorkHook(CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT EXISTS(SELECT 1 FROM principals WHERE role='work-hook' AND enabled)");
+        return await cmd.ExecuteScalarAsync(ct) is true;
+    }
 
     // Whether any capture token is enabled now, which is what token revoke --all's message says.
     public async Task<bool> AnyCapture(CancellationToken ct)
@@ -236,6 +267,8 @@ public sealed partial class Principals(NpgsqlDataSource source)
         public Guid Id { get; init; }
         public DateTimeOffset? LastUsedAt { get; init; }
         public DateTimeOffset? ExpiresAt { get; init; }
+        public Guid? ReadProject { get; init; }
+        public string? ReadAs { get; init; }
     }
 
     public async Task<IReadOnlyList<Token>> List(CancellationToken ct)
@@ -243,9 +276,9 @@ public sealed partial class Principals(NpgsqlDataSource source)
         var rows = new List<Token>();
         await using var cmd = source.CreateCommand($"""
             SELECT p.name,CASE WHEN p.terminal THEN 'terminal' ELSE p.role END,p.plugin,p.person_id,s.status,p.created_at,
-              (p.role='app' AND p.person_id IS NOT NULL AND NOT {ViewerSessions.Current}),p.id,p.last_used_at,p.expires_at
-            FROM principals p LEFT JOIN subjects s ON s.id=p.person_id
-            WHERE p.enabled AND p.role IN ('harness','app','ingest','capture') ORDER BY p.role,p.name,p.created_at
+              (p.role='app' AND p.person_id IS NOT NULL AND NOT {ViewerSessions.Current}),p.id,p.last_used_at,p.expires_at,p.read_project,original.name
+            FROM principals p LEFT JOIN subjects s ON s.id=p.person_id LEFT JOIN principals original ON original.id=p.read_as
+            WHERE p.enabled AND p.role IN ('harness','reader','app','ingest','capture','work-hook') ORDER BY p.role,p.name,p.created_at
             """);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
@@ -253,6 +286,8 @@ public sealed partial class Principals(NpgsqlDataSource source)
             rows.Add(new(reader.GetString(0), reader.GetString(1), Text(2), Text(3), Text(4), reader.GetFieldValue<DateTimeOffset>(5), reader.GetBoolean(6))
             {
                 Id = reader.GetGuid(7),
+                ReadProject = reader.IsDBNull(10) ? null : reader.GetGuid(10),
+                ReadAs = Text(11),
                 LastUsedAt = reader.IsDBNull(8) ? null : reader.GetFieldValue<DateTimeOffset>(8),
                 ExpiresAt = reader.IsDBNull(9) ? null : reader.GetFieldValue<DateTimeOffset>(9)
             });

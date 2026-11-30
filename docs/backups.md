@@ -32,6 +32,7 @@ rewrites the `/staging/...` paths.
 | the archive (`/var/lib/rhythm/archive`): the originals of imported records | `secrets/`: the backup password (offline, below); the rest can be made again |
 | | your notes folder and import folder: they are your own files, back them up as such |
 | | the downloaded local model (it downloads again) |
+| | the keys people entered for connections in Settings → Connections, and the tokens of T3 sign-ins (in the engine's data folder, never in the database): after a restore onto a new machine, enter each again or sign in to T3 again; its connection, records and history come back |
 
 ## Once: the password and the repository
 

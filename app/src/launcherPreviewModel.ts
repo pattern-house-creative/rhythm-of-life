@@ -35,9 +35,12 @@ export function launcherSummary(
   const available = dashboard.feeds
     .map((f) => data.feeds[f.name])
     .filter((f) => f?.status === "ok");
+  // A card reads the preview (fewer rows, the newest kept: previewOf says how many there are), so
+  // previewOf alone is not partial: what a card shows, the latest value and its last points, is
+  // whole. A count it shows is marked "+" (a log's entries). Cut short, or a feed missing, is partial.
   const partial =
     available.length !== dashboard.feeds.length ||
-    available.some((f) => f.truncated === true || number(f.previewOf));
+    available.some((f) => f.truncated === true);
   for (const declaration of dashboard.feeds) {
     const f = data.feeds[declaration.name];
     if (!f || f.status !== "ok" || f.kind !== declaration.kind) continue;

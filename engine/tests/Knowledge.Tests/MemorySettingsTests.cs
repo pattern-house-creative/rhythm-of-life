@@ -101,9 +101,10 @@ public sealed class MemorySettingsTests
     {
         Assert.Equal("draft", MemorySettings.NewStatus);
         // Capture lanes: none is built, and each one to come is an adapter, off unless its section says enabled. The
-        // adapters a new install has on are the local ones below; a new adapter on by default fails here.
+        // adapters a new install has on are the local ones below and the connector host, which captures nothing until an
+        // operator installs a provider and a person connects an account; a new adapter on by default fails here.
         var example = RhythmConfig.Load(Example);
-        Assert.Equal(["notes", "csv", "documents", "embeddings"], example.Adapters.Keys.Where(example.AdapterEnabled));
+        Assert.Equal(["notes", "csv", "documents", "embeddings", "connectors"], example.Adapters.Keys.Where(example.AdapterEnabled));
         Assert.DoesNotContain(example.Plugins.Values, p => p.Enabled);
     }
 
@@ -428,7 +429,7 @@ public sealed class MemorySettingsDatabaseTests(DatabaseFixture fixture) : IClas
         {
             (new[] { "create", "nobody-phone", "--person", "nobody" }, "not a person this install knows"),
             (new[] { "create", "house-phone", "--person", "household" }, "not a person this install knows"),
-            (new[] { "create", "--role", "ingest", "--plugin", "cgm", "--person", "alex" }, "--person is for a harness token"),
+            (new[] { "create", "--role", "ingest", "--plugin", "cgm", "--person", "alex" }, "--person is for a harness or work-hook token"),
             (new[] { "create", "empty-phone", "--person" }, "--person names a person id"),
         })
         {

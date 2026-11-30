@@ -762,7 +762,72 @@ export interface MemoryCalibration {
   stated: number | null;
   hit: number | null;
 }
+// A ticket's own view (docs/dev/agent-team.md, A ticket in Memories): the Projects card's controls on one ticket, as the projects
+// feed gives its card (work.status, work.close, work.note, work.grill, and the feed's grill), each with the words it is refused in.
+export type TicketEnds = "lead" | "dispatch" | "approval" | "claim" | "check";
+export interface TicketStatusControl {
+  ok: boolean;
+  reason: string | null;
+  revision: number;
+  ends: TicketEnds[];
+  warning: string | null;
+  pieces: string | null;
+}
+export interface TicketGrill {
+  ok: boolean;
+  reason: string | null;
+  session: {
+    state: "starting" | "running" | "unknown";
+    request: string;
+    thread: string | null;
+    link: string | null;
+  } | null;
+}
+export interface TicketControls {
+  id: string;
+  revision: number;
+  state: WorkState;
+  status: TicketStatusControl | null;
+  close: { ok: boolean; reason: string | null; revision: number } | null;
+  note: {
+    ok: boolean;
+    reason: string | null;
+    tells: string;
+    revision: number;
+  } | null;
+  grill: TicketGrill | null;
+  grillSetUp: { ok: boolean; reason: string | null } | null;
+  // Forget… is the plain forget: Delete refuses this ticket (held for review, marked wrong or ended) and nothing is left to
+  // end (no approval in force, no live claim, no open check).
+  forget: boolean;
+}
+// A ticket's write: the card's own team write. state: confirmed or unchanged, or a grill's launch state; summary: Rhythm's words
+// of what it did and ended; revision: the ticket's after it (none for a grill); request: a grill's request id.
+export type TicketWritten = {
+  op:
+    | "ticket_status"
+    | "ticket_delete"
+    | "ticket_close"
+    | "ticket_note"
+    | "ticket_grill";
+  id: string;
+  state: "confirmed" | "unchanged" | "requested" | "queued" | "unknown";
+  summary: string;
+  revision: number | null;
+  request: string | null;
+};
+export const ticketWrites: readonly TicketWritten["op"][] = [
+  "ticket_status",
+  "ticket_delete",
+  "ticket_close",
+  "ticket_note",
+  "ticket_grill",
+];
+// The most a ticket's note holds (AgentTeam.NoteMax), and a Done or Cancelled line (MemoryWork.SummaryMax).
+export const ticketNoteMax = 1000;
+export const ticketLineMax = 280;
 export type MemoryReads = {
+  ticket: { ticket: TicketControls };
   queues: MemoryQueues;
   duplicates: {
     duplicates: DuplicateMemory[];
@@ -911,11 +976,13 @@ export type MemoryReleasedAll = {
   results: MemoryReleaseResult[];
 };
 // Several memories at once (SB-P6-01), a person's steps, each answered on its own.
+// working: a ticket something still works on that the Projects card's Delete won't take now (held for review, marked wrong or
+// ended): it stays where it is. One Delete takes goes through it, its work ended first, and answers forgotten.
 export type MemoryForgottenAll = {
   op: "forget_all";
   results: {
     id: string;
-    result: "forgotten" | "unknown" | "forbidden" | "conflict";
+    result: "forgotten" | "unknown" | "forbidden" | "conflict" | "working";
     revision: number | null;
     nonce: string | null;
     days: number | null;
@@ -1063,7 +1130,8 @@ export type MemoryOp =
   | MemoryGroupUndone["op"]
   | MemoryProjectWritten["op"]
   | MemoryProjectDeleted["op"]
-  | MemoryResolvedAll["op"];
+  | MemoryResolvedAll["op"]
+  | TicketWritten["op"];
 export type MemoryReply<T> =
   | { available: false }
   | ({ available: true; ok: true } & T)
@@ -1095,7 +1163,16 @@ const shapes: Record<MemoryOp, [string[], string[]]> = {
   review: [[], ["scope", "reason", "cursor", "limit"]],
   capture: [
     ["content"],
-    ["scope", "tags", "project", "kind", "importance", "volatility", "key"],
+    [
+      "scope",
+      "tags",
+      "project",
+      "kind",
+      "importance",
+      "volatility",
+      "key",
+      "workType",
+    ],
   ],
   append: [
     ["id", "text"],
@@ -1228,6 +1305,14 @@ const shapes: Record<MemoryOp, [string[], string[]]> = {
   resolve_all: [["action", "items"], []],
   // A person's release of a work item's claim (migration 081), whoever holds it, which the engine takes only with memory.work on.
   release_claim: [["id"], []],
+  // A ticket's own view (docs/dev/agent-team.md, A ticket in Memories): its card's controls, and the card's own writes, each at the
+  // revision read; only with memory.work on.
+  ticket: [["id"], []],
+  ticket_status: [["id", "expected", "state"], ["summary"]],
+  ticket_delete: [["id", "expected"], []],
+  ticket_close: [["id", "expected", "summary"], []],
+  ticket_note: [["id", "expected", "text"], []],
+  ticket_grill: [["id", "request"], ["retry"]],
 };
 // The ops of a person's link steps (run 17), the brief (SB-P5-08) and the old memory (SB-P5-17), which the app's server passes on
 // only while the engine serves the Memories view at all (memory.tools on); otherwise it refuses them as requests it does not know,
@@ -1272,6 +1357,8 @@ export const personLinkOps: readonly string[] = [
   "stop_standing",
   "resolve_all",
   "release_claim",
+  "ticket",
+  ...ticketWrites,
 ];
 // The ops the facade passes on only while the engine's listing names a person's share (memory.share on, memory scopes on).
 export const personShareOps: readonly string[] = ["share", "share_all"];
@@ -1302,6 +1389,7 @@ export const memoryReads: readonly string[] = [
   "decisions",
   "calibration",
   "standing",
+  "ticket",
 ];
 // The most memories one release of several names (MemoryStore.ReleaseAllMax).
 export const releaseAllMax = 50;
@@ -1418,14 +1506,24 @@ const checks: Record<string, (v: unknown, op: string) => boolean> = {
   notHeld: (v) => typeof v === "boolean",
   direction: (v) => one(v, ["out", "in"]),
   window: (v) => one(v, ["overdue", "upcoming", "later"]),
-  // One word per op: a decision's list, or a pair's state.
+  // One word per op: a decision's list, a ticket's state, or a pair's state.
   state: (v, op) =>
     one(
       v,
       op === "decisions"
         ? ["open", "due", "upcoming", "resolved", "scored", "all"]
-        : ["waiting", "used", "rejected"],
+        : op === "ticket_status"
+          ? workStates
+          : ["waiting", "used", "rejected"],
     ),
+  // A ticket's Done or Cancelled line, kept as its summary: one line, with no control character as the engine counts them
+  // (char.IsControl, the C1 range included); a grill's request id, made once per press; a retry of one.
+  summary: (v) =>
+    text(v, ticketLineMax) &&
+    // eslint-disable-next-line no-control-regex
+    !/[\u0000-\u001f\u007f-\u009f]/.test(v),
+  request: (v) => typeof v === "string" && uuid.test(v),
+  retry: (v) => v === true,
   source: (v) => one(v, ["stated", "inferred"]),
   // One word per op: a review queue's, a loop's, a due date's, or an insight's review.
   action: (v, op) =>
@@ -1465,7 +1563,8 @@ const checks: Record<string, (v: unknown, op: string) => boolean> = {
   showInProjects: (v) => typeof v === "boolean",
   archived: (v) => typeof v === "boolean",
   content: (v) => text(v, maxMemoryBytes),
-  text: (v) => text(v, maxMemoryBytes),
+  text: (v, op) =>
+    text(v, op === "ticket_note" ? ticketNoteMax : maxMemoryBytes),
   tags: (v) =>
     Array.isArray(v) && v.length <= 64 && v.every((t) => text(t, 128)),
   clear: (v) =>
@@ -1532,6 +1631,12 @@ export function memoryRequest(body: unknown): Record<string, unknown> | null {
     if (!required.includes(name) && !optional.includes(name)) return null;
     if (!checks[name]?.(value, op)) return null;
   }
+  if (
+    op === "capture" &&
+    Object.hasOwn(body, "workType") &&
+    (body.workType !== "task" || !body.project || !body.scope || !body.key)
+  )
+    return null;
   if (
     op === "update" &&
     ![
@@ -2948,7 +3053,7 @@ const codes = [
   "not_due",
   // A work item another session's claim holds (migration 081): the store's answer to a change of its state without that claim.
   "claimed",
-  // A check the install added to the database (a bare RAISE EXCEPTION, such as a pickup guard) refused the change on purpose,
+  // A check the install added to the database (a bare RAISE EXCEPTION, such as a guard on dispatched claims) refused the change on purpose,
   // in its own words: no outage.
   "refused",
 ];
@@ -3340,6 +3445,149 @@ export function cleanRefusal(v: unknown): MemoryRefused | null {
   };
 }
 
+// A ticket's controls (op ticket), each part as the projects feed's card carries it; null when one doesn't check out.
+const ticketEnds: readonly TicketEnds[] = [
+  "lead",
+  "dispatch",
+  "approval",
+  "claim",
+  "check",
+];
+const why = (v: unknown): v is string | null => v === null || text(v, 300);
+const revised = (v: unknown): v is number => count(v, 1, 2_147_483_647);
+function cleanTicketStatus(v: unknown): TicketStatusControl | null {
+  if (
+    !object(v) ||
+    typeof v.ok !== "boolean" ||
+    !why(v.reason) ||
+    !revised(v.revision) ||
+    !Array.isArray(v.ends) ||
+    v.ends.length > 5 ||
+    !v.ends.every((e) => one(e, ticketEnds)) ||
+    new Set(v.ends).size !== v.ends.length ||
+    !(v.warning === null || text(v.warning, 1000)) ||
+    !(v.pieces === null || text(v.pieces, 200))
+  )
+    return null;
+  return {
+    ok: v.ok,
+    reason: v.reason,
+    revision: v.revision,
+    ends: [...(v.ends as TicketEnds[])],
+    warning: v.warning as string | null,
+    pieces: v.pieces as string | null,
+  };
+}
+function cleanTicketGrill(v: unknown): TicketGrill | null {
+  if (!object(v) || typeof v.ok !== "boolean" || !why(v.reason)) return null;
+  const s = v.session;
+  if (s === null) return { ok: v.ok, reason: v.reason, session: null };
+  if (
+    !object(s) ||
+    !one(s.state, ["starting", "running", "unknown"]) ||
+    !id(s.request) ||
+    !(s.thread === null || text(s.thread, 400)) ||
+    !(s.link === null || text(s.link, 2000))
+  )
+    return null;
+  return {
+    ok: v.ok,
+    reason: v.reason,
+    session: {
+      state: s.state as "starting" | "running" | "unknown",
+      request: s.request,
+      thread: s.thread as string | null,
+      link: s.link as string | null,
+    },
+  };
+}
+export function cleanTicket(v: unknown): TicketControls | null {
+  if (
+    !object(v) ||
+    !id(v.id) ||
+    !revised(v.revision) ||
+    !one(v.state, workStates)
+  )
+    return null;
+  const status = v.status === null ? null : cleanTicketStatus(v.status);
+  const c = v.close,
+    n = v.note,
+    g = v.grillSetUp;
+  const close =
+    c === null
+      ? null
+      : object(c) &&
+          typeof c.ok === "boolean" &&
+          why(c.reason) &&
+          revised(c.revision)
+        ? { ok: c.ok, reason: c.reason, revision: c.revision }
+        : undefined;
+  const note =
+    n === null
+      ? null
+      : object(n) &&
+          typeof n.ok === "boolean" &&
+          why(n.reason) &&
+          text(n.tells, 300) &&
+          revised(n.revision)
+        ? { ok: n.ok, reason: n.reason, tells: n.tells, revision: n.revision }
+        : undefined;
+  const grill = v.grill === null ? null : cleanTicketGrill(v.grill);
+  const grillSetUp =
+    g === null
+      ? null
+      : object(g) && typeof g.ok === "boolean" && why(g.reason)
+        ? { ok: g.ok, reason: g.reason }
+        : undefined;
+  if (
+    (status === null && v.status !== null) ||
+    close === undefined ||
+    note === undefined ||
+    (grill === null && v.grill !== null) ||
+    grillSetUp === undefined ||
+    typeof v.forget !== "boolean"
+  )
+    return null;
+  return {
+    id: v.id,
+    revision: v.revision,
+    state: v.state as WorkState,
+    status,
+    close,
+    note,
+    grill,
+    grillSetUp,
+    forget: v.forget,
+  };
+}
+function cleanTicketWritten(
+  v: Record<string, unknown>,
+  op: string,
+): TicketWritten | null {
+  return v.op === op &&
+    one(op, ticketWrites) &&
+    id(v.id) &&
+    one(v.state, [
+      "confirmed",
+      "unchanged",
+      "requested",
+      "queued",
+      "unknown",
+    ]) &&
+    text(v.summary, 300) &&
+    (v.revision === null || revised(v.revision)) &&
+    (v.request === null || id(v.request))
+    ? {
+        op: op as TicketWritten["op"],
+        id: v.id,
+        state: v.state as TicketWritten["state"],
+        summary: v.summary,
+        revision: v.revision as number | null,
+        request: v.request as string | null,
+      }
+    : null;
+}
+
 // One op's answer as the engine gives it, rebuilt; null when it doesn't check out. The facade passes this on, and
 // the browser checks it again with cleanPassedAnswer.
 export function cleanMemoryAnswer(
@@ -3360,6 +3608,18 @@ export function cleanMemoryAnswer(
   };
   const next = (n: unknown) => (n === null || text(n, 200) ? n : undefined);
   switch (op) {
+    case "ticket": {
+      const ticket = cleanTicket(v.ticket);
+      return ticket ? { ok: true, ticket } : null;
+    }
+    case "ticket_status":
+    case "ticket_delete":
+    case "ticket_close":
+    case "ticket_note":
+    case "ticket_grill": {
+      const written = cleanTicketWritten(v, op);
+      return written ? { ok: true, ...written } : null;
+    }
     case "list": {
       const memories = all(v.memories, cleanMemory, 50);
       return memories && next(v.next) !== undefined
@@ -3550,7 +3810,13 @@ export function cleanMemoryAnswer(
         (r) =>
           object(r) &&
           id(r.id) &&
-          one(r.result, ["forgotten", "unknown", "forbidden", "conflict"]) &&
+          one(r.result, [
+            "forgotten",
+            "unknown",
+            "forbidden",
+            "conflict",
+            "working",
+          ]) &&
           (r.revision === null || count(r.revision, 1, 2_147_483_647)) &&
           (r.result === "forgotten"
             ? id(r.nonce) && count(r.days, 0, 400)
@@ -4068,6 +4334,12 @@ export function cleanPassedAnswer(
     case "calibration":
     case "standing":
     case "resolve_all":
+    case "ticket":
+    case "ticket_status":
+    case "ticket_delete":
+    case "ticket_close":
+    case "ticket_note":
+    case "ticket_grill":
       return cleanMemoryAnswer(op, v);
     case "get":
       return cleanMemoryAnswer(

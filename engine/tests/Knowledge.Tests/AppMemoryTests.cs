@@ -27,13 +27,14 @@ static class AppMemoryCalls
 
     // One request through the app's endpoint as the login `app`, its answer's status and structured content; a 200's
     // content checked against the contract's schema.
-    public static async Task<(int Status, JsonNode? Content)> Call(IServiceProvider services, Guid app, string body, AppHealth? health = null)
+    public static async Task<(int Status, JsonNode? Content)> Call(IServiceProvider services, Guid app, string body, AppHealth? health = null,
+        AdapterRegistry? adapters = null)
     {
         var context = new DefaultHttpContext { RequestServices = services };
         context.Request.Method = "POST";
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
         context.Response.Body = new MemoryStream();
-        await AppEndpoint.Handle(context, new Caller(app, "app", "app", null), null!, health ?? new AppHealth(null!, TestSettings.Use()), AdapterRegistry.Empty);
+        await AppEndpoint.Handle(context, new Caller(app, "app", "app", null), null!, health ?? new AppHealth(null!, TestSettings.Use()), adapters ?? AdapterRegistry.Empty);
         var bytes = ((MemoryStream)context.Response.Body).ToArray();
         var answer = bytes.Length == 0 ? null : JsonNode.Parse(bytes);
         var content = answer?["result"]?["structuredContent"];

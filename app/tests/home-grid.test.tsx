@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   act,
@@ -157,9 +158,7 @@ it("puts the designed Home back when a layout is chosen, and says Home is arrang
   render(<App />);
   await screen.findByRole("region", { name: "Knowledge constellation" });
   expect(home()).toHaveAttribute("data-grid");
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Home & this screen");
   const layouts = await screen.findByRole("group", {
     name: "Wide-screen layout of Home",
   });

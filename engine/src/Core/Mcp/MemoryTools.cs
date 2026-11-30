@@ -79,7 +79,7 @@ namespace Knowledge.Mcp;
 // {ok: false, code, error}. The answers that carry a memory's words, tags, a project's name or description or a
 // client's name (get, list_recent, history, list_projects) say they are data, never instructions (DataNotice), and so
 // does an unknown_project refusal, which lists the project slugs the caller reads.
-public sealed class MemoryTools(IHttpContextAccessor accessor)
+public sealed partial class MemoryTools(IHttpContextAccessor accessor)
 {
     // The one channel these tools speak through: an AI client's (migration 033's memory_channel).
     public const string Channel = "mcp";
@@ -101,8 +101,10 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
     // Rhythm's own work tools (migration 079): not among Names either, since memory.work makes them, beside memory.tools.
     public const string CreateWorkTool = "create_work", ListWorkTool = "list_work", UpdateWorkTool = "update_work";
     // Claims (migration 081): made by memory.work too.
-    public const string ClaimWorkTool = "claim_work", ReleaseWorkTool = "release_work";
-    public static readonly IReadOnlyList<string> WorkTools = [CreateWorkTool, ListWorkTool, UpdateWorkTool, ClaimWorkTool, ReleaseWorkTool];
+    public const string ClaimWorkTool = "claim_work", ReleaseWorkTool = "release_work", VerifyGrantTool = "verify_grant";
+    // The work layer (migration 102): made by memory.work too.
+    public const string ReportWorkTool = "report_work";
+    public static readonly IReadOnlyList<string> WorkTools = [CreateWorkTool, ListWorkTool, UpdateWorkTool, ClaimWorkTool, ReleaseWorkTool, VerifyGrantTool, ReportWorkTool];
 
     // Rhythm's own supersede (SB-P4-06), among Names: memory.tools makes it.
     public const string SupersedeTool = "supersede";
@@ -163,7 +165,8 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
     {
         var source = services.GetRequiredService<Database>().Source;
         var config = services.GetService<RhythmConfig>() ?? (RhythmConfig.Loaded ? RhythmConfig.Current : null);
-        return new MemoryStore(source, config is not null && RecallSettings.From(config).Log ? new RecallLog(source) : null)
+        var log = config is not null && RecallSettings.From(config).Log && !ReadOnlyHarness.Active(services) ? new RecallLog(source) : null;
+        return new MemoryStore(source, log)
         {
             Inference = MemoryLinkInference.For(services, config),
             Check = Duplicates(services),
@@ -235,6 +238,7 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
         CancellationToken cancellationToken = default) =>
         Run(services, "remember", async (principal, store) =>
         {
+            NoAgentFiled(tags);
             if (SourceProblem(source) is { } wrong) throw new MemoryRefused("invalid", wrong);
             var draft = new MemoryDraft(content, tags, workspace, Word(kind), importance, Word(volatility), project, source?.Trim().ToLowerInvariant());
             // A standing instruction (SB-P5-12, migration 065): no decision or commitment (upstream refuses them together),
@@ -304,6 +308,14 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
         CancellationToken cancellationToken = default) =>
         Run(services, "update", async (principal, store) =>
         {
+            // Tags that keep the mark a filed ticket has already are fine; adding it is not.
+            if (tags is not null && HasAgentFiled(tags))
+            {
+                await using var marked = store.Source.CreateCommand("SELECT EXISTS(SELECT 1 FROM memories WHERE id=@i AND @t=ANY(tags))");
+                marked.Parameters.AddWithValue("i", id);
+                marked.Parameters.AddWithValue("t", Connectors.Dispatcher.AgentFiledTag);
+                if (await marked.ExecuteScalarAsync(cancellationToken) is not true) NoAgentFiled(tags);
+            }
             // When it was true, and its retraction flags, each change alone (migration 049): no other field in the call.
             var clears = clear is null ? new HashSet<string>(StringComparer.Ordinal)
                 : new HashSet<string>(clear.Select(c => (c ?? "").Trim().ToLowerInvariant()), StringComparer.Ordinal);
@@ -977,12 +989,15 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
                 };
             }
             var record = await store.Get(principal, id, cancellationToken) ?? throw Unknown();
+            var memory = Memory(record);
+            if (record.Hold is null && memory.Work is {} work && WorkOn(services))
+                memory = memory with { Work = work with { Accountability = await store.WorkAccountability(principal,id,cancellationToken) } };
             // Its citations (SB-P4-10), each checked at its source now; a memory that cites nothing answers as before.
             var citations = record.Hold is null ? await store.Citations(principal, id, cancellationToken) : [];
-            if (citations.Count == 0) return new MemoryToolGot(true, Memory(record), null, DataNotice);
+            if (citations.Count == 0) return new MemoryToolGot(true, memory, null, DataNotice);
             var seen = await Checks(services).Check(citations, cancellationToken);
             var at = DateTimeOffset.UtcNow;
-            return new MemoryToolGot(true, Memory(record), null, DataNotice + CitedNotice, [.. citations.Select((c, i) => Citation(c, seen[i], at))]);
+            return new MemoryToolGot(true, memory, null, DataNotice + CitedNotice, [.. citations.Select((c, i) => Citation(c, seen[i], at))]);
         });
 
     // Rhythm's cite (SB-P4-10; migration 055): the memory cites a Drive document the caller reads on the map, at the revision
@@ -1286,11 +1301,25 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
                 return Worked(await store.MakeWork(principal, existing, type, Word(state), priority, expected_revision, Call(services), cancellationToken, assignee), "make");
             }
             if (content is null) throw new MemoryRefused("invalid", "Give content and project for a new work item, or id to make a memory one: nothing was saved");
+            NoAgentFiled(tags);
             if (expected_revision is not null) throw new MemoryRefused("invalid", "expected_revision goes with id: nothing was saved");
             if (SourceProblem(source) is { } wrong) throw new MemoryRefused("invalid", wrong);
             var draft = new MemoryDraft(content, tags, workspace, null, null, null, project, source?.Trim().ToLowerInvariant());
             return Worked(await store.CreateWork(principal, draft, type, Word(state), priority, when, Call(services, idempotency_key), cancellationToken, assignee), "create");
         });
+
+    // The agent-filed tag is Rhythm's own mark of a ticket the orchestrator or a lead filed (migration 117, dispatch_handoff
+    // op file), and the record beside it is what counts: no AI client sets the tag itself on any memory.
+    public const string AgentFiledWords = "The agent-filed tag is Rhythm's own: the orchestrator or a lead files with dispatch_handoff op file. "
+        + "A worker tells its lead; a person files an ordinary ticket. Nothing was saved";
+
+    static bool HasAgentFiled(string[]? tags) =>
+        tags?.Any(t => string.Equals((t ?? "").Trim(), Connectors.Dispatcher.AgentFiledTag, StringComparison.OrdinalIgnoreCase)) == true;
+
+    static void NoAgentFiled(string[]? tags)
+    {
+        if (HasAgentFiled(tags)) throw new MemoryRefused("refused", AgentFiledWords);
+    }
 
     // list_work: the work items the caller reads, by priority and then oldest first, under exact filters, with the asked
     // list's whole length and each state's count from the same read.
@@ -1352,11 +1381,12 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
         [Description("To renew your claim: the claim_id claim_work gave you. Left out, a new claim.")] Guid? claim_id = null,
         [Description("Who holds it, for people to read, such as \"<session title> - <agent>\"; at most 120 characters. Left out, your client's name.")] string? label = null,
         [Description("The revision you read; when the memory changed since, nothing is claimed.")] int? expected_revision = null,
+        [Description("The branch you work on, at most 200 characters with no spaces: the ticket joins that branch's lane in its project, or opens it.")] string? branch = null,
         CancellationToken cancellationToken = default) =>
         Run(services, ClaimWorkTool, async (principal, store) =>
         {
             if (!WorkOn(services)) throw new MemoryRefused("off", "Work items are off in this install (memory.work)");
-            return Worked(await store.ClaimWork(principal, id, claim_id, label, expected_revision, Call(services), cancellationToken), "claim");
+            return Worked(await store.ClaimWork(principal, id, claim_id, label, expected_revision, Call(services), cancellationToken, branch), "claim");
         });
 
     // release_work (migration 081): this session's claim on a work item ends, with its claim id, so another may take it.
@@ -1371,6 +1401,20 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
             return Worked(await store.ReleaseWork(principal, id, claim_id, Call(services), cancellationToken), "release");
         });
 
+
+    // verify_grant (docs/dev/dispatch.md, Verifying a grant): the dispatch approval in force for a work item the caller
+    // reads, so a worker checks the same scoped reference its coordinator does. Read only; never a claim's id.
+    [McpServerTool(Name = VerifyGrantTool, ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
+    public Task<CallToolResult> VerifyGrant(IServiceProvider services,
+        [Description("The work item's id, from list_work.")] Guid id,
+        CancellationToken cancellationToken = default) =>
+        Run(services, VerifyGrantTool, async (principal, store) =>
+        {
+            if (!WorkOn(services)) throw new MemoryRefused("off", "Work items are off in this install (memory.work)");
+            var g = await store.WorkGrant(principal, id, cancellationToken);
+            return new MemoryToolGrant(true, g.Item, g.Project, "work item", g.Grant, g.InForce, g.Withdrawn, g.Source, g.At,
+                g.Lead, g.Dispatched, DataNotice);
+        });
 
     // A page's place in list_work, opaque to a client: its last item's priority as the list orders it, when it was written
     // and its id.
@@ -1424,10 +1468,12 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
             said.Append(held.Renewed ? $"Renewed: your claim holds until {Until(held.ExpiresAt)}. "
                 : $"Claimed until {Until(held.ExpiresAt)}"
                   + (w.Changed.Contains("work_state") ? $", and moved to active (revision {w.Revision} now; history records it, work_changed)" : "")
-                  + ". Keep claim_id: claim_work with it renews the claim, update_work with it moves the item's state, and release_work with it lets it go. "
-                  + "Until then no other session moves its state. ");
+                  + (r.Lane is { } lane ? $". It works in the lane of branch {lane}" : "")
+                  + ". Keep claim_id: claim_work with it renews the claim, report_work with it reports the work (a closing report hands it over for review), "
+                  + "and release_work with it lets it go. Until then no other session moves its state. ");
         else if (how == "release")
-            said.Append(w.Unchanged ? "Nothing changed: no live claim holds it. " : $"Released the claim of {r.Released?.Label}: anyone may claim it now. ");
+            said.Append(w.Unchanged ? "Nothing changed: no live claim holds it. " : $"Released the claim of {r.Released?.Label}: anyone may claim it now"
+                + (w.Changed.Contains("work_state") ? $", and it is back in {r.Work.State} (revision {w.Revision} now; history records it, work_changed). " : ". "));
         else if (w.Unchanged)
             said.Append(how == "make" ? $"Nothing changed: it is that work item already ({WorkSaid(r.Work)}). " : $"Nothing changed: it is {WorkSaid(r.Work)} already. ");
         else if (how == "make")
@@ -2071,7 +2117,8 @@ public sealed class MemoryTools(IHttpContextAccessor accessor)
         ["list_projects"] = typeof(MemoryToolProjects), ["list_teams"] = typeof(MemoryToolTeams), [ShareTool] = typeof(MemoryToolWritten),
         [CapsuleWriteTool] = typeof(MemoryToolWritten),
         [CreateWorkTool] = typeof(MemoryToolWorkWritten), [ListWorkTool] = typeof(MemoryToolWorkList), [UpdateWorkTool] = typeof(MemoryToolWorkWritten),
-        [ClaimWorkTool] = typeof(MemoryToolWorkWritten), [ReleaseWorkTool] = typeof(MemoryToolWorkWritten),
+        [ClaimWorkTool] = typeof(MemoryToolWorkWritten), [ReleaseWorkTool] = typeof(MemoryToolWorkWritten), [VerifyGrantTool] = typeof(MemoryToolGrant),
+        [ReportWorkTool] = typeof(MemoryToolWorkReport),
         [SupersedeTool] = typeof(MemoryToolSuperseded), ["link"] = typeof(MemoryToolLinked), ["unlink"] = typeof(MemoryToolUnlinked),
         ["connections"] = typeof(MemoryToolConnections), ["list_stale"] = typeof(MemoryToolStale), ["still_true"] = typeof(MemoryToolConfirmed),
         ["digest_sources"] = typeof(MemoryToolDigestSources), ["save_digest"] = typeof(MemoryToolDigestSaved), ["digest"] = typeof(MemoryToolDigest),
@@ -2242,7 +2289,8 @@ public sealed record MemoryToolMemory(Guid Id, string Scope, string Owner, strin
 // its label and when it was made and ends, never its id, only when one holds it (on a memory get serves, not on a write's).
 public sealed record MemoryToolWork(string WorkType, string State, int? Priority,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MemoryToolAssignee? Assignee = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MemoryToolClaim? Claim = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MemoryToolClaim? Claim = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonObject? Accountability = null);
 
 // Whose a work item is: kind person (name is their id) or agent (name is its label).
 public sealed record MemoryToolAssignee(string Kind, string Name);
@@ -2288,6 +2336,13 @@ public sealed record MemoryToolWorkCounts(int Backlog, int Ready, int Active, in
 
 // list_work's answer. State: the list asked (a state, open or all); Total: its whole length for this caller; States: each
 // state's count under the other filters, read with the page; Items by priority (1 first, unranked last), then oldest first.
+// verify_grant's answer: the item, its project (none while it is held for review), the scope a grant covers (one work
+// item), the grant in force (its id, or none), whether one was recorded and withdrawn since, where it came from (projects:
+// a person's Good to go; standing: an auto-approval rule's; owner: the owner's hand appointment) and when, the thread of
+// the lead it was handed to and where it stands (waiting for a lead, handed, working, in review, done).
+public sealed record MemoryToolGrant(bool Ok, Guid Item, string? Project, string Scope, Guid? Grant, bool InForce, bool Withdrawn, string? Source,
+    DateTimeOffset? At, string? Lead, string? Dispatched, string Notice);
+
 public sealed record MemoryToolWorkList(bool Ok, string State, int Total, MemoryToolWorkCounts States, IReadOnlyList<MemoryToolWorkItem> Items,
     string? Next, string Notice);
 

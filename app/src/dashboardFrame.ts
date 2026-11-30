@@ -72,7 +72,8 @@ function starter(fonts: { body?: string; display?: string }) {
 
 // The bridge: onData callbacks run on every delivery; the app hears "ready"
 // once a delivery drew without throwing, "error" when it didn't, "open" when
-// the page asks for a star, and "write" when it asks to apply one of its
+// the page asks for a star, "link" when it asks to open a session link its
+// sessions feed gave (the app opens only those), and "write" when it asks to apply one of its
 // declared writes, which the app answers on the same channel. Only the app's
 // first message, from the parent window, can hand it the channel. A form
 // never sends: its submit handlers run, but the submission is cancelled and
@@ -105,6 +106,7 @@ const bridge = `(() => {
   Object.defineProperty(window, "rhythm", { value: Object.freeze({
     onData(fn) { if (typeof fn === "function") { handlers.push(fn); if (last) run(fn, last); } },
     openStar(graphId) { if (typeof graphId === "string" && graphId.length <= 1000) send({ type: "open", star: graphId }); },
+    openLink(url) { if (typeof url === "string" && url.length <= 2000 && url.startsWith("https://")) send({ type: "link", url }); },
     write(name, change) {
       return new Promise((resolve) => {
         if (!port) return resolve({ ok: false, reason: "The dashboard isn't connected yet." });

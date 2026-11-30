@@ -27,12 +27,16 @@ import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
 
-@Composable internal fun DrawerToolbar(alphabetical: Boolean, onLayoutChange: (Boolean) -> Unit, onAddPreview: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onAddPreview, modifier = Modifier.testTag("add-preview")) { Text("+  Add preview", fontSize = Ui.textBody) }
-        Spacer(Modifier.weight(1f))
-        Row(Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
-            for (list in listOf(false, true)) Choice(if (list) "A–Z" else "Grid", alphabetical == list) { onLayoutChange(list) }
+@Composable internal fun DrawerToolbar(alphabetical: Boolean, onLayoutChange: (Boolean) -> Unit,
+    onAddPreview: () -> Unit, categorized: Boolean, onCategories: () -> Unit, onManage: () -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
+            for (list in listOf(false, true)) Choice(if (list) "A–Z" else "Grid", !categorized && alphabetical == list, Modifier.weight(1f)) { onLayoutChange(list) }
+            Choice("Categories", categorized, Modifier.weight(1.5f), onCategories)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onAddPreview, modifier = Modifier.testTag("add-preview")) { Text("+  Add preview", fontSize = Ui.textBody) }
+            if (categorized) TextButton(onClick = onManage) { Text("Manage categories", fontSize = Ui.textBody) }
         }
     }
 }
@@ -62,7 +66,8 @@ private fun initial(title: String): String {
 
 @Composable internal fun DrawerResults(
     results: List<Tile>, alphabetical: Boolean, titles: Map<String, String>, scroll: LazyGridState, drawer: DrawerController,
-    tileContent: @Composable (Tile, Modifier) -> Unit
+    groups: List<DrawerGroup> = emptyList(), commands: List<SearchAction> = emptyList(),
+    listRows: Boolean = alphabetical, footer: (@Composable () -> Unit)? = null, tileContent: @Composable (Tile, Modifier) -> Unit
 ) {
     val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val sections = remember(results, alphabetical, titles, locale) {
@@ -77,12 +82,26 @@ private fun initial(title: String): String {
         sections.map { (letter, group) -> (letter to offset).also { offset += group.size } }
     }
     Row(Modifier.fillMaxSize()) {
-        LazyVerticalGrid(columns = GridCells.Fixed(if (alphabetical) 1 else 4), state = scroll,
+        LazyVerticalGrid(columns = GridCells.Fixed(if (listRows) 1 else 4), state = scroll,
             modifier = Modifier.weight(1f).fillMaxHeight().testTag("drawer-grid").onGloballyPositioned { drawer.grid = it },
-            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(if (alphabetical) 0.dp else Ui.space3)) {
-            items(tiles, key = { it.key }) { tile -> tileContent(tile, Modifier.height(if (alphabetical) 56.dp else 80.dp)) }
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(if (listRows) 0.dp else Ui.space3)) {
+            if (groups.isEmpty() && commands.isEmpty()) {
+                items(tiles, key = { it.key }) { tile -> tileContent(tile, Modifier.height(if (listRows) 56.dp else 80.dp)) }
+            } else {
+                groups.forEachIndexed { index, group ->
+                    item(span = { GridItemSpan(maxLineSpan) }) { SettingsHeading(group.title) }
+                    items(group.tiles, key = { "group:$index:" + it.key }) { tile ->
+                        tileContent(tile, Modifier.height(if (listRows) 56.dp else 80.dp))
+                    }
+                }
+                if (commands.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { SettingsHeading("Commands") }
+                items(commands, span = { GridItemSpan(maxLineSpan) }) { command ->
+                    TextButton(onClick = command.perform) { Text(command.name + " · " + command.subtitle) }
+                }
+            }
+            if (footer != null) item(key = "search-footer", span = { GridItemSpan(maxLineSpan) }) { footer() }
         }
-        if (alphabetical && starts.isNotEmpty()) AlphabetIndex(starts, scroll)
+        if (alphabetical && groups.isEmpty() && commands.isEmpty() && starts.isNotEmpty()) AlphabetIndex(starts, scroll)
     }
 }
 

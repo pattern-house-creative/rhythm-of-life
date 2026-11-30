@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "code": "claimed",
+  "error": "Only the live claim holder reports. Claim it again, keep the new id"
+}

@@ -22,7 +22,10 @@ public static class Schemas
     public static void Valid(string folder, string file, object value) =>
         Valid(folder, file, JsonSerializer.SerializeToNode(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
-    public static IReadOnlyList<string> Check(string folder, string file, JsonNode? value)
+    // One of a schema file's own definitions ($defs), checked alone.
+    public static void ValidDef(string folder, string file, string def, JsonNode? value) => Assert.Empty(Check(folder, file, value, def));
+
+    public static IReadOnlyList<string> Check(string folder, string file, JsonNode? value, string? def = null)
     {
         var docs = new Dictionary<string, JsonNode>();
         JsonNode Doc(string name) => docs.TryGetValue(name, out var d) ? d : docs[name] = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, name)))!;
@@ -128,7 +131,7 @@ public static class Schemas
             return seen;
         }
         // Parsed from text, so every number reads as a number whatever built it.
-        return Errors(Doc(file), value is null ? null : JsonNode.Parse(value.ToJsonString()), "", file);
+        return Errors(def is null ? Doc(file) : Doc(file)["$defs"]![def], value is null ? null : JsonNode.Parse(value.ToJsonString()), "", file);
     }
 
     static bool Is(string type, JsonNode? v) => type switch
@@ -174,6 +177,12 @@ public sealed class SchemaTests
     [InlineData("app_screens.move.example.json", "app_screens.output.schema.json")]
     [InlineData("app_sync.example.json", "app_sync.output.schema.json")]
     [InlineData("app_sync.request.example.json", "app_sync.output.schema.json")]
+    [InlineData("app_connectors.example.json", "app_connectors.output.schema.json")]
+    [InlineData("app_connectors.connect.example.json", "app_connectors.output.schema.json")]
+    [InlineData("app_connectors.refused.example.json", "app_connectors.output.schema.json")]
+    [InlineData("app_connectors.signin.example.json", "app_connectors.output.schema.json")]
+    [InlineData("app_connectors.signin-return.example.json", "app_connectors.output.schema.json")]
+    [InlineData("app_connectors.runtime.example.json", "app_connectors.output.schema.json")]
     // The app's Memories (SB-P3-12): each op's answer, a held memory whole from get, and a refusal.
     [InlineData("app_memories.list.example.json", "app_memories.output.schema.json")]
     [InlineData("app_memories.held.example.json", "app_memories.output.schema.json")]
@@ -283,6 +292,12 @@ public sealed class SchemaTests
     [InlineData("claim_work.refused.example.json", "claim_work.output.schema.json")]
     [InlineData("claim_work.guarded.example.json", "claim_work.output.schema.json")]
     [InlineData("release_work.example.json", "release_work.output.schema.json")]
+    // verify_grant (dispatch): the approval in force for a work item, as its worker verifies it.
+    [InlineData("verify_grant.example.json", "verify_grant.output.schema.json")]
+    // report_work (the work layer, migration 102): a closing report that moved its ticket to review, and a report without
+    // the live claim refused.
+    [InlineData("report_work.example.json", "report_work.output.schema.json")]
+    [InlineData("report_work.refused.example.json", "report_work.output.schema.json")]
     // supersede (SB-P4-06): the plan with its confirmation, the plan applied, and a confirmed memory protected.
     [InlineData("supersede.plan.example.json", "supersede.output.schema.json")]
     [InlineData("supersede.example.json", "supersede.output.schema.json")]
@@ -410,6 +425,9 @@ public sealed class SchemaTests
     [InlineData("app_memories.stop_standing.example.json", "app_memories.output.schema.json")]
     // A person's release of a work item's claim (migration 081).
     [InlineData("app_memories.release_claim.example.json", "app_memories.output.schema.json")]
+    // A ticket's own view in Memories: the card's controls on it, and the status menu's write.
+    [InlineData("app_memories.ticket.example.json", "app_memories.output.schema.json")]
+    [InlineData("app_memories.ticket_status.example.json", "app_memories.output.schema.json")]
     [InlineData("app_memories.resolve_all.example.json", "app_memories.output.schema.json")]
     // Insight candidates (SB-P5-05): the waiting list, best first; a dry run (no id, no time found, one page); a candidate
     // used, one rejected, the same decision again, and the other decision on a decided one refused.

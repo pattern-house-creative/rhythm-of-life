@@ -77,6 +77,8 @@ const ambientSky: SkySeed = { height: 820, positions: new Map() };
 // How long a map part's frame keeps one size before its sky is laid out again
 // for it, so a resize settles it once.
 const settleMs = 400;
+// Match the camera glide when a selection, drag release or refreshed map moves stars.
+const starGlideMs = 650;
 // What a pointer rests on when it rests on a star: its target, its glyph or
 // its name.
 const starParts = ".graph-node, .graph-label, .graph-hit";
@@ -1209,64 +1211,71 @@ export function Constellation({
         y: n.anchorY + (dy / length) * 24,
       };
     });
-    // The ambient sky breathes very slightly: about 2 graph units, inside the
-    // 3px a showing name tolerates, so names never trade places. The explorer
-    // holds still while someone reads it.
-    const drift = interactive ? 0 : 0.2;
-    const setTargets = (elapsed: number) => {
-      graph.x.x(
-        (n, i) =>
-          targets[i].x +
-          (n.fx == null ? Math.sin(elapsed / 5200 + i * 1.7) * 10 * drift : 0),
-      );
-      graph.y.y(
-        (n, i) =>
-          targets[i].y +
-          (n.fy == null ? Math.cos(elapsed / 6800 + i * 1.3) * 12 * drift : 0),
-      );
-    };
     if (reduced) {
-      setTargets(0);
+      graph.x.x((_n, i) => targets[i].x);
+      graph.y.y((_n, i) => targets[i].y);
       graph.simulation.alpha(1).tick(100);
     }
     draw();
-    const behavior = drag<SVGGElement, GraphPoint>()
-      .container(() => layer.current!)
-      .clickDistance(5)
-      // Touch moves a star only after a press and hold (see the touch
-      // gestures below); a touch drag pans the sky.
-      .filter((e) => !still && !e.ctrlKey && !e.button && !("touches" in e))
-      .on("start", (e, n) => {
-        e.sourceEvent.stopPropagation();
-        n.fx = n.x;
-        n.fy = n.y;
-      })
-      .on("drag", (e, n) => {
-        const at = insideSky(e.x, e.y, height);
-        n.fx = n.x = at.x;
-        n.fy = n.y = at.y;
-        draw();
-      })
-      .on("end", (_e, n) => {
-        n.fx = null;
-        n.fy = null;
-        graph.simulation.alpha(0.35);
-        // Label placement is throttled during the drag; place labels for the
-        // final position too, since reduced motion has no frame loop to do it.
-        redraw.current();
+    // createGraph already solved the layout. A later dashboard read, selection or
+    // drag release may leave stars away from their new places. Glide from the
+    // positions on screen to the final visible targets, including after a small
+    // height change retained a taller layout. A held star follows its pointer.
+    function glides() {
+      return graph.points.flatMap((p, i) => {
+        const to = insideSky(targets[i].x, targets[i].y, height);
+        return p.fx == null &&
+          p.fy == null &&
+          (Math.abs(to.x - p.x) > 1e-6 || Math.abs(to.y - p.y) > 1e-6)
+          ? [{ p, fromX: p.x, fromY: p.y, to }]
+          : [];
       });
-    nodeElements.call(behavior);
+    }
+    let moving = glides();
+    let start = performance.now(),
+      last = start,
+      raf = 0,
+      inView = true;
+    const tick = (time: number) => {
+      raf = 0;
+      const t = Math.min(1, (time - start) / starGlideMs);
+      if (t === 1 || time - last >= 32) {
+        last = time;
+        const remaining = (1 - t) ** 3;
+        for (const { p, fromX, fromY, to } of moving) {
+          p.x = to.x + (fromX - to.x) * remaining;
+          p.y = to.y + (fromY - to.y) * remaining;
+        }
+        if (t === 1) {
+          moving = [];
+          redraw.current();
+          return;
+        }
+        draw();
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    function update() {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      if (moving.length && !paused && !reduced && !document.hidden && inView)
+        raf = requestAnimationFrame(tick);
+    }
     held.current = {
       grab(id) {
         const n = graph.byId.get(id);
         if (!n) return false;
         n.fx = n.x;
         n.fy = n.y;
+        moving = moving.filter(({ p }) => p !== n);
+        update();
         return true;
       },
       move(id, x, y) {
         const n = graph.byId.get(id);
         if (!n) return;
+        // The map may have refreshed while the pointer was down.
+        if (n.fx == null) held.current?.grab(id);
         const at = insideSky(x, y, height);
         n.fx = n.x = at.x;
         n.fy = n.y = at.y;
@@ -1274,35 +1283,28 @@ export function Constellation({
       },
       release(id) {
         const n = graph.byId.get(id);
-        if (n) {
-          n.fx = null;
-          n.fy = null;
-        }
-        graph.simulation.alpha(0.35);
+        if (!n) return;
+        n.fx = null;
+        n.fy = null;
+        // A paused or reduced-motion sky places its labels here too.
         redraw.current();
+        moving = glides();
+        start = last = performance.now();
+        update();
       },
     };
-    let raf = 0,
-      last = 0,
-      elapsed = 0,
-      inView = true;
-    const tick = (time: number) => {
-      if (time - last >= 32) {
-        elapsed += Math.min(40, time - last);
-        last = time;
-        setTargets(elapsed);
-        graph.simulation.alpha(Math.max(graph.simulation.alpha(), 0.14)).tick();
-        draw();
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    const update = () => {
-      cancelAnimationFrame(raf);
-      if (!paused && !reduced && !document.hidden && inView) {
-        last = performance.now();
-        raf = requestAnimationFrame(tick);
-      }
-    };
+    const behavior = drag<SVGGElement, GraphPoint>()
+      .container(() => layer.current!)
+      .clickDistance(5)
+      // Touch drags pan. A mouse drag or touch hold moves the same star.
+      .filter((e) => !still && !e.ctrlKey && !e.button && !("touches" in e))
+      .on("start", (e, n) => {
+        e.sourceEvent.stopPropagation();
+        held.current?.grab(n.id);
+      })
+      .on("drag", (e, n) => held.current?.move(n.id, e.x, e.y))
+      .on("end", (_e, n) => held.current?.release(n.id));
+    nodeElements.call(behavior);
     const observer =
       typeof IntersectionObserver !== "undefined"
         ? new IntersectionObserver(([entry]) => {
@@ -1488,79 +1490,84 @@ export function Constellation({
               />
             ))}
           </g>
-          {drawn.map((e) => {
-            const a = byId.get(e.source),
-              b = byId.get(e.target);
-            if (!a || !b) return null;
-            const inPath = path?.some(
-              (p, i) =>
-                i < path.length - 1 &&
-                ((p === e.source && path[i + 1] === e.target) ||
-                  (p === e.target && path[i + 1] === e.source)),
-            );
-            const active = path
-              ? inPath
-              : highlightedIds
-                ? highlightedIds.includes(e.source) &&
-                  highlightedIds.includes(e.target)
-                : selected && (e.source === selected || e.target === selected);
-            // A hovered star's lines light as a selected star's do.
-            const lit =
-              Boolean(active) ||
-              (hover !== null && (e.source === hover || e.target === hover));
-            const suggested = dashedLink(e);
-            const member = "type" in e && structural(e.type);
-            // Lit, dimmed while something else is in focus, or at rest (a
-            // file's folder line fainter than the links between ideas).
-            const look = lineStyle(e.strength, {
-              calm,
-              lit,
-              dim: (focusing || hover !== null) && !lit,
-              member,
-            });
-            return (
-              <g key={"id" in e ? String(e.id) : `${e.source}-${e.target}`}>
-                <path
-                  className={`graph-edge ${lit ? "is-related" : ""} ${member ? "folder-edge" : ""}`}
-                  data-source={e.source}
-                  data-target={e.target}
-                  stroke={
-                    suggested
-                      ? "#c3a4da"
-                      : lit
-                        ? "#b7dcdf"
-                        : clusterColor(graph.clusters.groups.get(a.id))
-                  }
-                  strokeDasharray={suggested ? "5 8" : undefined}
-                  strokeWidth={look.width}
-                  opacity={look.opacity}
-                  fill="none"
-                />
-                {interactive && onExplain && (
+          {/* The lines breathe together, as one group (App.css, edges-breathe):
+              one element for the browser to fade, not one per line. */}
+          <g className="graph-edges">
+            {drawn.map((e) => {
+              const a = byId.get(e.source),
+                b = byId.get(e.target);
+              if (!a || !b) return null;
+              const inPath = path?.some(
+                (p, i) =>
+                  i < path.length - 1 &&
+                  ((p === e.source && path[i + 1] === e.target) ||
+                    (p === e.target && path[i + 1] === e.source)),
+              );
+              const active = path
+                ? inPath
+                : highlightedIds
+                  ? highlightedIds.includes(e.source) &&
+                    highlightedIds.includes(e.target)
+                  : selected &&
+                    (e.source === selected || e.target === selected);
+              // A hovered star's lines light as a selected star's do.
+              const lit =
+                Boolean(active) ||
+                (hover !== null && (e.source === hover || e.target === hover));
+              const suggested = dashedLink(e);
+              const member = "type" in e && structural(e.type);
+              // Lit, dimmed while something else is in focus, or at rest (a
+              // file's folder line fainter than the links between ideas).
+              const look = lineStyle(e.strength, {
+                calm,
+                lit,
+                dim: (focusing || hover !== null) && !lit,
+                member,
+              });
+              return (
+                <g key={"id" in e ? String(e.id) : `${e.source}-${e.target}`}>
                   <path
-                    className="graph-edge-hit"
+                    className={`graph-edge ${lit ? "is-related" : ""} ${member ? "folder-edge" : ""}`}
                     data-source={e.source}
                     data-target={e.target}
-                    stroke="transparent"
-                    // A 24px screen-space strip at every width and zoom level.
-                    strokeWidth={24}
-                    vectorEffect="non-scaling-stroke"
+                    stroke={
+                      suggested
+                        ? "#c3a4da"
+                        : lit
+                          ? "#b7dcdf"
+                          : clusterColor(graph.clusters.groups.get(a.id))
+                    }
+                    strokeDasharray={suggested ? "5 8" : undefined}
+                    strokeWidth={look.width}
+                    opacity={look.opacity}
                     fill="none"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Explain connection: ${a.title} to ${b.title}`}
-                    onClick={() => onExplain(e)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onExplain(e);
-                      }
-                    }}
                   />
-                )}
-              </g>
-            );
-          })}
+                  {interactive && onExplain && (
+                    <path
+                      className="graph-edge-hit"
+                      data-source={e.source}
+                      data-target={e.target}
+                      stroke="transparent"
+                      // A 24px screen-space strip at every width and zoom level.
+                      strokeWidth={24}
+                      vectorEffect="non-scaling-stroke"
+                      fill="none"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Explain connection: ${a.title} to ${b.title}`}
+                      onClick={() => onExplain(e)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          onExplain(e);
+                        }
+                      }}
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </g>
           <g className="graph-groups" aria-hidden="true">
             {captions.map((c) => (
               <text

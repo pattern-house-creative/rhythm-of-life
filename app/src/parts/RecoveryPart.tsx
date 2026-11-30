@@ -4,10 +4,11 @@ import {
   hasMeasurement,
   healthCaption,
   healthStatus,
-  observationLabel,
+  observedWhen,
 } from "../health";
 import { sleepDuration } from "../model";
-import type { ObservatoryData } from "../model";
+import type { HealthProvenance, HealthState, ObservatoryData } from "../model";
+import { When } from "../When";
 import { garminOn } from "./partData";
 
 // The recovery tile (docs/dev/screens.md 10.3): last night's sleep, resting
@@ -45,9 +46,15 @@ export function RecoveryPart({
             : sleepDuration(data.recovery.sleepMinutes)}
           <span className="sleep-observation">
             sleep
-            {!blocked &&
-              sleepReady &&
-              ` · ${observationLabel((signals?.sleep ?? data.recovery).provenance)}`}
+            {!blocked && sleepReady && (
+              <>
+                {" · "}
+                <When
+                  verb="observed"
+                  {...observedWhen((signals?.sleep ?? data.recovery).provenance)}
+                />
+              </>
+            )}
             {signals?.sleep.status === "stale" ? " · stale" : ""}
           </span>
         </div>
@@ -61,14 +68,11 @@ export function RecoveryPart({
                 : (data.recovery.restingHeartRate ?? "—")}{" "}
               <small>bpm</small>
             </b>
-            {!blocked && heartReady && (
-              <small>
-                {observationLabel(
-                  (signals?.restingHeartRate ?? data.recovery).provenance,
-                )}
-              </small>
-            )}
-            {signals && <small>{healthStatus(signals.restingHeartRate)}</small>}
+            <SignalWhen
+              metric={signals?.restingHeartRate ?? data.recovery}
+              ready={!blocked && heartReady}
+              own={!!signals}
+            />
           </span>
           <span>
             Overnight HRV{" "}
@@ -78,14 +82,11 @@ export function RecoveryPart({
                 : (data.recovery.overnightHrvMs ?? "—")}{" "}
               <small>ms</small>
             </b>
-            {!blocked && hrvReady && (
-              <small>
-                {observationLabel(
-                  (signals?.overnightHrv ?? data.recovery).provenance,
-                )}
-              </small>
-            )}
-            {signals && <small>{healthStatus(signals.overnightHrv)}</small>}
+            <SignalWhen
+              metric={signals?.overnightHrv ?? data.recovery}
+              ready={!blocked && hrvReady}
+              own={!!signals}
+            />
           </span>
         </div>
         <p className="quiet-copy">
@@ -101,6 +102,29 @@ export function RecoveryPart({
         </div>
       </>
     </button>
+  );
+}
+
+// When a recovery signal was observed, on one line with its state when that is anything but
+// available ("stale", "missing"), kept apart from the time so the two never run together.
+function SignalWhen({
+  metric,
+  ready,
+  own,
+}: {
+  metric: HealthState & { provenance: HealthProvenance };
+  ready: boolean;
+  // Whether the signal has its own state, not only the night's.
+  own: boolean;
+}) {
+  const status = own ? healthStatus(metric) : "available";
+  if (!ready && status === "available") return null;
+  return (
+    <small>
+      {ready && <When verb="observed" {...observedWhen(metric.provenance)} />}
+      {ready && status !== "available" && " · "}
+      {status !== "available" && status}
+    </small>
   );
 }
 

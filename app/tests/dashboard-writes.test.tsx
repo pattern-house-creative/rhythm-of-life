@@ -26,6 +26,8 @@ import { createApiSession } from "../src/apiClient";
 import DashboardView from "../src/DashboardView";
 import DashboardCard from "../src/DashboardCard";
 import { frameDocument } from "../src/dashboardFrame";
+import { editSummary } from "../src/dashboardEditScope";
+import { readFileSync } from "node:fs";
 import { withEngine } from "./engine";
 
 afterEach(() => {
@@ -113,6 +115,33 @@ it("keeps writes, edits, corners, log feeds and write answers only as the contra
   // The tall slot was once called glucose; that name is no corner now.
   expect(cleanCards({ cards: { glucose: id } })).toEqual({});
   expect(cleanCards(null)).toEqual({});
+});
+
+// An installed connector provider's action (docs/dev/connectors.md): declared as {name, kind: "action", star,
+// action}, and kept in the history like any other write.
+it("keeps an action write and its history as the contract says", () => {
+  const action = {
+    name: "rename",
+    kind: "action",
+    star: "reference-board:card:card-1",
+    action: "card.rename",
+  };
+  expect(cleanSummary({ ...summary, writes: [action] })!.writes).toEqual([
+    action,
+  ]);
+  // Only the star and the provider's action: anything else it might carry is left behind.
+  expect(
+    cleanSummary({ ...summary, writes: [{ ...action, range: "A1" }] })!.writes,
+  ).toEqual([action]);
+  for (const bad of [
+    { ...action, action: "Card rename" },
+    { ...action, action: undefined },
+    { ...action, star: "" },
+  ])
+    expect(cleanSummary({ ...summary, writes: [bad] })).toBeNull();
+  const done = { ...write, name: "rename", kind: "action", summary: "Renamed a card" };
+  expect(cleanWriteAnswer({ ok: true, write: done })).toEqual({ ok: true, write: done });
+  expect(cleanWriteAnswer({ ok: true, write: { ...done, kind: "email" } })).toBeNull();
 });
 
 it("sends one checked change with the app token and answers what happened", async () => {
@@ -252,13 +281,18 @@ it("asks before a page writes, applies its declared write, and shows the change 
   await waitFor(() => expect(p.heard.some((h) => h.type === "data")).toBe(true));
   const delivered = p.heard.find((h) => h.type === "data")!.payload as { mode: string; edits: boolean };
   expect(delivered).toMatchObject({ mode: "full", edits: false });
-  // Edits off: the page hears why, and nothing is sent.
+  // Reading, the edit settings are folded away behind the gear.
+  const edit = screen.getByRole("button", { name: "Dashboard settings" });
+  expect(edit).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("switch", { name: "Allow edits" })).toBeNull();
+  // Edits off: the page hears why, nothing is sent, and the settings unfold so the switch is in reach.
+  await act(async () => p.say({ type: "write", id: 1, name: "effort", change: { metric: "rpe", value: 7, unit: "score" } }));
+  expect(await p.answer(1)).toEqual({ ok: false, reason: expect.stringMatching(/^Edits are off.*Dashboard settings/) });
+  expect(session.dashboardWrite).not.toHaveBeenCalled();
+  expect(edit).toHaveAttribute("aria-expanded", "true");
   const allow = screen.getByRole("switch", { name: "Allow edits" });
   expect(allow).toHaveAttribute("aria-checked", "false");
-  expect(screen.getByText(/When on, it can add to the training log for Alex\./)).toBeInTheDocument();
-  await act(async () => p.say({ type: "write", id: 1, name: "effort", change: { metric: "rpe", value: 7, unit: "score" } }));
-  expect(await p.answer(1)).toEqual({ ok: false, reason: expect.stringMatching(/^Edits are off/) });
-  expect(session.dashboardWrite).not.toHaveBeenCalled();
+  expect(allow).toHaveAccessibleDescription("When on, it can add to the training log for Alex.");
   // Edits are turned on; the page hears it with fresh data.
   await act(async () => fireEvent.click(allow));
   await waitFor(() => expect(allow).toHaveAttribute("aria-checked", "true"));
@@ -288,7 +322,7 @@ it("asks before a page writes, applies its declared write, and shows the change 
   });
 });
 
-it("names what each declared write may do before edits are turned on, a file once", async () => {
+it("says in short what the writes may change, and lists each exact permission under View permissions", async () => {
   const sheet = "fixture:sheet",
     doc = "fixture:doc";
   const dashboard: Dashboard = {
@@ -315,15 +349,112 @@ it("names what each declared write may do before edits are turned on, a file onc
   // Drawn from this declaration, not the version an earlier test kept.
   dashboardCache.clear();
   render(<DashboardView id={id} session={session} onOpenStar={() => {}} />);
-  const allow = await screen.findByRole("switch", { name: "Allow edits" });
+  fireEvent.click(await screen.findByRole("button", { name: "Dashboard settings" }));
+  const allow = screen.getByRole("switch", { name: "Allow edits" });
   expect(allow).toHaveAccessibleDescription(
-    "When on, it can add to the training log for Alex; set cells B2:D40 on the Bob's budget tab and add rows to the Receipts tab of Sample budget; replace the text under “This week” or in a cell of table 1 in Sample plan, and add to its end.",
+    "When on, it can add to the training log for Alex; change cells and add rows in Sample budget; and change the text of Sample plan and add to its end.",
   );
+  // The exact permissions, a file once with each of its operations, can be read before edits
+  // are turned on; they stay folded until asked for.
+  const permissions = screen.getByText("View permissions").closest("details")!;
+  expect(permissions.open).toBe(false);
+  expect(permissions).toHaveTextContent("View permissions (6)");
+  const groups = [...permissions.querySelectorAll(":scope > ul > li")].map((li) => [
+    li.querySelector("b")!.textContent,
+    [...li.querySelectorAll("li")].map((op) => op.textContent),
+  ]);
+  expect(groups).toEqual([
+    ["Training log for Alex", ["add entries"]],
+    ["Sample budget", ["set cells B2:D40 on the Bob's budget tab", "add rows to the Receipts tab"]],
+    ["Sample plan", ["replace the text under “This week”", "replace the text in a cell of table 1", "add to its end"]],
+  ]);
   await act(async () => fireEvent.click(allow));
   await waitFor(() => expect(allow).toHaveAttribute("aria-checked", "true"));
   expect(allow).toHaveAccessibleDescription(
     /^It can add to the training log for Alex; .* Changes are kept in its history; the latest made here has Undo\.$/,
   );
+});
+
+// A budget page may declare dozens of ranges. Reading on a phone shows none of them; asked for,
+// they say what they change in one short line, and the ranges wait folded in a bounded sheet.
+it("keeps a long list of permissions out of the way until asked for, and short when it is", async () => {
+  const sheet = "fixture:sheet";
+  const ranges = Array.from({ length: 40 }, (_, i) => `'Month ${i + 1}'!B2:K${60 + i}`);
+  const dashboard: Dashboard = {
+    ...boards.get(id)!,
+    editsAllowed: false,
+    stars: [...boards.get(id)!.stars, { graphId: sheet, title: "Sample household budget" }],
+    writes: ranges.map((range, i) => ({
+      name: `month${i + 1}`,
+      kind: "sheet" as const,
+      star: sheet,
+      range,
+      ...(i % 4 === 0 ? { appendTo: `Month ${i + 1}` } : {}),
+    })),
+  };
+  const session = {
+    dashboard: vi.fn(async () => dashboard),
+    dashboardData: vi.fn(async () => boards.data(id)!),
+    dashboardAllowEdits: vi.fn(async (_i: string, _v: number, on: boolean) => on),
+  };
+  dashboardCache.clear();
+  const { container } = render(<DashboardView id={id} session={session} onOpenStar={() => {}} />);
+  await screen.findByTitle("Sample training week dashboard");
+  const edit = screen.getByRole("button", { name: "Dashboard settings" });
+  // Reading: no switch, no summary and no range anywhere a person sees.
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(container.querySelector(".dashboard-edit-sheet")).toBeNull();
+  expect(edit.compareDocumentPosition(screen.getByTitle("Sample training week dashboard")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(edit);
+  const sheetEl = container.querySelector(".dashboard-edit-sheet")!;
+  // Sits above the page, not after it, where a phone's navigation is.
+  expect(sheetEl.compareDocumentPosition(screen.getByTitle("Sample training week dashboard")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const allow = screen.getByRole("switch", { name: "Allow edits" });
+  expect(allow).toHaveAccessibleDescription("When on, it can change cells and add rows in Sample household budget.");
+  const permissions = screen.getByText("View permissions").closest("details")!;
+  expect(permissions.open).toBe(false);
+  expect(permissions).toHaveTextContent("View permissions (50)");
+  const ops = [...permissions.querySelectorAll("li li")].map((li) => li.textContent);
+  expect(ops).toHaveLength(50);
+  expect(ops).toContain("set cells B2:K99 on the Month 40 tab");
+  expect(ops).toContain("add rows to the Month 37 tab");
+  // The sheet is bounded and scrolls inside (DashboardView.css), whatever the list's length.
+  const css = readFileSync("src/DashboardActions.css", "utf8").replace(/\r/g, "");
+  const rule = css.match(/\n\.dashboard-settings-menu \{[^}]*\}/)![0];
+  expect(rule).toMatch(/max-height: min\(50dvh, 24rem\);/);
+  expect(rule).toMatch(/overflow: auto;/);
+  // Several things: three named at most, then how many more.
+  const many: Dashboard = {
+    ...dashboard,
+    stars: [...dashboard.stars, ...[1, 2, 3].map((n) => ({ graphId: `fixture:doc${n}`, title: `Sample note ${n}` }))],
+    writes: [...dashboard.writes, ...[1, 2, 3].map((n) => ({ name: `note${n}`, kind: "doc" as const, star: `fixture:doc${n}`, append: true }))],
+  };
+  expect(editSummary(many, false)).toBe(
+    "When on, it can change cells and add rows in Sample household budget; add to the end of Sample note 1; and 2 more things.",
+  );
+});
+
+it("names an action write by the provider's action and its star", async () => {
+  const card = "reference-board:card:card-1";
+  const dashboard: Dashboard = {
+    ...boards.get(id)!,
+    editsAllowed: false,
+    stars: [...boards.get(id)!.stars, { graphId: card, title: "Sample card" }],
+    writes: [{ name: "rename", kind: "action", star: card, action: "card.rename" }],
+  };
+  const session = {
+    dashboard: vi.fn(async () => dashboard),
+    dashboardData: vi.fn(async () => boards.data(id)!),
+    dashboardAllowEdits: vi.fn(async (_i: string, _v: number, on: boolean) => on),
+  };
+  dashboardCache.clear();
+  render(<DashboardView id={id} session={session} onOpenStar={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Dashboard settings" }));
+  const allow = screen.getByRole("switch", { name: "Allow edits" });
+  expect(allow).toHaveAccessibleDescription(
+    "When on, it can ask for changes to Sample card.",
+  );
+  expect(screen.getByText("ask for card.rename")).toBeInTheDocument();
 });
 
 it("draws a corner's card in card mode with no writes, and opens the dashboard when tapped", async () => {
@@ -377,4 +508,52 @@ it("keeps the demo's edits, log and corner cards in memory with its session", as
   expect((await session.dashboards!())[0].corners).toEqual(["recovery", "training"]);
   expect(await session.setDashboardCard!("recovery", null)).toEqual({ main: glance.id, training: id });
   expect(await session.setDashboardCard!("main", null)).toEqual({ training: id });
+});
+
+it("says what Agent Team's session and team writes do, and leaves their outcome to the page", async () => {
+  const writes = [
+    { name: "steer", kind: "session", verb: "steer" }, { name: "interrupt", kind: "session", verb: "interrupt" },
+    { name: "model", kind: "session", verb: "model" },
+    { name: "archive", kind: "session", verb: "archive" }, { name: "fresh", kind: "session", verb: "fresh" },
+    { name: "answer", kind: "team", verb: "answer" }, { name: "dispatch", kind: "team", verb: "dispatch" },
+    { name: "handoff", kind: "team", verb: "handoff" }, { name: "pool", kind: "team", verb: "pool" },
+    { name: "limit", kind: "team", verb: "limit" }, { name: "rules", kind: "team", verb: "rules" },
+    { name: "close", kind: "team", verb: "close" },
+  ] as Dashboard["writes"];
+  const dashboard: Dashboard = { ...boards.get(id)!, editsAllowed: true, writes };
+  const data: DashboardData = boards.data(id)!;
+  const session = {
+    dashboard: vi.fn(async () => dashboard),
+    dashboardData: vi.fn(async () => data),
+    dashboardAllowEdits: vi.fn(async (_i: string, _v: number, on: boolean) => on),
+    dashboardWrite: vi.fn(async (): Promise<DashboardWriteAnswer> => ({ ok: true, write: { ...write, name: "answer", kind: "team", summary: "Answered “Ask first”" },
+      action: { id: write.id, verb: "answer", state: "confirmed", code: null, reason: null } })),
+    dashboardUndo: vi.fn(),
+  };
+  const before = capture();
+  render(<DashboardView id={id} session={session} onOpenStar={() => {}} />);
+  await screen.findByTitle("Sample training week dashboard");
+  // Edits on shows on the folded button; its settings say what the verbs do.
+  const edit = screen.getByRole("button", { name: "Dashboard settings, edits on" });
+  fireEvent.click(edit);
+  expect(screen.getByRole("switch", { name: "Allow edits" })).toHaveAccessibleDescription(
+    "It can manage agent sessions, and manage Agent Team's tickets and hand-offs.",
+  );
+  const permissions = screen.getByText("View permissions").closest("details")!;
+  expect([...permissions.querySelectorAll("li li")].map((li) => li.textContent)).toEqual([
+    "message an agent session", "interrupt an agent session's run", "switch an agent session's model",
+    "archive an agent session in T3, ending the work it holds, or bring it back", "start the orchestrator or a lead fresh with its own brief",
+    "answer an agent's question or a check", "pause or resume dispatch", "continue or close a hand-off",
+    "change the model pool's order, efforts, reserve and the orchestrator's pin", "mark a model out of usage or clear it", "change a project's ship rule and lead pin",
+    "close a ticket in Review that is yours to close, with one line on what it delivered",
+  ]);
+  expect(screen.queryByText(/add to the end of/)).toBeNull();
+  expect(screen.queryByText(/the latest made here has Undo/)).toBeNull();
+  const p = await page(before);
+  await waitFor(() => expect(p.heard.some((h) => h.type === "data")).toBe(true));
+  await act(async () => p.say({ type: "write", id: 1, name: "answer", change: { work: write.id, decision: "0a1b2c3d", choice: "A", revision: 1 } }));
+  expect(await p.answer(1)).toMatchObject({ ok: true, summary: "Answered “Ask first”", action: { verb: "answer", state: "confirmed" } });
+  // No notice pinned outside the frame and no Undo: the page draws its own small toast.
+  expect(screen.queryByText("Answered “Ask first”")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });

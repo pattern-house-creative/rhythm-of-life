@@ -18,6 +18,11 @@ Start with the page for your client, `chatgpt/` or `generic-mcp/`:
 - [`hooks/`](hooks/README.md): session hooks for coding agents (Claude Code, Codex, Cursor, Gemini CLI), off until you
   install them: one finished message of a session, through a content gate and redaction, saved as a draft through the
   capture endpoint.
+- [`hooks/work-hooks.md`](hooks/work-hooks.md): work hooks for Claude Code and Codex sessions you run outside T3, off
+  until you switch them on per folder: a brief from Rhythm when a session starts, and one ask for a receipt at the end of a
+  turn that changed the code; their own read-only token.
+- [`../docs/dev/agent-work.md`](../docs/dev/agent-work.md): agent work, the hub: tickets, claims, receipts, dispatch
+  to T3, the model pool, and the Agent Team and Projects pages.
 - [`memory.md`](memory.md): Rhythm's own memories for an AI client, with `memory.tools: on`: the capsule
   first, when to recall, append over a near copy, and the instructions to paste into a client.
 

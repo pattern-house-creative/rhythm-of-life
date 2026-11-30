@@ -158,6 +158,162 @@ change to any existing function's answer: nothing calls the new functions yet, s
 and an engine of the release before, which keys a memory's passages on its revision, finds none to key. The number is
 provisional.
 
+## 111 `owner_close` (new)
+
+The owner's Close on Projects ([agent-team.md](agent-team.md#projects)): two functions, no table.
+`work_owner_close_refusal(ticket)` says why the owner may not close a ticket from a page, or null, and the projects
+feed's work items in Review carry it (`work.close`); `work_owner_close(principal, ticket, revision, summary)`,
+`SECURITY DEFINER` with its search path pinned and public execution revoked, takes only the app's login, at the
+revision read, and makes the ticket Done through `update_memory_work` as the app channel. No existing function changes,
+and no data step: it prints how many tickets are in Review and how many of them the owner may close. An engine of the
+release before never calls either function; a Projects page that declares `close` on an older engine is refused with
+the verbs it takes. The preceding migration is 110, shared-login checks.
+
+## 112 `owner_status` (new)
+
+A person's own change of a ticket from Projects' status menu ([agent-team.md](agent-team.md#projects)): no table, seven
+new functions and one replaced. `work_owner_state_checks(ticket)`, `work_owner_state_cover(check, ticket)`,
+`work_owner_state_ends(ticket)` and `work_owner_state_refusal(principal, ticket)` are read by the projects feed's work
+items (`work.status`); `work_owner_state_end` ends the work on a ticket and raises a closed check that covers other
+tickets again on one of them (no definer, called by the two writes); `work_owner_state(principal, ticket, revision,
+state, summary)` and `work_owner_state_delete(principal, ticket, revision)`, `SECURITY DEFINER` with their search path
+pinned and public execution revoked, take only the app's login at the revision read, then set the state through
+`update_memory_work`, or cancel the ticket through it and trash it through `forget_memory`; back to Backlog or Ready,
+`work_owner_state` takes the ticket out of its open lane (finishing a lane that leaves no ticket open) and clears an
+agent's assignee once no live claim and no approval in force are left. `work_open_ship_check` is replaced with
+migration 102's body and one line more: a ship check a receipt superseded is no longer its lane's open check. No data
+step: it prints how many work items are listed, how many of them a person's change would end work on now, by kind, and
+how many superseded ship checks stop counting as open. It checks only that 111 has run and that its own functions do not
+exist yet. An engine of the release before never calls the new functions and reads a superseded ship check as open, as
+before; a Projects page that declares `status` on an older engine is refused with the verbs it takes. The preceding
+migration is 111, the owner's Close.
+
+## 113 `owner_note` (new)
+
+A note on a ticket from Projects ([agent-team.md](agent-team.md#projects)): three functions and one event name, no
+table. `work_owner_note_lead(ticket)` names the open lead a note tells (the lead of the approval in force, else of the
+approval a live dispatched claim names), `work_owner_note_tells(ticket)` says so in the card's words, and the projects
+feed's work items carry it (`work.note`); `work_owner_note(principal, ticket, revision, text)`, `SECURITY DEFINER` with
+its search path pinned and public execution revoked, takes only the app's login, at the revision read, adds the note
+through `append_memory` as the app channel (client `Projects note`) and writes one `note` notice to that lead; a note
+that would hold the ticket for review is refused (SQLSTATE 22023, the hold's reason as its hint) and nothing is saved. The
+dispatch log's event check is rebuilt from the names it takes now with `note` added, so no other migration's names are
+lost; it refuses, changing nothing, when the check is missing, already takes `note`, or is not one it knows. No
+existing function changes, and no data step: it prints how many open tickets a note would tell a lead about (and on how
+many dispatch is on), how many a session Rhythm can't reach holds, and how many event names the log takes. It needs
+111 and nothing of 112 or 114. An engine of the release before never writes a `note`; a Projects page that declares
+`note` on an older engine is refused with the verbs it takes. The number is provisional.
+
+## 114 `work_grill` (new)
+
+Projects' Grill it ([agent-team.md](agent-team.md#grill-it)): one column, one table, two functions, and one function
+replaced. `dispatch_settings` gains `grill_prompt` (null on every row: Grill isn't set up until the operator saves a
+prompt, which names the ticket with `{ticket}`); `work_grills` keeps each grill launch by its request id (its
+`agent_actions` launch, deleted with it), with its ticket, the model pool target it was sent on, its permission mode and
+the worktree T3 was asked to make (`workspace`); `work_grill_refusal(ticket)` says why a ticket may not be grilled (not
+in Backlog or Ready, an approval in force, handed to a lead or not, a live claim), or null; `work_grill_live(ticket)`
+says whether its newest grill is live (its launch open, or confirmed and its session starting, running or holding a
+question). `dispatch_ineligible` is replaced with migration 106's body, line for line, and one line more: a ticket with
+a live grill is `grilled`, so admission and auto-approval leave it alone until the grill ends. Each has its search path
+pinned and public execution revoked. No event is added to dispatch's log, and no data step: it prints how many T3s have
+dispatch settings and how many tickets are in Backlog or Ready, with how many of them are unapproved and unclaimed. It
+needs only 111 (it checks that `work_owner_close` exists), so it applies before or after 112 and 113. An engine of the
+release before reads `dispatch_settings` by its columns and never sees the new one, and has no grill to make a ticket
+`grilled`; a Projects page that declares `grill` on an older engine is refused with the verbs it takes.
+
+## 115 `grill_hold` (new)
+
+Grill it's lock on its ticket as a checked function ([agent-team.md](agent-team.md#grill-it),
+[engine.md](engine.md#database-login)): one function, no table, nothing replaced. `work_grill_hold(ticket)`, `SECURITY
+DEFINER` with its search path pinned and public execution revoked, locks the ticket's memory row `FOR UPDATE` for the
+caller's transaction and changes nothing; the engine's login gets EXECUTE at migrate, as for every function. The engine
+took that lock itself before, and PostgreSQL asks UPDATE rights for a row lock, which the engine's own login has on no
+memory table, so on an install with a login of its own every Grill it press was refused ("permission denied for table
+memories"). No data step and no notice. It checks only that 114 has run (`work_grill_refusal` and `work_grills` exist)
+and that its function does not exist yet. An engine of the release before never calls it and keeps taking the lock
+itself, which works only under the owner login; nothing needs pausing.
+
+## 116 `follow_worker` (new)
+
+Dispatch follows a stopped worker ([model-pool.md](model-pool.md#who-is-followed), [dispatch.md](dispatch.md#the-claim-guard)):
+one table, one function added, one replaced. `dispatch_claim_threads` keeps, per dispatched claim id, the T3 thread the
+engine read from T3 as the one that made the claim (`how`: `claimed`, its claim_work answer names the claim; `named`, a
+later call's input carries its claim_id), or no thread yet with when to look again; a plain table the engine's login
+writes, as it writes `agent_threads`, deleted with its ticket or its T3 connection. `model_move_rebase(caller, move,
+run, reason)` lets a waiting usage-limit move follow a newer run of its thread that stopped on a usage limit too.
+`work_lane_observe` is replaced with migration 102's body, line for line, and three changes: a lane also takes each
+thread found holding a live dispatched claim on one of its tickets, and a thread it listed leaves once its checkout's
+branch is another one, unless it holds such a claim or a worker's usage-limit move of it is open. Both functions have
+their search path pinned and public execution revoked. No event is added to dispatch's log, and no data step: the
+lanes' thread lists change at the engine's next pass. Its NOTICE says how many open lanes there are, how many threads
+they list whose checkout is on another branch now, and how many live dispatched claims wait for their thread to be
+read. It checks only that 115 has run (`work_grill_hold` exists), that 102 and 105 have, and that its own objects do
+not exist yet, so it applies before or after 117 to 119. An engine of the release before never writes the table and
+calls 102's observation through the same name, which now also drops threads that left their branch; nothing needs
+pausing.
+
+## 117 `agent_filed` (new)
+
+Agents file the work they find, with limits ([dispatch.md](dispatch.md#filing-what-an-agent-finds)): one table, three
+functions, one function replaced and two checks rebuilt. `work_agent_filings` keeps one row a ticket the orchestrator or a
+lead filed with `dispatch_handoff` op `file` (its decision, who filed it and from which thread, its type then, the close
+tickets it named with why it differs, whether it was approved on its own, when), a checked table written only through
+`work_agent_file`. `work_agent_filed_reviewed(ticket)` says whether a person reviewed it since (a person's approval,
+`board` or `owner`, or a person's own change of this ticket through the app or the terminal, by its event: `updated`,
+`appended`, `work_changed`, `status_changed`, `due_set`, `due_changed`, `validity_changed`, `released`, `trashed`,
+`reverted`, `flags_cleared`); `work_agent_filed_waiting(project)` lists the ones that count toward the project's limit of
+3 (filed as or now not a bug, open, live, not reviewed). `work_agent_file(principal, ticket, decision, connection, by,
+lead, thread, differs)`, `SECURITY DEFINER`, takes only the engine's own login (role system), on a new Backlog ticket no
+filing and no approval names that was saved for this decision (tagged `agent-filed`, source `dispatch`, under the
+idempotency key `dispatch-file:<decision>`), under the project's own lock; a 4th waiting ticket that is not a bug is refused (SQLSTATE
+22023, the 3 ids as its hint); a bug, shared, not held and not tagged `owner-decision`, of a project whose `ship` rule is
+on is moved to Ready (channel system) and approved with source `filed`, its approval remembering Backlog; a retry of the
+same decision answers the same filing. `dispatch_candidates` is replaced with migration 106's body, line for line, and one
+clause more: a `filed` approval is a candidate only while no other open one of its project is handed or started and none
+older waits that could be handed (one its lead gave back keeps its place). Migration 119 drops that clause again
+(agent-filed bugs go to the lead together). The dispatch log's event check gains `file` and the approvals' source check `filed`,
+each rebuilt from the names it takes now, so no other migration's names are lost; it refuses, changing nothing, when
+either check is missing, already takes its name, or the event check is not one it knows. Each function has its search
+path pinned and public execution revoked. No data step: it prints how many projects ship on their own, the approvals in
+force by source and how many event names the log takes. It needs only 115 (it checks that `work_grill_hold` exists), so
+it applies before or after 116, 118 and 119. An engine of the release before never files one, lists a `filed` approval as
+a candidate like any other and reads no filing; nothing needs pausing. The number is provisional.
+
+## 118 `agent_archive` (new)
+
+Archive and Start fresh on Agent Team ([agent-team.md](agent-team.md#archive-and-start-fresh)): one function added and one
+check rebuilt, no table. `agent_actions`' verb check gains `archive`, `unarchive` and `fresh`, rebuilt from the verbs it
+takes now, so no other migration's verbs are lost; it refuses, changing nothing, when the check is missing, already takes
+`archive`, or does not take the five it knows (steer, interrupt, launch, model, answer). `agent_archive_end(principal,
+connection, thread, tickets, labels, reason)`, `SECURITY DEFINER`, takes only the app's login (a person at the page; an AI
+client's harness login is refused, SQLSTATE 42501), under the T3's dispatch lock as `rhythm dispatch end` takes it: each
+open lead of the thread is refused while another open lead reports to it, while a ticket it leads in Ready, Active or Review
+waits for a person's check, or while an unfinished ticket it leads is one the login may not change (112's
+`work_owner_state_refusal`, in its words) (SQLSTATE 22023, nothing changed); else each approval in force handed to it on an
+unfinished ticket ends through 112's `work_owner_state_end`, the ticket is set to Ready as the status menu's Ready sets
+it, and the lead is closed with dispatch's log recording it ended (a lead that led nothing unfinished is closed with no
+log row); each other ticket named with the label of its live claim has that claim ended (`work_released`, cause
+`archived`) and an Active ticket moved back to Ready, a claim with another label now left alone; and the thread's waiting
+or sent usage-limit move (`model_moves`) is superseded. The engine records the archive's
+action in the same transaction. Its search path is pinned and public execution revoked. No data step: it prints how many
+sessions Rhythm observes, how many open leads with a thread and live claims there are, and how many verbs agent actions
+take. It checks that 117 has run (`work_agent_filings` exists), that 116 has (`dispatch_claim_threads`) and that 112's
+`work_owner_state_end` exists, and that its own function does not. An engine of the release before never calls it and
+never records those verbs; nothing needs pausing.
+
+## 119 `filed_together` (new)
+
+Agent-filed bugs go to the project's lead together ([dispatch.md](dispatch.md#filing-what-an-agent-finds)): one function
+replaced, no table. `dispatch_candidates` is replaced with migration 117's body less its one-at-a-time clause, which is
+106's body line for line: every approved, eligible agent-filed bug of a project is a candidate at once, so the engine's
+next pass hands every one waiting to the project's lead. Its search path stays pinned and public execution revoked.
+The engine keeps a running lead open while such a bug of its project waits and admission can hand it to that lead
+(`Dispatcher.CloseFinished`); no table changes for that. No data step and no row changes: its NOTICE says how many agent-filed bugs approved on their own wait for a
+lead now, and in how many projects. It checks that 117 has run (`work_agent_filings` and `dispatch_candidates` exist)
+and refuses, changing nothing, when `dispatch_candidates` no longer has 117's clause (it has run). It needs nothing of
+118. An engine of the release before reads the candidates through the same name and hands the bugs together too, but
+may close a lead with nothing left before it hands them; nothing needs pausing.
+
 ## Moving an existing install onto this repository (milestone 4)
 
 Done from that install's private overlay, never from this repository:
@@ -199,3 +355,13 @@ Done from that install's private overlay, never from this repository:
 `076_studio_search_path.sql` changes no table and no behaviour: it gives 075's three security-definer functions the
 search path every other definer function here has (`pg_catalog`, the schema the migration runs in, `pg_temp` last),
 where 075 had named `public`. An install that already ran 075 gets it at its next start, as any new migration.
+
+## 110 `shared_login_checks` (new)
+
+Migration 110 requires 109. It updates `work_answer_check` so the shared app login can answer existing and new
+person-named checks while scopes are off. With scopes on, only the named person's app login can answer.
+It preserves the function's pinned search path and revokes public execute. One NOTICE counts the open checks that name a person.
+
+Three nullable columns on `dispatch_leads` record the selected target name, option and pool revision before a launch.
+`dispatch_settings.refused_options` starts empty and resets on each pool save. Keeping refusals separately lets a
+full-size pool record one for each target. Existing leads need no backfill.

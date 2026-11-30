@@ -76,6 +76,8 @@ adapters:
   embeddings:                     # local semantic search (MiniLM, runs inside the engine)
     enabled: true
     sources: [documents, notes, memories]   # texts semantic search finds besides saved copies; drive keeps Drive text too
+  connectors:                     # the connector host: providers installed apart from the engine (docs/dev/connectors.md)
+    enabled: true                 # nothing is installed or connected until ./rhythm connector install and Connections
   titles:                         # short star titles from a local model; off falls back to excerpts
     enabled: false                # also start --profile titles and pull the model (docs/adapters/titles.md)
     provider: ollama

@@ -3,7 +3,8 @@ namespace Knowledge.Mcp;
 // The engine's door, in front of every route (contracts/README.md 1.4). No browser calls (no CORS: any Origin is
 // refused) and only the host names in engine.allowedHosts; /health then needs nothing more. Every other request is
 // POST /mcp, or for the app role alone GET /app/documents/<id>, or for the capture role alone POST /capture while the
-// settings open it (a route they do not is no route at all: Routes.Capture null), and waits for the engine's start work;
+// settings open it, or for the work-hook role alone POST /work-hook while they open it (a route they do not is no route at
+// all: Routes.Capture or Routes.WorkHook null), and waits for the engine's start work;
 // its bearer token (at most 600 characters) names a principal, whose role picks the endpoint: app and ingest have their
 // own JSON-RPC endpoints, harness goes on to the MCP SDK (the only role that may use another method there). Each refusal
 // writes a line in the log naming why (RequestLog) and, but for a 405, has a JSON-RPC body. Tests drive it with fake
@@ -12,10 +13,10 @@ public sealed class Perimeter(IEnumerable<string> allowedHosts, Func<bool> ready
     Func<string, CancellationToken, Task<Caller?>> authenticate, Perimeter.Routes routes, RequestLog? log = null,
     OAuthServer? oauth = null, Func<string, string, bool>? hostAcceptsRole = null)
 {
-    // Where an authenticated call goes: the app's and ingest's endpoints, the app's document originals, and the capture
-    // endpoint when the settings open it (MemorySettings.CaptureOn).
+    // Where an authenticated call goes: the app's and ingest's endpoints, the app's document originals, the capture
+    // endpoint when the settings open it (MemorySettings.CaptureOn), and the work hook's when they open it (WorkOn).
     public sealed record Routes(Func<HttpContext, Caller, Task> App, Func<HttpContext, Caller, Task> Ingest,
-        Func<HttpContext, Caller, Guid, Task> Document, Func<HttpContext, Caller, Task>? Capture = null);
+        Func<HttpContext, Caller, Guid, Task> Document, Func<HttpContext, Caller, Task>? Capture = null, Func<HttpContext, Caller, Task>? WorkHook = null);
 
     public const int MaxAuthorization = 600;
     readonly HashSet<string> allowed = allowedHosts.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -34,7 +35,8 @@ public sealed class Perimeter(IEnumerable<string> allowedHosts, Func<bool> ready
         if (context.Request.Path == "/health") { await next(context); return; }
         var file = AppFiles.Matches(context.Request.Path, out var document);
         var capture = routes.Capture is not null && context.Request.Path == CaptureEndpoint.Route;
-        if (context.Request.Path != "/mcp" && !file && !capture) { await Refuse(context, 404, "not_found", "No such route."); return; }
+        var hook = routes.WorkHook is not null && context.Request.Path == WorkHookEndpoint.Route;
+        if (context.Request.Path != "/mcp" && !file && !capture && !hook) { await Refuse(context, 404, "not_found", "No such route."); return; }
         if (!ready()) { await Refuse(context, 503, "not_ready", "The engine is starting; retry shortly."); return; }
         var auth = context.Request.Headers.Authorization.ToString();
         if (!auth.StartsWith("Bearer ", StringComparison.Ordinal) || auth.Length > MaxAuthorization)
@@ -43,7 +45,7 @@ public sealed class Perimeter(IEnumerable<string> allowedHosts, Func<bool> ready
         if (caller is null && oauth is not null && context.Request.Path == "/mcp") caller = await oauth.Authenticate(context);
         if (caller is null) { await Refuse(context, 401, "unknown_token", "Token missing or unknown."); return; }
         context.Items["principal"] = caller.Id;
-        log?.Authenticated(caller, file ? "document" : capture ? "capture" : "mcp");
+        log?.Authenticated(caller, file ? "document" : capture ? "capture" : hook ? "work-hook" : "mcp");
         if (hostAcceptsRole is not null && !hostAcceptsRole(context.Request.Host.Host, caller.Role))
         {
             await Refuse(context, 403, "host_role_not_allowed", "This role cannot use this host.", caller.Role);
@@ -57,11 +59,16 @@ public sealed class Perimeter(IEnumerable<string> allowedHosts, Func<bool> ready
         }
         // POST /capture is the capture role's alone, and that role reaches nothing else.
         if (capture != (caller.Role == "capture")) { await Refuse(context, 403, "wrong_role", "Not available to this caller.", caller.Role); return; }
+        // POST /work-hook is the work-hook role's alone, and that role reaches nothing else.
+        if (hook != (caller.Role == "work-hook")) { await Refuse(context, 403, "wrong_role", "Not available to this caller.", caller.Role); return; }
         if (context.Request.Method != "POST" && caller.Role != "harness")
         { log?.Refused(405, "method_not_allowed", caller.Role); context.Response.StatusCode = 405; return; }
         if (capture) { await routes.Capture!(context, caller); return; }
+        if (hook) { await routes.WorkHook!(context, caller); return; }
         switch (caller.Role)
         {
+            case "reader" when caller.ReadAs is { } source: await ReadOnlyHarness.Forward(context, source, next); return;
+            case "reader": await CollectionReaderEndpoint.Handle(context, caller); return;
             case "app": await routes.App(context, caller); return;
             case "ingest": await routes.Ingest(context, caller); return;
             case "harness": await next(context); return;

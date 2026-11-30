@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { afterEach, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -38,9 +39,7 @@ it("lets the layout be chosen in settings and remembers it on this browser", asy
     "data-layout",
     "hero",
   );
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Home & this screen");
   const group = await screen.findByRole("group", {
     name: "Wide-screen layout of Home",
   });
@@ -62,7 +61,7 @@ it("lets the layout be chosen in settings and remembers it on this browser", asy
   unmount();
   // A later visit starts in the chosen layout.
   const again = render(<App />);
-  await screen.findByRole("region", { name: "Knowledge constellation" });
+  await screen.findByRole("region", { name: "Home & this screen settings" });
   expect(again.container.querySelector(".app")).toHaveAttribute(
     "data-layout",
     "band",

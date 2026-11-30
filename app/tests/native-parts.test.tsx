@@ -45,6 +45,7 @@ function context(over: Partial<PartsContext> = {}): PartsContext {
     openPanel: vi.fn(),
     openInsight: vi.fn(),
     openSources: vi.fn(),
+    openHomeSettings: vi.fn(),
     openStar: vi.fn(),
     openDashboard: vi.fn(),
     explore: vi.fn(),
@@ -115,8 +116,8 @@ it("keeps its place and says so quietly when the data isn't there", async () => 
   const c = context({ data: demoData, sources: demoData.sources });
   draw(part("glucose"), c);
   expect(screen.getByText(/A dashboard can live here/)).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "Sources & settings" }));
-  expect(c.openSources).toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Home settings" }));
+  expect(c.openHomeSettings).toHaveBeenCalled();
   for (const kind of ["recovery", "training"] as const) {
     const { container, unmount } = draw(part(kind), c);
     const cell = container.querySelector(`.part-${kind}`)!;

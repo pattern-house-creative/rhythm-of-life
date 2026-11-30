@@ -120,5 +120,5 @@ until the star's text or the model changes. To change models, pull the new one a
   host is refused, so a star's text never leaves the stack (open question Q-085).
 - If the server is down or the model is missing, the rebuild goes on with excerpts and tries again next time. The
   engine log names the failure's kind (`timeout`, `unreachable`, `http-404` for a model not pulled, ...), and the app's
-  Sources & settings and `rhythm doctor` show the model as failing until a rebuild titles again, an engine restart
+  Settings → Models and `rhythm doctor` show the model as failing until a rebuild titles again, an engine restart
   in between included ([../models.md](../models.md#when-titles-fail)).

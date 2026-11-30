@@ -277,4 +277,142 @@ public sealed class SessionHookTests(DatabaseFixture fixture) : IClassFixture<Da
         Assert.False(reply.GetProperty("held").GetBoolean());
         Assert.Equal(1L, await CountFrom("hook-fixture"));
     }
+
+    // ---- the work hook (harness/hooks/work-hooks.md) ----
+
+    static string WorkHook => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "harness", "hooks", "rhythm-work-hook.mjs"));
+
+    // The door and the work hook's route on a real port, as Program.cs builds them, with work items on.
+    static async Task<(WebApplication App, string Url)> WorkDoor(DatabaseFixture fixture)
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        var app = builder.Build();
+        var config = MemoryToolSettings.With("tools: on, work: on");
+        app.Use(new Perimeter(["127.0.0.1"], () => true, fixture.Db.Authenticate, new(App: (c, _) => c.Response.WriteAsync("app"), Ingest: (c, _) => c.Response.WriteAsync("ingest"),
+            Document: (c, _, _) => c.Response.WriteAsync("document"), WorkHook: Engine.WorkHookRoute(config, fixture.Db))).Handle);
+        await app.StartAsync();
+        return (app, app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+    }
+
+    static string Git(string folder, params string[] args)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"git {string.Join(' ', args)}: {error}");
+        return output.Trim();
+    }
+
+    // The hook as Claude Code runs it outside T3: the event's JSON on stdin, the settings file named, and none of T3's or a
+    // Claude session's own variables (this test may itself run inside one).
+    static async Task<(int Code, string Out, string Error)> RunWork(string config, string stdin)
+    {
+        var start = new ProcessStartInfo(Node!) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add(WorkHook);
+        start.ArgumentList.Add("--agent");
+        start.ArgumentList.Add("claude-code");
+        start.Environment["RHYTHM_WORK_HOOK_CONFIG"] = config;
+        foreach (var name in new[] { "T3CODE_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "CLAUDE_PROJECT_DIR", "RHYTHM_WORK_HOOK", "CLAUDECODE" }) start.Environment.Remove(name);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.StandardInput.WriteAsync(stdin);
+        process.StandardInput.Close();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await process.WaitForExitAsync(deadline.Token);
+        return (process.ExitCode, await output, await error);
+    }
+
+    // Claude Code's SessionStart and Stop, with the fields its hooks were seen to get on the client.
+    static string ClaudeStart(string folder, string session) => JsonSerializer.Serialize(new Dictionary<string, object?>
+    {
+        ["session_id"] = session, ["transcript_path"] = Path.Combine(folder, "..", "transcript.jsonl"), ["cwd"] = folder, ["hook_event_name"] = "SessionStart",
+        ["source"] = "startup", ["scratchpad_dir"] = Path.Combine(folder, "..", "scratch"),
+    });
+
+    static string ClaudeStop(string folder, string session) => JsonSerializer.Serialize(new Dictionary<string, object?>
+    {
+        ["session_id"] = session, ["transcript_path"] = Path.Combine(folder, "..", "transcript.jsonl"), ["cwd"] = folder, ["hook_event_name"] = "Stop",
+        ["stop_hook_active"] = false, ["last_assistant_message"] = "DEMO done.", ["permission_mode"] = "default", ["prompt_id"] = Guid.NewGuid().ToString(),
+        ["effort"] = new Dictionary<string, object?> { ["level"] = "high" }, ["background_tasks"] = Array.Empty<object>(), ["session_crons"] = Array.Empty<object>(),
+        ["scratchpad_dir"] = Path.Combine(folder, "..", "scratch"),
+    });
+
+    // The work hook against the engine's own door and database: the brief carries the session's label; a claim under it with
+    // the branch; a changed checkout with no receipt is asked about once; the next stop is not; a receipt counts; the next
+    // changed turn with no receipt is asked about again.
+    [SessionHookFact] public async Task WorkHook_BriefsThenAsksOnce_AgainstTheRealEngine()
+    {
+        await Fresh();
+        var (app, url) = await WorkDoor(fixture);
+        var root = Directory.CreateTempSubdirectory("rhythm-work-hook-").FullName;
+        try
+        {
+            var folder = Path.Combine(root, "demo-app");
+            Directory.CreateDirectory(folder);
+            Git(folder, "init", "-q", "-b", "hook-proof");
+            Git(folder, "config", "user.email", "demo@example.invalid");
+            Git(folder, "config", "user.name", "DEMO");
+            Git(folder, "config", "commit.gpgsign", "false");
+            File.WriteAllText(Path.Combine(folder, "README.md"), "DEMO\n");
+            Git(folder, "add", ".");
+            Git(folder, "commit", "-q", "-m", "DEMO first");
+            var slug = "wh-proof-" + Guid.NewGuid().ToString("N")[..6];
+            var house = await Scoped.Principal(fixture.Source, "wh-proof-house-" + Guid.NewGuid().ToString("N")[..6], "harness");
+            var store = new MemoryStore(fixture.Source);
+            var ticket = (await store.CreateWork(house, new("DEMO: write the proof notes", Project: slug), "task", "ready", null, null, MemoryLogins.Mcp, default)).Write.Id;
+            var tokenFile = Path.Combine(root, "work-hook_laptop_token");
+            await People.Create("wh-proof-" + Guid.NewGuid().ToString("N")[..6], "work-hook", null, null, tokenFile, default);
+            var config = Path.Combine(root, "work-hooks.json");
+            File.WriteAllText(config, JsonSerializer.Serialize(new { work = "on", engineUrl = url, tokenFile, folders = new Dictionary<string, string> { [folder] = slug } }));
+            const string session = "0b5c7a7e-2d36-4b8e-9d1c-3e1f00aa0001";
+            var tag = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("claude-code:" + session)))[..8].ToLowerInvariant();
+            var label = $"Outside/{tag} - Claude Code";
+            string Last() => JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "work-hooks-last.json"))).RootElement.GetProperty("decision").GetString()!;
+
+            var start = await RunWork(config, ClaudeStart(folder, session));
+            Assert.Equal((0, ""), (start.Code, start.Error));
+            var brief = JsonDocument.Parse(start.Out).RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString()!;
+            Assert.Contains($"This folder is Rhythm project {slug}, on branch hook-proof.", brief);
+            Assert.Contains($"label \"{label}\" and branch \"hook-proof\"", brief);
+            Assert.Contains("No ticket is open on branch hook-proof.", brief);
+            Assert.Equal("brief", Last());
+
+            var claim = await store.ClaimWork(house, ticket, null, label, await WorkReports.Revision(fixture.Source, ticket), MemoryLogins.Mcp, default, "hook-proof");
+            File.WriteAllText(Path.Combine(folder, "NOTES.md"), "DEMO one\n");
+            var asked = await RunWork(config, ClaudeStop(folder, session));
+            Assert.Equal(0, asked.Code);
+            var block = JsonDocument.Parse(asked.Out).RootElement;
+            Assert.Equal("block", block.GetProperty("decision").GetString());
+            Assert.Contains($"while this session holds {ticket:D} \"DEMO: write the proof notes\"", block.GetProperty("reason").GetString());
+            Assert.Equal("asked", Last());
+
+            Assert.Equal("{}\n", (await RunWork(config, ClaudeStop(folder, session))).Out.ReplaceLineEndings("\n"));
+
+            await WorkReports.Report(fixture.Source, house, ticket, claim.Claimed!.Id, await WorkReports.Revision(fixture.Source, ticket), "receipt",
+                new System.Text.Json.Nodes.JsonObject { ["outcome"] = "DEMO notes written." });
+            File.WriteAllText(Path.Combine(folder, "NOTES.md"), "DEMO two\n");
+            Assert.Equal("{}\n", (await RunWork(config, ClaudeStop(folder, session))).Out.ReplaceLineEndings("\n"));
+            Assert.Equal("quiet", Last());
+
+            File.WriteAllText(Path.Combine(folder, "NOTES.md"), "DEMO three\n");
+            var again = await RunWork(config, ClaudeStop(folder, session));
+            Assert.Equal("block", JsonDocument.Parse(again.Out).RootElement.GetProperty("decision").GetString());
+            // The token never left its file: not on stdout, not on stderr, not in the hook's own files.
+            var secret = File.ReadAllText(tokenFile).Trim();
+            foreach (var text in new[] { start.Out, start.Error, asked.Out, asked.Error, again.Out, File.ReadAllText(Path.Combine(root, "work-hooks-last.json")) })
+                Assert.DoesNotContain(secret, text);
+            foreach (var state in Directory.GetFiles(Path.Combine(root, "work-hooks-state"))) Assert.DoesNotContain(secret, File.ReadAllText(state));
+        }
+        finally
+        {
+            await app.DisposeAsync();
+            try { Directory.Delete(root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
 }

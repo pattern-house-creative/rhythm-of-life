@@ -364,6 +364,66 @@
   flex-direction: column;
   gap: var(--ui-space-3);
 }
+/* A ticket's own view (MemoryTicket.tsx): its state on the "Work item:" line is the status menu itself, a pick in ink inside the
+   faint line; the step that asks before a change says what it ends in amber, and its go button is the view's mint one. */
+.memory-ticket-line {
+  line-height: 2;
+}
+.memory-ticket-state {
+  min-height: 28px;
+  max-width: 100%;
+  padding: 0 6px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-chip);
+  font-size: var(--ui-text-small);
+  color: var(--ui-ink);
+  background: var(--ui-raised);
+}
+.memory-ticket-ask {
+  padding: 12px 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-panel);
+  background: var(--ui-surface);
+}
+.memory-confirm > .memory-ticket-said,
+.memory-actions > .memory-ticket-said {
+  flex-basis: 100%;
+  font-size: var(--ui-text-small);
+  line-height: 1.5;
+  color: var(--ui-soft);
+}
+.memory-confirm > .memory-ticket-warn,
+.memory-actions > .memory-ticket-warn {
+  color: var(--ui-amber);
+}
+.memory-confirm > .memory-ticket-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  font-size: var(--ui-text-small);
+  color: var(--ui-soft);
+}
+/* A control's line under it, as on the card. */
+.memory-ticket-row > .memory-hint {
+  flex-basis: 100%;
+}
+.memory-actions .memory-ticket-go,
+.memory-confirm .memory-ticket-go {
+  font-weight: 600;
+  color: var(--ui-sky);
+  background: var(--ui-mint);
+  border-color: var(--ui-mint);
+}
+.memory-actions .memory-ticket-go:hover,
+.memory-confirm .memory-ticket-go:hover {
+  color: var(--ui-sky);
+  background: var(--ui-focus);
+  border-color: var(--ui-focus);
+}
+.memory-ticket-ask button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 .memory-view .memory-text.source-content {
   margin: 0;
   padding: 0;
@@ -887,6 +947,7 @@
   .memory-filter-clear,
   .memory-status-pick,
   .memory-status-pick select,
+  .memory-ticket-state,
   .memory-note input,
   .memory-note select,
   .memory-find button,
@@ -903,6 +964,7 @@
   .memory-edit select,
   .memory-input,
   .memory-status-pick select,
+  .memory-ticket-state,
   .memory-note input,
   .memory-note select {
     font-size: 16px;

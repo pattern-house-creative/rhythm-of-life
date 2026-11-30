@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
@@ -224,9 +225,7 @@ it("keeps its key, so an off chosen as Similar links on the sky holds, and follo
 it("is a switch in Sources & settings, on until turned off, and stays off after a reload", async () => {
   const user = userEvent.setup();
   const first = render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Display");
   const on = await screen.findByRole("button", {
     name: "Automatic links on the sky: on",
   });
@@ -246,9 +245,7 @@ it("is a switch in Sources & settings, on until turned off, and stays off after 
   expect(localStorage.getItem("rhythm-of-life.similar-links")).toBe("off");
   first.unmount();
   render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Display");
   expect(
     await screen.findByRole("button", {
       name: "Automatic links on the sky: off",

@@ -1,0 +1,4 @@
+project.manifest = fixture/manifest.xml
+base.sourcePath = source;fixture;../connect-iq/widget/app;../connect-iq/glucose;tests
+base.resourcePath = resources;fixture/resources;../rhythm-sky/resources/drawables
+base.excludeAnnotations = live

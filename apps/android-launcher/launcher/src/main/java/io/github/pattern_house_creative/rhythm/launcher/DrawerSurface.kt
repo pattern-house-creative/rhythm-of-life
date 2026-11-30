@@ -15,7 +15,10 @@ import androidx.compose.ui.unit.offset
         android.os.Trace.beginSection("Rhythm.DrawerMeasure")
         val child=try {measurable.measure(constraints)} finally {android.os.Trace.endSection()}
         layout(child.width,child.height) {if(state.exposed)child.placeRelative(0,0)}
-    }.graphicsLayer {translationY=size.height*(1-state.fraction)}) {content()}
+    }.graphicsLayer {
+        translationX=if(state.horizontal) size.width*(1-state.fraction) else 0f
+        translationY=if(state.horizontal) 0f else size.height*(1-state.fraction)
+    }) {content()}
 }
 
 @Composable internal fun Modifier.drawerImePadding(homeInsets:WindowInsets,state:DrawerController):Modifier {

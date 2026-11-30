@@ -2,7 +2,7 @@
 
 One palette, type scale, spacing, focus and motion set for everything the app itself draws: the
 Home screen and its tiles, the sky's chrome, the Explorer, Memories, Projects, Studio, the readers,
-Sources & settings, and the frame around a dashboard. The Android launcher uses the same names
+Settings, and the frame around a dashboard. The Android launcher uses the same names
 ([Android](#android)).
 
 The tokens are CSS custom properties on `:root` in [`app/src/index.css`](../../app/src/index.css).
@@ -189,6 +189,31 @@ exception, at full rounding.
 `App.css` holds the shared controls: `.icon-button` (a round 44 px target), `.text-button`,
 `.segmented` (a group of choices, the chosen one filled and bordered), `.tag`, `select`,
 `.search-field` and `.state-notice`.
+
+## Times
+
+A card says when something was observed in a few words; the whole time waits one step away.
+Home's source strip, its glucose, recovery and training tiles, the stale-source note and the
+native parts that reuse them all say it through one helper (`timeLabel.ts`, drawn by `When.tsx`),
+and a dashboard's card can use the same.
+
+- **Short, on the card.** "Today, 9:05 AM", "Yesterday, 10:41 PM", "Nov 21, 1:48 PM"; the year
+  only when it is not this year's. A daily figure the source dates by its own day says that day
+  alone ("Today", "Nov 21") when its time is the day's start or falls on another day: such a time
+  marks the day, not a measurement. Nothing turns an old reading into a fresh one: a reading from
+  three days ago keeps its date.
+- **The zone only when it matters.** No IANA name (`Area/City`) and no ISO date on a card. A time
+  on the viewer's own clock goes without a zone; a time said in a source's zone that reads
+  differently on the viewer's clock adds its abbreviation, worked out from the date (standard or
+  daylight time), never a fixed offset.
+- **The whole time on demand.** Every short time is a `<time>` with its machine value and a tooltip
+  holding the full form: the source day with its zone, the weekday, date, year and time to the
+  second with the zone's abbreviation and IANA name, and the viewer's own time when their clock
+  differs. A tile opens its panel, whose foot gives the same full form, so a phone reaches it with
+  a tap.
+- **Each time keeps its subject.** Observed (or started, for an activity), a source day, last
+  synced and data read stay separate phrases; a state ("stale") sits beside a time, apart from it,
+  never run into it. A recovery signal's state shows only when it is not available.
 
 ## The dashboard frame
 

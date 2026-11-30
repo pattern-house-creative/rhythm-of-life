@@ -14,6 +14,10 @@
     },
     { "$ref": "#/$defs/data" },
     {
+      "type": "object", "additionalProperties": false, "required": ["id", "test"],
+      "properties": { "id": { "$ref": "#/$defs/uuid" }, "test": { "type": "boolean" } }
+    },
+    {
       "description": "A screen's arrangement, saved as the newest version's next layout revision.",
       "type": "object", "additionalProperties": false, "required": ["ok", "layout", "layoutRevision"],
       "properties": {
@@ -51,7 +55,7 @@
     },
     {
       "type": "object", "additionalProperties": false, "required": ["ok", "write"],
-      "properties": { "ok": { "const": true }, "write": { "$ref": "#/$defs/written" } }
+      "properties": { "ok": { "const": true }, "write": { "oneOf": [{ "$ref": "#/$defs/written" }, { "$ref": "#/$defs/session-written" }] } }
     },
     {
       "type": "object", "additionalProperties": false, "required": ["ok", "reason"],
@@ -94,7 +98,7 @@
       "additionalProperties": false,
       "properties": {
         "id": true, "version": true, "latest": true, "title": true, "description": true, "stars": true, "note": true, "restoredFrom": true,
-        "savedAt": true, "createdAt": true, "updatedAt": true, "writes": true, "editsAllowed": true, "corners": true, "versions": true,
+        "savedAt": true, "createdAt": true, "updatedAt": true, "writes": true, "test": true, "editsAllowed": true, "corners": true, "versions": true,
         "layout": true, "layoutRevision": true, "layoutNote": true, "layoutSavedAt": true,
         "projects": {
           "description": "Only on a version that names no star: the project stars it is placed beside on the sky, those its memories feeds name in a project filter that is not negated, among the projects the reader reads, by name; empty when they name none (docs/dev/screens.md 10.12).",
@@ -113,7 +117,7 @@
       "required": ["feeds", "html"],
       "properties": {
         "id": true, "version": true, "latest": true, "title": true, "description": true, "stars": true, "note": true, "restoredFrom": true,
-        "savedAt": true, "createdAt": true, "updatedAt": true, "writes": true, "editsAllowed": true, "corners": true, "versions": true,
+        "savedAt": true, "createdAt": true, "updatedAt": true, "writes": true, "test": true, "editsAllowed": true, "corners": true, "versions": true,
         "layout": true, "layoutRevision": true, "layoutNote": true, "layoutSavedAt": true,
         "feeds": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/$defs/feed" } },
         "html": { "type": "string", "minLength": 1, "maxLength": 300000 }
@@ -143,6 +147,7 @@
         "createdAt": { "$ref": "#/$defs/instant" },
         "updatedAt": { "$ref": "#/$defs/instant" },
         "writes": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/declared" } },
+        "test": { "type": "boolean" },
         "editsAllowed": { "type": "boolean" },
         "corners": { "type": "array", "maxItems": 4, "items": { "$ref": "#/$defs/corner" } },
         "layout": { "$ref": "#/$defs/maybeLayout" },
@@ -169,7 +174,7 @@
       "required": ["name", "kind"],
       "properties": {
         "name": { "$ref": "#/$defs/name" },
-        "kind": { "enum": ["data", "contents", "links", "log", "memories", "projects"] },
+        "kind": { "enum": ["data", "contents", "links", "log", "memories", "projects", "sessions", "team"] },
         "star": { "type": "string", "maxLength": 1000 },
         "days": { "type": "integer", "minimum": 1, "maximum": 3650 },
         "by": { "enum": ["reading", "day"] },
@@ -187,7 +192,8 @@
       "required": ["name", "kind"],
       "properties": {
         "name": { "$ref": "#/$defs/name" },
-        "kind": { "enum": ["log", "sheet", "doc"] },
+        "kind": { "enum": ["log", "sheet", "doc", "action", "session", "team"] },
+        "verb": { "description": "A session write's verb (docs/dev/agent-sessions.md), or a team write's (docs/dev/agent-team.md).", "enum": ["steer", "interrupt", "launch", "resume", "link", "unlink", "release", "model", "archive", "fresh", "answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill"] },
         "log": { "$ref": "#/$defs/log" },
         "subject": { "$ref": "#/$defs/subject" },
         "star": { "type": "string", "minLength": 1, "maxLength": 1000 },
@@ -195,7 +201,8 @@
         "appendTo": { "type": "string", "minLength": 1, "maxLength": 100 },
         "section": { "type": "string", "minLength": 1, "maxLength": 200 },
         "table": { "type": "integer", "minimum": 0, "maximum": 100 },
-        "append": { "type": "boolean" }
+        "append": { "type": "boolean" },
+        "action": { "description": "An action write's provider action (docs/dev/connectors.md).", "type": "string", "pattern": "^[a-z][a-z0-9.-]{0,63}$" }
       }
     },
     "data": {
@@ -211,6 +218,8 @@
           "additionalProperties": {
             "oneOf": [
               { "$ref": "#/$defs/projects-payload" },
+              { "$ref": "#/$defs/sessions-payload" },
+              { "$ref": "#/$defs/team-payload" },
               { "$ref": "#/$defs/memories-payload" },
               { "$ref": "#/$defs/payload" }
             ]
@@ -236,13 +245,124 @@
         "dashboard": { "$ref": "#/$defs/uuid" },
         "version": { "$ref": "#/$defs/version-number" },
         "name": { "$ref": "#/$defs/name" },
-        "kind": { "enum": ["log", "sheet", "doc"] },
+        "kind": { "enum": ["log", "sheet", "doc", "action"] },
         "target": { "type": "object" },
         "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
         "before": true,
         "after": true,
         "writtenAt": { "$ref": "#/$defs/instant" },
         "undoneAt": { "$ref": "#/$defs/maybeInstant" }
+      }
+    },
+    "session-written": {
+      "description": "A session action's answer (docs/dev/agent-sessions.md), or a team write's (docs/dev/agent-team.md): the write's id is the action's request id; no target, before or after, and no Undo. action says how far its outcome is known: requested, queued, confirmed, refused, failed or unknown (unchanged for a link already there, a dispatch mode already set or a hand-off already done).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "dashboard", "version", "name", "kind", "summary", "writtenAt", "undoneAt", "action"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "dashboard": { "$ref": "#/$defs/uuid" },
+        "version": { "$ref": "#/$defs/version-number" },
+        "name": { "$ref": "#/$defs/name" },
+        "kind": { "enum": ["session", "team"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "writtenAt": { "$ref": "#/$defs/instant" },
+        "undoneAt": { "type": "null" },
+        "action": {
+          "type": "object",
+          "required": ["id", "verb", "state"],
+          "properties": {
+            "id": { "$ref": "#/$defs/uuid" },
+            "verb": { "enum": ["steer", "interrupt", "launch", "resume", "link", "unlink", "release", "model", "archive", "fresh", "answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill"] },
+            "state": { "enum": ["requested", "queued", "confirmed", "refused", "failed", "unknown", "unchanged"] },
+            "code": { "type": ["string", "null"] },
+            "reason": { "type": ["string", "null"], "maxLength": 300 }
+          }
+        }
+      }
+    },
+    "sessions-payload": {
+      "description": "A sessions feed's payload (docs/dev/agent-sessions.md): no star; ok adds connections (each T3 connection the reader reads, with its capability matrix), sessions (each observed session of a mapped project, newest first, with its runs, link, evidenced work links, controls and recent actions) and launches; unavailable adds a reason. Never a prompt, message or transcript; a title is T3's own, at most 120 characters.",
+      "type": "object",
+      "required": ["kind", "status", "asOf"],
+      "properties": {
+        "kind": { "const": "sessions" },
+        "status": { "enum": ["ok", "unavailable"] },
+        "asOf": { "$ref": "#/$defs/instant" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "connections": { "type": "array", "items": { "type": "object" } },
+        "sessions": { "type": "array", "maxItems": 300, "items": { "type": "object", "required": ["connection", "thread", "status", "controls", "unlinked"] } },
+        "launches": { "type": "array", "items": { "type": "object" } },
+        "dispatch": { "$ref": "#/$defs/dispatch-summary" },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "team-payload": {
+      "description": "A team feed's payload (docs/dev/agent-team.md): no star; ok adds dispatch (the summary, with pause: whether a person may pause or resume it here), board (the Projects board where Good to go is given), decisions (each open check a person must run on a ticket the reader reads, with its key, revision, source and its two options, A Completed and B Didn't work), questions (each request T3 holds in an observed thread, with its parts (one choice, several choices, words of one's own), whether it can be answered here and why not, and for a lead how many of its tickets wait behind it; the items only for a reader that is the app's own), ready (Ready items with no Good to go), handoffs (the agent-handoffs notes with their hand-off pickup state: open, picked_up or done), personal (where Continue in T3 starts a session, or why not), outside (live claims no T3 session holds), outsideStopped (hooked claims that ran out with their ticket Active), outsideLanes (the open lanes dispatch does not work, with their tickets, claims, receipts and the claims that ran out), leadership (each project's leads with its project lead first, its conflicts in Rhythm's words and its waiting approvals), models (the model pool of the T3 dispatch runs on, each target as pool set saved it (its effort option and its own reserve flag too, so a page saves it back whole), with T3's names for its accounts and models, each target passed over after an option refusal, every live usage limit, until when work waits, whether this page may change it, and moves: its newest moves, at most 8, as the timeline words them), activity (the agents' activity lines), projects (each project shown on Projects, and each project in leadership that is not, with its pipeline, latest verified delivery and rules: ship, autoApprove, lead, mode, the pool's targets and whether this page may change them), doneThisWeek and timeline (dispatch, activity and handoff items, newest first); unavailable adds a reason. Only Rhythm's own words, titles and what the reader reads.",
+      "type": "object",
+      "required": ["kind", "status", "asOf"],
+      "properties": {
+        "kind": { "const": "team" },
+        "status": { "enum": ["ok", "unavailable"] },
+        "asOf": { "$ref": "#/$defs/instant" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "dispatch": { "$ref": "#/$defs/dispatch-summary" },
+        "board": { "type": ["object", "null"] },
+        "decisions": { "type": "array", "items": { "type": "object", "required": ["work", "revision", "key", "question", "options"] } },
+        "questions": { "type": "array", "maxItems": 50, "items": { "type": "object", "required": ["connection", "thread", "request", "role", "since", "items", "answerable"] } },
+        "ready": { "type": "array", "items": { "type": "object" } },
+        "handoffs": { "type": "array", "maxItems": 40, "items": { "type": "object", "required": ["id", "revision", "title", "state"] } },
+        "personal": { "type": "object" },
+        "outside": { "type": "array", "items": { "type": "object" } },
+        "outsideStopped": { "type": "array", "maxItems": 20, "items": { "type": "object" } },
+        "outsideLanes": { "type": "array", "maxItems": 20, "items": { "type": "object", "required": ["branch", "project", "tickets", "claims", "ranOut"] } },
+        "leadership": { "type": "array", "items": { "type": "object", "required": ["project", "leads", "escalations", "waiting"] } },
+        "models": { "type": ["object", "null"] },
+        "activity": { "type": "array", "items": { "type": "object" } },
+        "projects": { "type": "array", "items": { "type": "object" } },
+        "doneThisWeek": { "type": "integer", "minimum": 0 },
+        "timeline": { "type": "array", "maxItems": 120, "items": { "type": "object", "required": ["at", "kind", "who", "tone", "text"] } }
+      }
+    },
+    "dispatch-summary": {
+      "description": "Dispatch on one T3 (docs/dev/dispatch.md; with several, the one with the most open leads): its connection and mode, how many leads are open and held, how many approvals wait for a lead or a model, how many notices are not told yet, how many sessions are moving to another model and how many moves gave up in the last day, how many leads run in a lower permission mode than asked, and whether its settings name an orchestrator thread (orchestratorSet). With no T3 dispatching, connection is null and mode off. A session that is its T3's orchestrator, a dispatch lead or a worker carries dispatch too: its role (orchestrator, lead or worker; the orchestrator's carries nothing else) and, for a lead, its project, state, whether it is its project's lead (projectLead) and the thread of the project lead it reports to (reportsTo), and the mode it asked for and got; for a worker, its ticket, its lane's branch and the ticket's dispatch state.",
+      "type": "object", "additionalProperties": false,
+      "required": ["connection", "mode", "leads", "held", "waiting", "notices"],
+      "properties": {
+        "connection": { "type": ["string", "null"], "format": "uuid" },
+        "mode": { "enum": ["off", "paused", "on"] },
+        "leads": { "type": "integer", "minimum": 0 },
+        "held": { "type": "integer", "minimum": 0 },
+        "waiting": { "type": "integer", "minimum": 0 },
+        "notices": { "type": "integer", "minimum": 0 },
+        "resuming": { "type": "integer", "minimum": 0 },
+        "resumesGivenUp": { "type": "integer", "minimum": 0 },
+        "modesCapped": { "type": "integer", "minimum": 0 },
+        "orchestratorSet": { "type": "boolean" },
+        "pause": { "type": "object" }
+      }
+    },
+    "dispatch-ticket": {
+      "description": "Where dispatch has a work item (docs/dev/dispatch.md): its state (waiting for a lead, handed to one, launching its lead, held, waiting for a model with its time, working under a claim, in review, or tracking only an accepted outcome), its hold and why, the approval in force, its lead's and worker's sessions, the branch of its open lane, who owns the next action (orchestrator, lead, worker, person, or capacity while it waits; work not started behind its lead's question for the owner is the person's, with why in reason) and since when, and the lead's current outcome with its answer. Never a claim's id.",
+      "type": "object", "additionalProperties": false,
+      "required": ["state", "hold", "reason", "grant", "grantActive", "lead", "worker", "next", "since"],
+      "properties": {
+        "state": { "enum": ["waiting", "handed", "launching", "held", "model", "working", "review", "tracking"] },
+        "hold": { "oneOf": [{ "type": "null" }, { "enum": ["ticket"] }] },
+        "reason": { "oneOf": [{ "type": "null" }, { "type": "string", "maxLength": 300 }] },
+        "grant": { "type": ["string", "null"], "format": "uuid" },
+        "grantActive": { "type": "boolean" },
+        "lead": { "oneOf": [{ "type": "null" }, { "type": "string", "maxLength": 400 }] },
+        "leadId": { "type": ["string", "null"], "format": "uuid" },
+        "worker": { "oneOf": [{ "type": "null" }, { "type": "string", "maxLength": 400 }] },
+        "next": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "since": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/instant" }] },
+        "waitingUntil": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/instant" }] },
+        "branch": { "oneOf": [{ "type": "null" }, { "type": "string", "maxLength": 200 }] },
+        "outcome": { "type": ["object", "null"] },
+        "outcomeId": { "type": ["string", "null"], "format": "uuid" },
+        "answer": { "type": ["string", "null"] },
+        "filed": { "description": "An agent filed it (migration 117, dispatch_handoff op file): agent, or auto while the approval it got on its own (an agent-filed bug of a project that ships on its own) is in force and not given back.", "enum": ["agent", "auto"] }
       }
     },
     "maybeLayout": {
@@ -410,13 +530,17 @@
       }
     },
     "projects-payload": {
+      "description": "A projects feed's payload (docs/dev/agent-team.md#projects): the projects the reader's portfolio shows, each with its dispatch rules (ship, autoApprove, lead, mode, the pool's targets and editable: whether this page may change them, or why not), and goodToGo: whether Good to go works on the page that reads it (ok, or the reason), the log write it sends and the install's today.",
       "type": "object", "additionalProperties": false, "required": ["kind", "status", "asOf"],
       "properties": {
         "kind": { "const": "projects" }, "status": { "enum": ["ok", "unavailable"] }, "asOf": { "$ref": "#/$defs/instant" },
         "reason": { "type": "string" }, "projects": { "type": "array", "items": {
           "type": "object", "additionalProperties": false, "required": ["id", "slug", "name", "graphId"],
-          "properties": { "id": { "$ref": "#/$defs/uuid" }, "slug": { "type": "string" }, "name": { "type": "string" }, "graphId": { "type": "string" } }
-        } }
+          "properties": { "id": { "$ref": "#/$defs/uuid" }, "slug": { "type": "string" }, "name": { "type": "string" }, "graphId": { "type": "string" },
+            "rules": { "type": "object", "required": ["ship", "editable"] } }
+        } },
+        "goodToGo": { "type": "object", "required": ["ok"], "properties": { "ok": { "type": "boolean" }, "reason": { "type": ["string", "null"] }, "write": { "type": ["string", "null"] }, "today": { "type": ["string", "null"] } } },
+        "grill": { "description": "Whether Grill it is set up on this install (migration 114): a T3 with dispatch settings holds a grill prompt; else the reason and the command that sets it up. Never ok for a reader other than the app's login, whose press the write refuses (\"A person starts a grill session from the app.\").", "type": "object", "required": ["ok"], "properties": { "ok": { "type": "boolean" }, "reason": { "type": ["string", "null"] } } }
       }
     },
     "memories-payload": {
@@ -526,6 +650,112 @@
                     "done": { "type": "integer", "minimum": 0 },
                     "cancelled": { "type": "integer", "minimum": 0 }
                   }
+                },
+                "dispatch": {
+                  "description": "Where dispatch has it, or null (or absent before migration 106).",
+                  "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/dispatch-ticket" }]
+                },
+                "close": {
+                  "description": "For a work item in Review, whether the owner may close it from a page (the team write close), and when not the words a Close is refused with; null in any other state (absent before migration 111).",
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object", "additionalProperties": false,
+                      "required": ["ok", "reason", "revision"],
+                      "properties": {
+                        "ok": { "type": "boolean" },
+                        "reason": { "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 300 }] },
+                        "revision": { "description": "The memory's revision this was read at: a Close names it.", "type": "integer", "minimum": 1 },
+                        "since": { "description": "When it entered Review this time (the first revision of its newest unbroken run in Review), for how long it has waited; absent before this release.", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/instant" }] }
+                      }
+                    }
+                  ]
+                },
+                "status": {
+                  "description": "Whether this reader may set the work item's status or delete it from a page (the team write status), the words a status write is refused with when not, and what a change would end now (absent before migration 112).",
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object", "additionalProperties": false,
+                      "required": ["ok", "reason", "revision", "ends", "warning", "pieces"],
+                      "properties": {
+                        "ok": { "type": "boolean" },
+                        "reason": { "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 300 }] },
+                        "revision": { "description": "The memory's revision this was read at: a status write names it.", "type": "integer", "minimum": 1 },
+                        "ends": {
+                          "description": "What a change ends now: lead (its approval was handed to a lead that is open; the lead is told), dispatch (handed to a lead before, none open now), approval (approved, never handed: Done, Cancelled and Delete withdraw it), claim (a session's live claim), check (a check under Needs you on it).",
+                          "type": "array", "maxItems": 5, "uniqueItems": true,
+                          "items": { "enum": ["lead", "dispatch", "approval", "claim", "check"] }
+                        },
+                        "warning": { "description": "Those but approval, in Rhythm's words; never the ticket's words or a claim's id.", "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 1000 }] },
+                        "pieces": { "description": "For a ticket that stops at Review with pieces still open, how many.", "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 200 }] }
+                      }
+                    }
+                  ]
+                },
+                "note": {
+                  "description": "For a work item, whether this reader may add a note to it from a page (the team write note) and the words a note is refused with when not (the status write's), and what a note on it does: whom it tells and when, or that nobody is told and the note waits on the ticket, in the card's words; null for a memory that is no work item (absent before migration 113).",
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object", "additionalProperties": false,
+                      "required": ["ok", "reason", "tells", "revision"],
+                      "properties": {
+                        "ok": { "type": "boolean" },
+                        "reason": { "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 300 }] },
+                        "tells": { "type": "string", "minLength": 1, "maxLength": 300 },
+                        "revision": { "description": "The memory's revision this was read at: a note names it.", "type": "integer", "minimum": 1 }
+                      }
+                    }
+                  ]
+                },
+                "grill": {
+                  "description": "For a work item in Backlog or Ready while Grill is set up (migration 114): whether Grill it starts a T3 session on it now (the team write grill), and when not the words it is refused with, or the words and session of a grill starting or running; never ok for a reader other than the app's login, whose reason is the write's refusal of it, with a live grill's session still given; null in any other state, while Grill isn't set up, and without the connector host.",
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object", "additionalProperties": false,
+                      "required": ["ok", "reason", "session"],
+                      "properties": {
+                        "ok": { "type": "boolean" },
+                        "reason": { "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 300 }] },
+                        "session": {
+                          "description": "The grill of it starting (its launch open), running (its session listed and running or holding a question) or unknown (T3's answer lost), or null.",
+                          "oneOf": [
+                            { "type": "null" },
+                            {
+                              "type": "object", "additionalProperties": false,
+                              "required": ["state", "request", "thread", "link"],
+                              "properties": {
+                                "state": { "enum": ["starting", "running", "unknown"] },
+                                "request": { "$ref": "#/$defs/uuid" },
+                                "thread": { "type": ["string", "null"] },
+                                "link": { "type": ["string", "null"] }
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                },
+                "filed": {
+                  "description": "For a work item the orchestrator or a lead filed (migration 117, dispatch_handoff op file), else null: who filed it, whether it was approved on its own when filed (an agent-filed bug of a project whose lead may merge and deploy without asking; history), whether that approval is in force now and not given back by its lead (auto: it waits for the project's lead without asking the orchestrator), whether it counts toward the project's limit of agent-filed tickets waiting for a person's review (filed as or now not a bug, open, not reviewed: no Good to go, no change of it from the app or the terminal since), how many of its project count now, and when it was filed.",
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object", "additionalProperties": false,
+                      "required": ["by", "approved", "auto", "waiting", "projectWaiting", "at"],
+                      "properties": {
+                        "by": { "enum": ["orchestrator", "lead"] },
+                        "approved": { "type": "boolean" },
+                        "auto": { "type": "boolean" },
+                        "waiting": { "type": "boolean" },
+                        "projectWaiting": { "type": "integer", "minimum": 0 },
+                        "at": { "$ref": "#/$defs/instant" }
+                      }
+                    }
+                  ]
                 },
                 "blockedBy": {
                   "type": "array", "maxItems": 20,

@@ -115,11 +115,11 @@ public sealed class Offboardings(NpgsqlDataSource source)
             while (await r.ReadAsync(ct))
                 (ProviderPolicies.Core.ContainsKey(r.GetString(0)) ? saved : own).Add((r.GetString(0), r.GetInt64(1)));
         // The enabled tokens bound to no person, by name only: the household's harness tokens (the first one `rhythm up`
-        // makes, assistant, among them), plugins' and capture tokens. The offboarding ends none of them, so the preview
+        // makes, assistant, among them), plugins', capture and work-hook tokens. The offboarding ends none of them, so the preview
         // names them for the operator to revoke any the person held. The app's own token is not one of them.
         List<string> unbound = [];
         await using (var cmd = Database.Command(c, tx, """
-            SELECT name FROM principals WHERE enabled AND person_id IS NULL AND role IN ('harness','ingest','capture') ORDER BY name COLLATE "C"
+            SELECT name FROM principals WHERE enabled AND person_id IS NULL AND role IN ('harness','reader','ingest','capture','work-hook') ORDER BY name COLLATE "C"
             """))
         await using (var r = await cmd.ExecuteReaderAsync(ct))
             while (await r.ReadAsync(ct)) unbound.Add(r.GetString(0));

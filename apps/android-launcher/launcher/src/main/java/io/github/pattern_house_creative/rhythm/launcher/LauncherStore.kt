@@ -42,40 +42,125 @@ class LauncherStore(context: Context) {
         val records=previewRemovals();records.put(origin,JSONArray((removedPreviews()-id).toList()))
         prefs.edit().putString("removed-previews-v1",records.toString()).apply()
     }
+    internal var indicators: Boolean
+        get() = prefs.getBoolean("indicators", false)
+        set(value) { prefs.edit().putBoolean("indicators", value).apply() }
+    internal var previewText: Boolean
+        get() = prefs.getBoolean("notification-preview", false)
+        set(value) { prefs.edit().putBoolean("notification-preview", value).apply() }
+    internal var doubleTap: String
+        get() = prefs.getString("double-tap", "Off") ?: "Off"
+        set(value) { prefs.edit().putString("double-tap", value).apply() }
+    internal var categories: Boolean
+        get() = prefs.getBoolean("categories", false)
+        set(value) { prefs.edit().putBoolean("categories", value).apply() }
+    internal var overrides: Map<String, String>
+        get() = JSONObject(prefs.getString("app-groups", "{}")!!).let { obj -> obj.keys().asSequence().associateWith(obj::getString) }
+        set(value) { prefs.edit().putString("app-groups", JSONObject(value).toString()).apply() }
+    internal var suggestProfiles: Boolean
+        get() = prefs.getBoolean("suggest-profiles", false)
+        set(value) { prefs.edit().putBoolean("suggest-profiles", value).apply() }
+    val activeProfile: String get() = prefs.getString("profile", DEFAULT_PROFILE) ?: DEFAULT_PROFILE
+    internal var homeAnchor: String?
+        get() = prefs.getString("page-anchor:$activeProfile", null)
+        set(value) { prefs.edit().putString("page-anchor:$activeProfile", value).apply() }
+    internal fun needsPageMigration(): Boolean = prefs.getString("layout", null)?.let {
+        runCatching { !JSONObject(it).has("pages") }.getOrDefault(false)
+    } ?: false
+
+    internal fun profiles(): Map<String, HomeLayout> {
+        val obj = JSONObject(prefs.getString("profiles", "{}")!!)
+        return obj.keys().asSequence().associateWith { decodeLayout(obj.getJSONObject(it)) } + (activeProfile to load())
+    }
+    internal fun switchProfile(name: String, next: HomeLayout) {
+        require(name.isNotBlank() && name.length <= 40)
+        val existing = profiles()
+        val scoped = if (name in existing) next else next.copy(tiles = next.tiles.map { tile ->
+            tile.copy(smart = tile.smart?.copy(choices = emptyMap()))
+        })
+        val layouts = profileJson(existing + (name to scoped))
+        prefs.edit().putString("profiles", layouts.toString()).putString("profile", name)
+            .putString("layout", encodeLayout(scoped).toString()).apply()
+    }
+    internal fun renameProfile(name: String) {
+        require(activeProfile != DEFAULT_PROFILE && name.isNotBlank() && name.length <= 40 && name !in profiles())
+        val layouts = profiles().toMutableMap()
+        layouts[name] = layouts.remove(activeProfile)!!
+        prefs.edit().putString("profiles", profileJson(layouts).toString()).putString("profile", name)
+            .putString("page-anchor:$name", homeAnchor).remove("page-anchor:$activeProfile").apply()
+    }
+    internal fun forgetHouseholdPins() {
+        fun clean(layout: HomeLayout) = layout.tiles.filter { it.kind in householdKinds }
+            .fold(layout) { kept, tile -> kept.removeHome(tile.key) }
+        val layouts = profiles().mapValues { clean(it.value) }
+        prefs.edit().putString("profiles", profileJson(layouts).toString())
+            .putString("layout", encodeLayout(layouts.getValue(activeProfile)).toString()).apply()
+    }
     fun load(): HomeLayout = runCatching {
-        val json = JSONObject(prefs.getString("layout", "{}").orEmpty())
-        fun read(name: String): List<Tile> {
-            val array = json.optJSONArray(name) ?: return emptyList()
-            return (0 until array.length()).mapNotNull { i -> runCatching {
-                val row = array.getJSONObject(i)
-                val target = row.getString("target")
-                require(target.length in 1..1000)
-                Tile(TileKind.valueOf(row.getString("kind")), target)
-            }.getOrNull() }
-        }
-        HomeLayout(read("tiles"), read("dock"), readBreaks(json)).normalized()
+        decodeLayout(JSONObject(prefs.getString("layout", "{}")!!))
     }.getOrDefault(HomeLayout())
-    // "tiles" keeps every Home pin in reading order, as before pages existed, so an older build still
-    // finds them all. "pages" says how many of them each page holds and what kind of page it is. A layout
-    // saved without pages loads as one page, which the Home screen then splits to fit.
-    private fun readBreaks(json: JSONObject): List<Int> {
-        val pages = json.optJSONArray("pages") ?: return emptyList()
-        var at = 0
-        return (0 until pages.length()).mapNotNull { i ->
-            val row = pages.optJSONObject(i) ?: return@mapNotNull null
-            if (HomePageKind.entries.none { it.name == row.optString("kind") }) return@mapNotNull null
-            at += row.optInt("size", 0).coerceAtLeast(0); at
-        }.dropLast(1)
+    internal fun retireWidgets(retained: Set<Int>, host: android.appwidget.AppWidgetHost) {
+        val known = prefs.getStringSet("committed-widget-ids", emptySet()).orEmpty().mapNotNull(String::toIntOrNull)
+        val retry = (known - retained).filter { runCatching { host.deleteAppWidgetId(it) }.isFailure }
+        prefs.edit().putStringSet("committed-widget-ids", (retained + retry).map(Int::toString).toSet()).apply()
     }
     fun save(layout: HomeLayout) {
-        fun rows(tiles: List<Tile>) = JSONArray().apply { tiles.forEach {
-            put(JSONObject().put("kind", it.kind.name).put("target", it.target))
-        } }
-        val clean = layout.normalized()
-        val pages = JSONArray().apply { clean.pageLists().forEach {
-            put(JSONObject().put("kind", HomePageKind.GRID.name).put("size", it.size))
-        } }
-        prefs.edit().putString("layout", JSONObject().put("tiles", rows(clean.tiles)).put("pages", pages)
-            .put("dock", rows(clean.dock)).toString()).apply()
+        prefs.edit().putString("layout", encodeLayout(layout).toString()).apply()
     }
+
+    // Device-bound widget identifiers, household connection details and web data never cross the file boundary.
+    internal fun exportHome(): String {
+        val layouts = profiles().mapValues { (_, layout) ->
+            layout.copy(tiles = layout.tiles.map { if (it.kind == TileKind.WIDGET)
+                it.copy(target = "unbound-" + java.util.UUID.randomUUID()) else it })
+        }
+        return JSONObject().put("format", "rhythm-home").put("version", 1)
+            .put("profiles", profileJson(layouts, local = false)).put("active", activeProfile)
+            .put("style", iconStyle.name).put("still", still).put("alphabetical", alphabeticalDrawer)
+            .put("doubleTap", doubleTap).put("categories", categories).put("groups", JSONObject(overrides))
+            .put("suggestProfiles", suggestProfiles).toString()
+    }
+    internal fun restore(backup: HomeBackup) {
+        prefs.edit().also { editor -> prefs.all.keys.filter { it.startsWith("page-anchor:") }.forEach(editor::remove) }
+            .putString("layout", encodeLayout(backup.profiles.getValue(backup.active)).toString())
+            .putString("profile", backup.active).putString("profiles", profileJson(backup.profiles).toString())
+            .putString("icon-style", backup.style.name).putBoolean("still", backup.still)
+            .putBoolean("alphabetical-drawer", backup.alphabetical).putString("double-tap", backup.gesture)
+            .putBoolean("categories", backup.categories).putString("app-groups", JSONObject(backup.groups).toString())
+            .putBoolean("suggest-profiles", backup.suggestProfiles).putString("preview-setup-origin", origin).apply()
+    }
+}
+
+internal const val DEFAULT_PROFILE = "Default"
+internal val householdKinds = setOf(TileKind.STAR, TileKind.PREVIEW, TileKind.DASHBOARD, TileKind.STACK)
+internal val gestureChoices = listOf("Off", "Search", "Quick capture", "Settings")
+private fun profileJson(layouts: Map<String, HomeLayout>, local: Boolean = true) = JSONObject().apply {
+    layouts.forEach { (name, layout) -> put(name, encodeLayout(layout, local)) }
+}
+internal data class HomeBackup(
+    val profiles: Map<String, HomeLayout>, val active: String, val style: IconStyle, val still: Boolean,
+    val alphabetical: Boolean, val gesture: String, val categories: Boolean, val groups: Map<String, String>,
+    val suggestProfiles: Boolean,
+)
+internal fun parseBackup(text: String): HomeBackup {
+    val obj = JSONObject(text)
+    require(obj.getString("format") == "rhythm-home" && obj.getInt("version") == 1)
+    val all = obj.getJSONObject("profiles")
+    require(all.length() in 1..64)
+    val profiles = all.keys().asSequence().associateWith { name ->
+        require(name.isNotBlank() && name.length <= 40)
+        val layout = decodeLayout(all.getJSONObject(name), strict = true)
+        // Always bind a new widget through Android. An imported integer belongs to a different installation.
+        layout.copy(tiles = layout.tiles.map { if (it.kind == TileKind.WIDGET)
+            it.copy(target = "unbound-" + java.util.UUID.randomUUID()) else it })
+    }
+    val active = obj.getString("active")
+    require(active in profiles && DEFAULT_PROFILE in profiles)
+    val groups = obj.optJSONObject("groups") ?: JSONObject()
+    val overrides = groups.keys().asSequence().associateWith { key ->
+        groups.getString(key).also { require(key.length in 1..1000 && it.length in 1..80) }
+    }
+    return HomeBackup(profiles, active, IconStyle.of(obj.optString("style")), obj.optBoolean("still"),
+        obj.optBoolean("alphabetical"), obj.optString("doubleTap").takeIf { it in gestureChoices } ?: "Off",
+        obj.optBoolean("categories"), overrides, obj.optBoolean("suggestProfiles"))
 }

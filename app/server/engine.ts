@@ -28,7 +28,8 @@ export type AppTool =
   | "app_viewer"
   | "app_sync"
   | "app_memories"
-  | "app_studio";
+  | "app_studio"
+  | "app_connectors";
 
 // Why a call did not happen or did not succeed. The app shows these as "unavailable" (or, for
 // not_connected, as "Not connected"); none of them ever falls back to demo data.
@@ -61,7 +62,9 @@ export class EngineError extends Error {
 // doesn't have: screens are then off, and Sources & settings shows no models. app_viewer is
 // listed only while viewer sessions are on (app.viewers, docs/security.md). app_sync is a core
 // tool an engine older than Sync now doesn't have: Sources & settings then offers none. app_memories is listed only
-// while the engine's memory.tools is on: the Memories view is then offered (memories.ts).
+// while the engine's memory.tools is on: the Memories view is then offered (memories.ts). app_connectors is the
+// connector host's own tool, listed only while the host is on (connectors.enabled, on by default) and absent from an
+// engine older than it: Sources & settings then shows no Connections (connections.ts).
 const gated: ReadonlySet<AppTool> = new Set([
   "app_latest_glucose",
   "app_recent_glucose",
@@ -74,11 +77,13 @@ const gated: ReadonlySet<AppTool> = new Set([
   "app_sync",
   "app_memories",
   "app_studio",
+  "app_connectors",
 ]);
 
 const defaultTokenFile = "/run/secrets/app_token";
 // Every call fits in 32 KiB except an added document, which carries its file (up to 7 MiB), and a memory's write,
-// which may carry its whole text (up to 288 KiB).
+// which may carry its whole text (up to 288 KiB). A connection's key (app_connectors connect or rotate) is at most
+// 4,096 characters, at most 24 KiB as JSON, so it fits in the 32 KiB the engine reads of any other call.
 const maxRequest = (method: string, tool: unknown) =>
   method === "tools/call" && tool === "app_upload_document"
     ? 7 * 1024 * 1024
@@ -89,7 +94,13 @@ const maxRequest = (method: string, tool: unknown) =>
 // a retry, by tool and shape. A dashboard's feeds can read several stars and files, so they get
 // longer, but a retry shares that same total; a map part's focused sky is a page of the map, so
 // it gets app_graph's. A screen's listen waits up to 25 seconds on the engine for a command, so
-// it gets 35, one try only (below): the browser waits 40 and a hosted front end 60.
+// it gets 35, one try only (below): the browser waits 40 and a hosted front end 60. A connection's
+// change (app_connectors with an op) may wait on its provider, which the engine gives 30 seconds,
+// so it gets 35 too, one try only; the browser waits 40.
+const connectorChange = (tool: string, args: Record<string, unknown>) =>
+  tool === "app_connectors" &&
+  Object.hasOwn(args, "op") &&
+  args.op !== "list";
 const limits = (
   tool: string,
   args: Record<string, unknown> = {},
@@ -98,7 +109,7 @@ const limits = (
     ? [6_400_000, 25_000, 25_000]
     : tool === "app_dashboards" && !Object.hasOwn(args, "map")
       ? [3_600_000, 25_000, 25_000]
-      : tool === "app_screens"
+      : tool === "app_screens" || connectorChange(tool, args)
         ? [2_000_000, 35_000, 35_000]
         : tool === "app_upload_document"
           ? [100_000, 60_000, 60_000]
@@ -127,14 +138,17 @@ const dashboardReads = [
   "cursor",
 ];
 // app_sync's list only reads; asking an adapter for a batch is never sent twice. app_memories' list, trash, get,
-// history and projects only read; its writes are never sent twice.
+// history and projects only read; its writes are never sent twice. app_connectors' list only reads; a connection's
+// change (connect, check, mode, rename, rotate, disconnect) is never sent twice: a lost connect may have made the
+// connection, and a check asks the provider.
 const memoryReadOps = ["list", "trash", "get", "history", "projects"];
 const repeatable = (tool: AppTool, args: Record<string, unknown>) =>
   reads.has(tool) ||
   (tool === "app_memories" && memoryReadOps.includes(String(args.op))) ||
   (tool === "app_dashboards" &&
     Object.keys(args).every((key) => dashboardReads.includes(key))) ||
-  (tool === "app_sync" && !Object.hasOwn(args, "adapter"));
+  (tool === "app_sync" && !Object.hasOwn(args, "adapter")) ||
+  (tool === "app_connectors" && !connectorChange(tool, args));
 
 let token: { key: string; value: string } | null = null;
 
@@ -588,6 +602,20 @@ export async function hasPiece3(
   return tool === "app_screens"
     ? inputs.has("settings.grid")
     : inputs.has("layout") && inputs.has("map");
+}
+// Whether the engine reads a dashboard's feeds at preview size for the app: app_dashboards lists
+// `preview` among its arguments. An older engine refuses an argument it doesn't know, so a
+// listing that lacks it, or one the facade couldn't read, gets the full read, as before.
+export async function hasPreviewData(
+  signal?: AbortSignal,
+  fetcher: typeof fetch = fetch,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  return (
+    (await readListing(signal, fetcher, env))
+      ?.get("app_dashboards")
+      ?.has("preview") ?? false
+  );
 }
 // Whether the engine serves the explorer's combined search (SB-P2-10): app_graph lists the
 // operation recall, which it does only while engine.recall is on. Off with no engine to ask (no

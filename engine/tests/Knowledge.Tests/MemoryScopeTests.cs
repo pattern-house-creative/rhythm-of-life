@@ -701,6 +701,8 @@ public sealed partial class MemoryScopeTests(ScopeCorpusFixture fixture, ITestOu
         // A prompt capsule with memory.capsules on: one scope the caller reads, its memories through the predicate on each
         // memory's own row (SB-P3-08, CapsuleDatabaseTests: With_scopes_on_a_capsule_is_one_scope_its_reader_reads).
         ["get_prompt_capsule"] = "SB-P3-08",
+        // DispatchTests checks that a reader without the connection's subject cannot submit even a confirmed T3 call.
+        ["dispatch_handoff"] = "dispatch",
         // Studio (docs/dev/studio.md): a draft's feeds and layout are read as its owner through DashboardFeeds and DerivedScopes,
         // and begin refuses a screen that does not read all the agent reads (StudioTests:
         // Real_store_prepares_scoped_feeds_validates_and_publishes_controls, Source_revocation_hides_code_and_expiry_fences_updates).
@@ -748,6 +750,9 @@ public sealed partial class MemoryScopeTests(ScopeCorpusFixture fixture, ITestOu
         // Studio for the screen an app login is bound to: the session's reads as that login, a source it lost hiding the
         // candidate (StudioTests: Source_revocation_hides_code_and_expiry_fences_updates).
         [AppStudio.Name] = "Studio",
+        // Connections (the connector host's own tool, docs/dev/connectors.md): with scopes on, only connections whose subject
+        // the caller reads, and states, times and counts, never a key (checked in ConnectorDatabaseTests).
+        [Knowledge.Connectors.AppConnectors.Name] = "connectors",
     };
 
     [Fact] public void Every_app_tool_and_route_waits_for_its_item()
@@ -764,7 +769,7 @@ public sealed partial class MemoryScopeTests(ScopeCorpusFixture fixture, ITestOu
                 && t.GetInterfaceMap(typeof(Knowledge.Adapters.IAdapter)).TargetMethods
                     .Any(m => m.Name.EndsWith(nameof(Knowledge.Adapters.IAdapter.AppTools), StringComparison.Ordinal) && m.DeclaringType == t))
             .Select(t => t.Name).Order().ToArray();
-        Assert.Equal(["GarminAdapter"], adding);
+        Assert.Equal(["ConnectorHost", "GarminAdapter"], adding);
     }
 
     // Every read of the catalog's rows takes the one predicate (memory.md 7.4, SB-P1-04), so none writes a visibility
@@ -955,7 +960,7 @@ public sealed partial class MemoryScopeTests(ScopeCorpusFixture fixture, ITestOu
         Assert.Equal(1, await new Principals(fixture.Source).Revoke("scope-sam-second", default));
         Assert.Empty(await Scoped.Readable(fixture.Load.Db, second, fixture.Load.ResourceIds.Values));
         Assert.Equal("[]", await retrieval.Search(second, "allotment", 50, default));
-        Assert.Equal("{\"jobs\":[],\"ingest\":[]}", await retrieval.Status(second, default));
+        Assert.Equal("{\"jobs\":[],\"ingest\":[],\"connections\":[]}", await retrieval.Status(second, default));
         // Suspended (SB-P1-12): every client bound to Sam reads nothing, and Sam's rows are no one's but the engine's.
         await Scoped.Execute(fixture.Source, "UPDATE subjects SET status='suspended' WHERE id='sam'");
         try

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/report_work.output.schema.json",
+  "title": "report_work answer",
+  "description": "The memory tool report_work's answer (docs/dev/work-layer.md; migration 102): the receipts one report wrote on the tickets the caller holds by claim, and what they moved. A closing report moves each active ticket to review and ends the caller's claim; a verification under a claim taken after the ticket entered review makes it done where the project's ship rule allows, else it waits in review with a ship check for the owner (checks); a merge makes the lane's verified or closed tickets done and the lane merged where the project may ship. replayed true: the same report_id with the same report, answered again, moving nothing. Never an outcome's words. Listed and answered only with memory.tools and memory.work on. The JSON in its text content, and on success the same as its structured content; a refusal is isError true with the refusal body: claimed (no live claim of the caller's), conflict (a stale expected_revision), pinned (a lane that does not admit the ticket), invalid (among others: another report under the same report_id, a ticket in another lane, options).",
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "report_id", "lane", "tickets", "waiting_for", "checks", "replayed", "message"],
+      "properties": {
+        "ok": { "const": true },
+        "report_id": { "$ref": "memory.defs.schema.json#/$defs/uuid" },
+        "lane": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "branch", "state"],
+              "properties": {
+                "id": { "$ref": "memory.defs.schema.json#/$defs/uuid" },
+                "branch": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "state": { "enum": ["open", "merged", "finished"] }
+              }
+            }
+          ]
+        },
+        "tickets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "revision", "state", "moved", "claim_ended"],
+            "properties": {
+              "id": { "$ref": "memory.defs.schema.json#/$defs/uuid" },
+              "revision": { "$ref": "memory.defs.schema.json#/$defs/revision" },
+              "state": { "enum": ["backlog", "ready", "active", "review", "done", "cancelled"] },
+              "moved": {
+                "oneOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["from", "to"],
+                    "properties": {
+                      "from": { "enum": ["active", "review"] },
+                      "to": { "enum": ["review", "done"] }
+                    }
+                  }
+                ]
+              },
+              "claim_ended": { "type": "boolean" }
+            }
+          }
+        },
+        "waiting_for": { "enum": ["lead", "owner", null], "description": "lead after a closing report; owner after a verification in a project whose lead may not merge and deploy without asking." },
+        "checks": { "type": "array", "maxItems": 20, "items": { "$ref": "memory.defs.schema.json#/$defs/uuid" }, "description": "The ship checks this report raised or found open: each shows under Needs you." },
+        "replayed": { "type": "boolean" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 4000 }
+      }
+    },
+    {
+      "$ref": "memory.defs.schema.json#/$defs/refusal"
+    }
+  ]
+}

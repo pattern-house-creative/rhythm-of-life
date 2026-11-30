@@ -1,0 +1,3 @@
+project.manifest = manifest.xml
+base.sourcePath = source;../connect-iq/shared;../connect-iq/widget
+base.resourcePath = resources;../connect-iq/resources;../rhythm-sky/resources/drawables

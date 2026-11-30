@@ -54,6 +54,9 @@ const node = shape({
     "decision",
   ),
   overview: text,
+  catalogOnly: optional(boolean),
+  // Where the engine's overview leaves a star (P4), on a search's, neighbours' or one star's answer.
+  place: optional(shape({ rank: number, of: number, holds: number })),
   provenance,
   groups: optional(list(shape({ id: text, label: text }))),
   // A data star's recent readings, present only when that one star is opened.

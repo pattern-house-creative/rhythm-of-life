@@ -1,0 +1,10 @@
+{
+  "work": "on",
+  "engineUrl": "http://127.0.0.1:8181",
+  "tokenFile": "/path/to/private/work-hook_laptop_token",
+  "folders": {
+    "/path/to/code/demo-app": "demo-app",
+    "/path/to/code/demo-site": "demo-site"
+  },
+  "nudge": "on"
+}

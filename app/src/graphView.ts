@@ -449,12 +449,29 @@ export const isFolder = (n: Pick<GraphNode, "type" | "provenance">) =>
 // The engine sends at most 300 records per page; every one of them is shown.
 export const viewLimit = 300;
 
+// Why a star a search found is not on the sky now, when the engine says (docs/dev/sky-selection.md, P4): its place in
+// the bounded overview's order.
+export const offSkyReason = (n: Pick<GraphNode, "place">) =>
+  n.place
+    ? `Ranked ${n.place.rank} of ${n.place.of} readable stars; the sky shows ${n.place.holds}.`
+    : null;
+
+// A saved dashboard's star, which the app adds beside the stars it reads (dashboards.ts withDashboards).
+const isDashboard = (n: Pick<GraphNode, "resource">) =>
+  n.resource.identity.provider === catalogProvider() &&
+  n.resource.identity.account === "dashboard";
+
+// How many stars a sky's window holds: the engine's 300, and every dashboard star in a place of its own beside them
+// (docs/dev/sky-selection.md, P3), so one joining a full page pushes no served star off.
+export const skyLimit = (page: Pick<GraphPage, "nodes">) =>
+  viewLimit + page.nodes.filter(isDashboard).length;
+
 // The ambient sky shows every record and every link; suggestions are dashed.
 export function ambientWindow(
   page: Pick<GraphPage, "nodes" | "edges">,
   pins: string[] = [],
 ) {
-  return graphWindow(page, viewLimit, pins);
+  return graphWindow(page, skyLimit(page), pins);
 }
 
 export function graphWindow(
@@ -490,13 +507,7 @@ export function graphWindow(
   // kept as a pinned star is: no link brings it into a full sky, and it is
   // there to be seen. A dashboard beside its stars is ranked as before.
   const linked = new Set(page.edges.flatMap((e) => [e.source, e.target]));
-  for (const n of ranked)
-    if (
-      n.resource.identity.provider === catalogProvider() &&
-      n.resource.identity.account === "dashboard" &&
-      !linked.has(n.id)
-    )
-      add(n.id);
+  for (const n of ranked) if (isDashboard(n) && !linked.has(n.id)) add(n.id);
   if (!required.length) {
     const groups = clusterGraph(ranked, page.edges).groups;
     const represented = new Set<string>();

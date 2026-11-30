@@ -108,7 +108,7 @@ public static partial class AppMemories
 
     public static readonly string[] Reads = ["list", "trash", "get", "history", "projects", "review", "dismissals", "connections", "stale", "duplicates", "contradictions", "brief", "resurface",
         "tags", "changes", "capsule_status", "settings", "queues", "insight_candidates", "insight_stream", "insight_history", "loops", "due", "decisions", "calibration",
-        "standing"];
+        "standing", "ticket"];
     // The share ops (SB-P3-10, SB-P6-01): not among Writes, since memory.tools alone does not make them; memory.share does, beside it.
     public const string ShareOp = "share", ShareAllOp = "share_all";
     public static readonly string[] ShareOps = [ShareOp, ShareAllOp];
@@ -116,7 +116,8 @@ public static partial class AppMemories
     public static readonly string[] Writes = ["capture", "append", "update", "status", "release", "release_all", "capsule", "forget", "restore", "undo", "delete",
         "dismiss", "undismiss", "link", "unlink", "still_true", "clear_flags", "keep_copy", "settle_contradiction", "resurface_dismiss",
         "undo_group", "forget_all", "restore_all", "delete_all", "project_create", "project_update", "project_delete", "review_insight", "resolve",
-        "resolve_loop", "resolve_due", "record_outcome", "stop_standing", "resolve_all", "release_claim"];
+        "resolve_loop", "resolve_due", "record_outcome", "stop_standing", "resolve_all", "release_claim",
+        "ticket_status", "ticket_delete", "ticket_close", "ticket_note", "ticket_grill"];
     static readonly string[] Ops = [.. Reads, .. Writes];
 
     // A capsule op names core or project with one of its slots (CapsuleSlots, 025's checks), or none to take the memory
@@ -138,7 +139,7 @@ public static partial class AppMemories
         ["history"] = (["id"], ["before", "limit"]),
         ["projects"] = ([], ["scope", "archived"]),
         ["review"] = ([], ["scope", "reason", "cursor", "limit"]),
-        ["capture"] = (["content"], ["scope", "tags", "project", "kind", "importance", "volatility", "key"]),
+        ["capture"] = (["content"], ["scope", "tags", "project", "kind", "importance", "volatility", "key", "workType"]),
         ["append"] = (["id", "text"], ["expected", "key"]),
         ["update"] = (["id"], ["content", "tags", "kind", "importance", "volatility", "project", "clear", "expected", "key"]),
         ["status"] = (["id", "status"], ["expected", "key"]),
@@ -171,6 +172,13 @@ public static partial class AppMemories
         ["settings"] = ([], []),
         // A person ends a work item's claim (migration 081), any claim, with no claim id: only with memory.work on.
         ["release_claim"] = (["id"], []),
+        // A ticket's own view (AppMemoriesTickets.cs): the Projects card's controls on one ticket, only with memory.work on.
+        ["ticket"] = (["id"], []),
+        ["ticket_status"] = (["id", "expected", "state"], ["summary"]),
+        ["ticket_delete"] = (["id", "expected"], []),
+        ["ticket_close"] = (["id", "expected", "summary"], []),
+        ["ticket_note"] = (["id", "expected", "text"], []),
+        ["ticket_grill"] = (["id", "request"], ["retry"]),
         ["undo_group"] = (["group"], []),
         ["forget_all"] = (["memories"], []),
         ["restore_all"] = (["memories"], []),
@@ -221,6 +229,7 @@ public static partial class AppMemories
                 + " op queues (scope): {held, duplicates, contradictions, stale, candidates, insights}, how many wait in each of a person's review queues, each the length of its own list. op insight_candidates (scope, state: waiting, the default, used or rejected, cursor, limit 1-50): {candidates, next, count}, the pairs of an older and a newer memory of one scope the nightly pass found worth a look, best first, with both previews, count the whole list's length. op insight_stream (view: proposed, the default, older, confirmed, snoozed, closed or all, scope, cursor, limit 1-50): {view, count, proposed, older, confirmed, snoozed, closed, candidates, day, insights, next}, the one insight stream, one view at a time, each view's length read with the page, day what today came to, each insight with mayReview. op insight_history (id, limit 1-100): {id, review, count, events}, an insight's feedback and reviews, newest first. op review_insight (id, action: confirm, dismiss or reopen, note): {op, id, review, view, reviewedAt, unchanged}, a person's review, reopen taking one back. op resolve (id, action, target, expected, targetExpected, note, insight, copies): a person's review queues through one door, an item leaving its queue once whatever the word: release (a held memory), keep_copy (a possible copy; copies, each memory it is close to at the revision read: refused, nothing changed, when one the review shows changed since or is not named), settle_keep_both or settle_replace (a possible contradiction: id stands, target the other memory), still_true (may be out of date), use_candidate or reject_candidate (a pair; note, insight), confirm_insight or dismiss_insight (an insight; note): {op, queue, action, id, unchanged, waiting, stillCounted, ...}."
                 + " op resolve_all (action: still_true, reject_candidate, confirm_insight or dismiss_insight; items: 1-50 of {id, expected}, expected the revision read of each memory for still_true and none for an insight or a pair): {op, action, results}, the same step for each, each through resolve's one door and answered on its own: a person's step."
                 + " op standing (scope, project, cursor, limit 1-50): {standing, next, count, firing, held, overLimit, maxInScope, maxFires, served}, the standing instructions this caller reads, oldest first, as list_standing lists them, each with whether it fires and why not, a held one without its words; served says whether any fires at all now. op stop_standing (id, expected): it stops firing and stays a memory, a write's answer; undo starts it again."
+                + " op ticket (id): {ticket}, a work item's controls as its card on Projects has them: status (the status menu: ok, or the reason it is refused, and what a change ends now), close (in Review), note (whom a note tells) and grill (in Backlog or Ready), each with the words it is refused in, and grillSetUp. op ticket_status (id, expected, state backlog, ready, active, review, done or cancelled, summary: one line for done and cancelled), ticket_delete (id, expected: cancelled and to the trash), ticket_close (id, expected, summary), ticket_note (id, expected, text: 1-1000 characters) and ticket_grill (id, request: a UUID made once per press, retry): the card's own writes, which end a lead's work, a claim and the checks on it where the card's do: {op, id, state, summary, revision, request}, summary Rhythm's words of what it did."
                 + (share ? " op share (id, scope, expected): scope shared, the default, shares one of its owner's private memories into Family; scope private takes a Family memory back to its author's private scope, its author's or a Family admin's step. A write's answer with projectLeft, or unchanged where it is already. op share_all (memories: 1-50 of {id, expected}, scope): {op, results}, each answered on its own." : ""),
             inputSchema = new
             {
@@ -276,7 +285,7 @@ public static partial class AppMemories
                     notHeld = new { type = "boolean" },
                     direction = new { type = "string", @enum = Directions },
                     window = new { type = "string", @enum = DueDates.Windows },
-                    state = new { type = "string", @enum = (string[])[.. MemoryDecisions.Lists, .. MemoryStore.InsightStates] },
+                    state = new { type = "string", @enum = (string[])[.. MemoryDecisions.Lists, .. MemoryStore.InsightStates, .. MemoryWork.States] },
                     source = new { type = "string", @enum = CalibrationSources },
                     action = new { type = "string", @enum = (string[])[.. MemoryLoops.Actions, .. DueDates.Actions, .. MemoryResolve.ReviewActions, .. ReviewWords] },
                     result = new { type = "string", @enum = MemoryDecisions.Results },
@@ -290,6 +299,10 @@ public static partial class AppMemories
                     note = Text(1, 500),
                     insight = Id(),
                     query = Text(1, MemoryStore.QueryMax),
+                    // A ticket's writes (AppMemoriesTickets.cs): Done's or Cancelled's line, and a grill's request id and retry.
+                    summary = Text(1, MemoryWork.SummaryMax),
+                    request = Id(),
+                    retry = new { type = "boolean", @const = true },
                     items = new
                     {
                         type = "array", minItems = 1, maxItems = MemoryStore.ReleaseAllMax,
@@ -324,6 +337,9 @@ public static partial class AppMemories
             if (!shape.Required.Contains(member.Name) && !shape.Optional.Contains(member.Name)) return false;
             if (!Fits(op, member.Name, member.Value)) return false;
         }
+        if (op == "capture" && args.TryGetProperty("workType", out var captureType) &&
+            (captureType.GetString() != "task" || !args.TryGetProperty("project", out _) ||
+             !args.TryGetProperty("scope", out _) || !args.TryGetProperty("key", out _))) return false;
         // A capsule op names a slot with core or project, and none without one.
         if (op == "capsule" && (args.GetProperty("capsule").GetString() == None) == args.TryGetProperty("slot", out _)) return false;
         // A capsule's status names core, or project with its project.
@@ -374,7 +390,7 @@ public static partial class AppMemories
                 "delete_all" => ConfirmedGone,
                 _ => Reviewed,
             }),
-            "content" or "text" => Text(MemoryInput.MaxBytes),
+            "content" or "text" => Text(op == "ticket_note" ? Connectors.AgentTeam.NoteMax : MemoryInput.MaxBytes),
             "tags" => Words(MemoryInput.MaxTags, t => t.ValueKind == JsonValueKind.String && t.GetString()!.Length is >= 1 and <= MemoryInput.MaxTagLength),
             "clear" => Words(4, t => t.ValueKind == JsonValueKind.String && MemoryChange.Clearable.Contains(t.GetString()!)),
             "key" => v.ValueKind == JsonValueKind.String && KeyPattern().IsMatch(v.GetString()!),
@@ -389,7 +405,10 @@ public static partial class AppMemories
             "slug" => v.ValueKind == JsonValueKind.String && MemoryProjectInput.IsSlug(v.GetString()),
             "description" => v.ValueKind == JsonValueKind.String && v.GetString()!.Length <= MemoryProjectInput.MaxDescription,
             "aliases" => Words(MemoryProjectInput.MaxAliases, t => t.ValueKind == JsonValueKind.String && t.GetString()!.Length is >= 1 and <= MemoryProjectInput.MaxAlias),
-            "state" => Word(op == "decisions" ? [.. MemoryDecisions.Lists] : MemoryStore.InsightStates),
+            "state" => Word(op == "decisions" ? [.. MemoryDecisions.Lists] : op == "ticket_status" ? [.. MemoryWork.States] : MemoryStore.InsightStates),
+            "summary" => Text(MemoryWork.SummaryMax) && !v.GetString()!.Any(char.IsControl),
+            "request" => Uuid(),
+            "retry" => v.ValueKind == JsonValueKind.True,
             "view" => Word(InsightStore.Views),
             "action" => Word(op switch
             {
@@ -447,7 +466,9 @@ public static partial class AppMemories
 
     // One call, its arguments checked by Allowed already. A refusal of the store's is {ok: false, code, reason}, status 200,
     // as an upload's refusal is; the database not answering is the endpoint's 503.
-    public static async Task<(int Status, object? Result)> Call(IServiceProvider services, Guid principal, JsonElement args, CancellationToken ct)
+    // adapters: the engine's enabled adapters, whose connector host a ticket's controls need (AppMemoriesTickets.cs).
+    public static async Task<(int Status, object? Result)> Call(IServiceProvider services, Guid principal, JsonElement args, CancellationToken ct,
+        Adapters.AdapterRegistry? adapters = null)
     {
         var store = MemoryTools.Store(services, "app");
         var op = args.GetProperty("op").GetString()!;
@@ -463,6 +484,16 @@ public static partial class AppMemories
             : !MemoryTools.WorkOn(services) ? throw new ArgumentException("Work items are off in this install (memory.work)")
             : v.ValueKind == JsonValueKind.String ? v.GetString() : "given";
         MemoryCall Way(bool keyed = false) => new(Channel, null, keyed ? Text("key") : null);
+        async Task<MemoryWrite> Capture()
+        {
+            var draft = new MemoryDraft(Text("content")!, Many("tags"), Text("scope"), Text("kind"),
+                Number("importance"), Text("volatility"), Text("project"));
+            if (Work("workType") is not { } type) return await store.Create(principal, draft, Way(true), ct);
+            var projects = await store.Projects(principal, new(Text("scope"), false), ct);
+            if (!projects.Any(p => p.Slug == draft.Project && p.Scope == draft.Scope))
+                throw new ArgumentException("Choose a current project in this scope.");
+            return (await store.CreateWork(principal, draft, type, "backlog", null, null, Way(true), ct)).Write;
+        }
         var id = Uuid("id") ?? Guid.Empty;
         (Guid Id, int Revision)[] Revisions() => [.. args.GetProperty("memories").EnumerateArray()
             .Select(m => (Guid.Parse(m.GetProperty("id").GetString()!), m.GetProperty("expected").GetInt32()))];
@@ -478,8 +509,7 @@ public static partial class AppMemories
                 "projects" => Projects(await store.Projects(principal, new(Text("scope"),
                     args.TryGetProperty("archived", out var archived) && archived.ValueKind == JsonValueKind.True), ct)),
                 "review" => await Review(store, principal, Text("scope"), Text("reason"), Text("cursor"), Number("limit") ?? ReviewDefault, ct),
-                "capture" => Written(op, await store.Create(principal, new MemoryDraft(Text("content")!,
-                    Many("tags"), Text("scope"), Text("kind"), Number("importance"), Text("volatility"), Text("project")), Way(true), ct)),
+                "capture" => Written(op, await Capture()),
                 "append" => Written(op, await store.Append(principal, id, Text("text")!, Number("expected"), Way(true), ct)),
                 "update" => Written(op, await store.Update(principal, id, new MemoryChange(Text("content"), Many("tags"), Text("kind"), Number("importance"),
                     Text("volatility"), Text("project"), Many("clear") is { } clear ? new HashSet<string>(clear, StringComparer.Ordinal) : null),
@@ -552,6 +582,8 @@ public static partial class AppMemories
                 "resolve_all" => ResolvedAll(Text("action")!, await store.ResolveAll(principal, Text("action")!, [.. args.GetProperty("items").EnumerateArray()
                     .Select(i => (Guid.Parse(i.GetProperty("id").GetString()!), i.TryGetProperty("expected", out var e) ? e.GetInt32() : (int?)null))],
                     MemoryTools.Insights(services), Way(), ct)),
+                "ticket" => await Ticket(services, store, principal, id, adapters, ct),
+                "ticket_status" or "ticket_delete" or "ticket_close" or "ticket_note" or "ticket_grill" => await TicketWrite(services, principal, op, args, adapters, ct),
                 "forget" => Forgotten(await store.Forget(principal, id, Number("expected"), Way(true), ct)),
                 "restore" => Restored(await store.Restore(principal, id, Uuid("nonce"), Way(), ct)),
                 _ => Deleted(await store.DeleteForever(principal, id, Uuid("nonce")!.Value, Text("confirm")!, Way(), ct)),
@@ -616,6 +648,8 @@ public static partial class AppMemories
         "decisions" => $"{answer["decisions"]!.AsArray().Count} decisions of {answer["count"]!.GetValue<int>()}; they are in structuredContent.",
         "calibration" => "Calibration is in structuredContent.",
         "standing" => $"{answer["standing"]!.AsArray().Count} standing instructions of {answer["count"]!.GetValue<int>()}; they are in structuredContent.",
+        "ticket" => "The ticket's controls are in structuredContent.",
+        "ticket_status" or "ticket_delete" or "ticket_close" or "ticket_note" or "ticket_grill" => answer["summary"]!.GetValue<string>(),
         _ =>$"The {op} is done; what it did is in structuredContent.",
     };
 

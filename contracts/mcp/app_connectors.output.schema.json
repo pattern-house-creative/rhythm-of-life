@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/app_connectors.output.schema.json",
+  "title": "app_connectors structuredContent",
+  "description": "Sources & settings, Connections (docs/dev/connectors.md). With no op (or op list), {engine, protocols, connectors, connections}: every connector this install knows (installed providers, built-in account adapters, ingest plugins) and every live connection the caller reads, with health apart from data age. With another op, {ok, op, connection, disconnected} or {ok: false, op, reason}; a T3 environment's signin or reauth answers {ok, op, signIn} (T3's approval page) and its projects op {ok, op, projects} (docs/dev/agent-sessions.md). States, times, counts and names a person chose: never a key, a host token or a source's own text. get_sync_status's engine, connectors and connections members have the same shapes. See contracts/README.md section 2.2.",
+  "type": "object",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "required": ["engine", "protocols", "connectors", "connections"],
+      "properties": {
+        "engine": { "$ref": "#/$defs/engine" },
+        "protocols": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } },
+        "connectors": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/connector" } },
+        "connections": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/connection" } }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "op", "connection"],
+      "properties": {
+        "ok": { "const": true },
+        "op": { "$ref": "#/$defs/op" },
+        "connection": { "oneOf": [{ "$ref": "#/$defs/connection" }, { "type": "null" }] },
+        "disconnected": { "type": ["boolean", "null"] }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "op", "signIn"],
+      "properties": {
+        "ok": { "const": true },
+        "op": { "enum": ["signin", "reauth"] },
+        "signIn": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "url", "expiresAt", "redirect"],
+          "properties": {
+            "id": { "type": "string", "format": "uuid" },
+            "url": { "type": "string", "pattern": "^https://|^http://(localhost|127[.]0[.]0[.]1)[:/]", "maxLength": 12000 },
+            "expiresAt": { "$ref": "#/$defs/maybeInstant" },
+            "redirect": { "type": "string", "pattern": "^https://|^http://(localhost|127[.]0[.]0[.]1|\\[::1\\])[:/]", "maxLength": 400 }
+          }
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "op", "projects"],
+      "properties": {
+        "ok": { "const": true },
+        "op": { "const": "projects" },
+        "projects": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "collection"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "launchReason": { "type": ["string", "null"], "maxLength": 300 },
+              "collection": { "type": ["string", "null"], "maxLength": 80 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "op", "reason"],
+      "properties": {
+        "ok": { "const": false },
+        "op": { "$ref": "#/$defs/op" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 }
+      }
+    }
+  ],
+  "$defs": {
+    "op": { "enum": ["connect", "check", "mode", "rename", "rotate", "disconnect", "signin", "reauth", "finish", "projects", "map"] },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "build"],
+      "properties": {
+        "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+        "build": { "type": "string", "pattern": "^[0-9a-f]{12}$" }
+      }
+    },
+    "connector": {
+      "type": "object",
+      "required": ["id", "name", "origin", "configured"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "origin": { "enum": ["installed", "adapter", "plugin", "runtime"] },
+        "configured": { "type": "boolean" },
+        "managedBy": { "const": "settings" },
+        "version": { "type": "string" },
+        "previousVersion": { "type": ["string", "null"] },
+        "protocol": { "type": "integer", "minimum": 1 },
+        "protocols": { "type": "array", "items": { "type": "integer", "minimum": 1 } },
+        "compatible": { "type": "boolean" },
+        "installedAt": { "$ref": "#/$defs/maybeInstant" },
+        "upgradedAt": { "$ref": "#/$defs/maybeInstant" },
+        "capabilities": { "type": "array", "items": { "enum": ["health", "resources.list", "resources.read", "actions", "observe", "steer", "interrupt", "launch"] } },
+        "credential": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label"],
+          "properties": { "label": { "type": "string", "maxLength": 60 }, "help": { "type": ["string", "null"], "maxLength": 300 } }
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "label", "kind"],
+            "properties": { "type": { "type": "string" }, "label": { "type": "string" }, "kind": { "enum": ["note", "document"] } }
+          }
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "label", "target", "undoable"],
+            "properties": {
+              "name": { "type": "string" }, "label": { "type": "string" }, "target": { "type": "string" }, "undoable": { "type": "boolean" }
+            }
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "connector", "origin", "label", "subject", "account", "accountLabel", "managedBy", "mode", "credential", "health", "data", "actions", "createdAt", "updatedAt"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "connector": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$" },
+        "origin": { "enum": ["installed", "adapter", "plugin", "runtime"] },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "subject": { "type": "string" },
+        "account": { "type": ["string", "null"], "maxLength": 500 },
+        "accountLabel": { "type": ["string", "null"], "maxLength": 200 },
+        "managedBy": { "enum": ["rhythm", "settings"] },
+        "mode": { "enum": ["paused", "observe", "operate"] },
+        "credential": { "enum": ["present", "missing", "settings"] },
+        "runtime": {
+          "description": "A T3 environment's connection (origin runtime): its address, server, the access its sign-in granted and its level, the sign-in serial and times, the installed capability matrix and the T3 projects mapped to collections. Null for every other connection.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["address", "server", "access", "signIn", "signedInAt", "expiresAt", "capabilities", "projects"],
+              "properties": {
+                "address": { "type": ["string", "null"], "maxLength": 500 },
+                "server": {
+                  "oneOf": [
+                    { "type": "null" },
+                    { "type": "object", "additionalProperties": false, "properties": { "name": { "type": ["string", "null"] }, "version": { "type": ["string", "null"] } } }
+                  ]
+                },
+                "access": { "enum": ["operate", "read-only"] },
+                "level": {
+                  "description": "The sign-in's level as T3's token answer names it: read-only, full (Full access), or below-full (Supervised, Auto-accept edits or Auto, which the answer does not tell apart). Null for a sign-in that may act and was made before Rhythm recorded it, until it signs in again.",
+                  "enum": ["read-only", "below-full", "full", null]
+                },
+                "signIn": { "type": "integer", "minimum": 1 },
+                "revocationWarning": { "type": ["string", "null"], "maxLength": 300 },
+                "signedInAt": { "$ref": "#/$defs/maybeInstant" },
+                "expiresAt": { "$ref": "#/$defs/maybeInstant" },
+                "capabilities": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["supported", "reason"],
+                    "properties": { "supported": { "type": "boolean" }, "reason": { "type": ["string", "null"], "maxLength": 300 } }
+                  }
+                },
+                "projects": {
+                  "type": "array",
+                  "maxItems": 20,
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["id", "collection"],
+                    "properties": { "id": { "type": "string" }, "collection": { "type": ["string", "null"] } }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "health": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "reason", "checkedAt"],
+          "properties": {
+            "state": { "enum": ["unchecked", "ok", "unauthorized", "unreachable", "incompatible", "error", "ingest-only", "not-configured"] },
+            "reason": { "type": ["string", "null"], "maxLength": 300 },
+            "checkedAt": { "$ref": "#/$defs/maybeInstant" }
+          }
+        },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["syncedAt", "records", "newestAt", "failedAt", "reason"],
+          "properties": {
+            "syncedAt": { "$ref": "#/$defs/maybeInstant" },
+            "records": { "type": ["integer", "null"], "minimum": 0 },
+            "newestAt": { "$ref": "#/$defs/maybeInstant" },
+            "failedAt": { "$ref": "#/$defs/maybeInstant" },
+            "reason": { "type": ["string", "null"], "maxLength": 300 }
+          }
+        },
+        "actions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["open", "recent"],
+          "properties": {
+            "open": { "type": "integer", "minimum": 0 },
+            "recent": {
+              "type": "array",
+              "maxItems": 5,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "action", "state", "code", "at", "settledAt", "checkedAt"],
+                "properties": {
+                  "id": { "type": "string", "format": "uuid" },
+                  "action": { "type": "string" },
+                  "state": { "enum": ["pending", "applied", "rejected", "unknown", "not_applied"] },
+                  "code": { "type": ["string", "null"] },
+                  "at": { "$ref": "#/$defs/maybeInstant" },
+                  "settledAt": { "$ref": "#/$defs/maybeInstant" },
+                  "checkedAt": { "$ref": "#/$defs/maybeInstant" }
+                }
+              }
+            }
+          }
+        },
+        "createdAt": { "$ref": "#/$defs/maybeInstant" },
+        "updatedAt": { "$ref": "#/$defs/maybeInstant" }
+      }
+    },
+    "maybeInstant": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    }
+  }
+}

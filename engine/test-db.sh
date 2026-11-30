@@ -20,9 +20,12 @@ password=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 cleanup() { docker rm -f -v "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-# Each test class migrates a database of its own, all at once, every migration in one transaction: the default lock
-# table (64 locks per connection) runs out ("out of shared memory", 53200), so the test server keeps more.
-docker run -d --rm --name "$name" -e POSTGRES_PASSWORD="$password" -p "127.0.0.1:${RHYTHM_TEST_DB_PORT:-}:5432" "$image"   -c max_locks_per_transaction=256 >/dev/null
+# Each test class migrates a database of its own, all at once, every migration in one transaction, and each migration
+# locks every table and function it touches until that transaction ends. The lock table is shared by all of them
+# (max_locks_per_transaction times the connections), so the default of 64 runs out ("out of shared memory", 53200), and
+# 256 did too once 106 joined on a loaded machine. 1024 leaves room for later migrations. One install migrating its one
+# database needs no such setting: this is the test server's alone.
+docker run -d --rm --name "$name" -e POSTGRES_PASSWORD="$password" -p "127.0.0.1:${RHYTHM_TEST_DB_PORT:-}:5432" "$image"   -c max_locks_per_transaction=1024 >/dev/null
 port=$(docker port "$name" 5432/tcp | head -n 1 | sed 's/.*://')
 # The image's first start runs its setup on a local socket; the TCP listener means it is done.
 tries=0

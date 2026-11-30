@@ -29,8 +29,11 @@ internal sealed class CalendarFeedFailure(string message) : IOException(message)
 // The link is a secret, as a password is (D-038): a file, read on every read so a new one takes effect at once. It is sent
 // only as the address of the GET, is in no setting, star, note or message, and a feed repeating it has it taken out. Every
 // failure's message is our own (CalendarFeedFailure).
-public sealed partial class CalendarAdapter(HttpMessageHandler? handler = null, Func<DateTimeOffset>? clock = null) : IMemorySource, IAdapterConnect
+public sealed partial class CalendarAdapter(HttpMessageHandler? handler = null, Func<DateTimeOffset>? clock = null) : IMemorySource, IAdapterConnect,
+    IConnectionCheck
 {
+    // Its events' keys name the provider as their account (Connections).
+    public string Account => Provider;
     public const string AdapterName = "calendar", Provider = "calendar";
     public const int MaxFeedBytes = 16 * 1024 * 1024, MaxPerEvent = IcsFeed.MaxPerEvent, MaxRedirects = 3;
     public static readonly string[] LinkPurposes = ["link", "link_2", "link_3"];

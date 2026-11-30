@@ -27,7 +27,7 @@ public sealed class MemoryWorkToolTests
             Assert.All(MemoryTools.WorkTools, tool => Assert.DoesNotContain(tool, Made(config)));
         }
         Assert.True(MemorySettings.WorkOn(All));
-        Assert.Equal(Made(Before).Concat(MemoryTools.WorkTools).Order(), Made(All).Order());
+        Assert.Equal(Made(Before).Concat(MemoryTools.WorkTools).Append("dispatch_handoff").Order(), Made(All).Order());
         Assert.Throws<ConfigException>(() => MemorySettings.From(MemoryToolSettings.With("work: yes")));
         // Append and update explain ticket summaries. History names work events, get its answer's member, remember says
         // which tool project work goes to, the map's read what a star's work says, link its depends_on (080), and the
@@ -73,7 +73,7 @@ public sealed class MemoryWorkToolTests
         var claim = all[MemoryTools.ClaimWorkTool];
         Assert.Equal((false, false, false, false), (claim.Annotations!.ReadOnlyHint, claim.Annotations.DestructiveHint, claim.Annotations.IdempotentHint,
             claim.Annotations.OpenWorldHint));
-        Assert.Equal(["claim_id", "expected_revision", "id", "label"], claim.InputSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["branch", "claim_id", "expected_revision", "id", "label"], claim.InputSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Contains("2 hours", claim.Description);
         var release = all[MemoryTools.ReleaseWorkTool];
         Assert.Equal((false, false, true, false), (release.Annotations!.ReadOnlyHint, release.Annotations.DestructiveHint, release.Annotations.IdempotentHint,
@@ -81,6 +81,13 @@ public sealed class MemoryWorkToolTests
         Assert.Equal(["claim_id", "id"], release.InputSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal(["claim_id", "id"], release.InputSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString()!).Order(StringComparer.Ordinal));
         Assert.Contains($"at most {MemoryWork.SummaryMax} characters", update.Description);
+        // report_work (the work layer, 102): listed with the work tools, with its hints and arguments.
+        var report = all[MemoryTools.ReportWorkTool];
+        Assert.Equal((false, false, true, false), (report.Annotations!.ReadOnlyHint, report.Annotations.DestructiveHint, report.Annotations.IdempotentHint,
+            report.Annotations.OpenWorldHint));
+        Assert.Equal(["claim_id", "expected_revision", "kind", "outcome", "report_id", "ticket"],
+            report.InputSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString()!).Order(StringComparer.Ordinal));
+        Assert.Contains("closing", report.Description);
         // Each lists its contract's answer: the same members, in the same order, and the same required ones.
         foreach (var name in MemoryTools.WorkTools)
         {
@@ -1019,6 +1026,57 @@ public sealed class MemoryWorkClaimTests(DatabaseFixture fixture) : IClassFixtur
     // memory_work_claims that refuses a claim on an item still assigned, and one on memory_events that refuses moving
     // reopened work without a fresh claim), raises bare (P0001). The client is told refused, in the guard's own words, and
     // the call changed nothing; once it does what the words say, the claim goes through.
+    // verify_grant (dispatch): a worker reads, through its own tools, the approval in force for its item, as its
+    // coordinator does: the grant's id (what its claim label carries), its source and time, the scope it covers, and a
+    // withdrawal. Only an item it reads; nothing of a claim.
+    [PostgresFact] public async Task A_worker_verifies_its_own_grant_through_its_tools()
+    {
+        var s = fixture.Source;
+        await Scoped.Mode(s, "off");
+        var who = await MemoryLogins.Make(s, "work-grant");
+        await using var worker = await As(who.Alex, "DEMO pickup worker");
+        var id = Id(await worker.Ok("create_work", new { work_type = "task", content = "DEMO: oil the Pellow gate hinge.", project = "work-grant-gate", state = "ready" }));
+        var (board, _) = await new DashboardStore(s).Save(who.Alex, null, null, new DashboardDraft("Projects", "", "<p>Projects</p>", [new("sessions", "sessions", null!)],
+            "First version.", []), [], "First version.", default);
+        // A T3 whose dispatch settings name the board (dispatch off: nothing is handed to a lead).
+        var connection = Guid.NewGuid();
+        await MemoryRows.Run(s, """
+            INSERT INTO connector_connections(id,connector,origin,subject_id,label,managed_by,mode) VALUES(@c,'t3','runtime','household','DEMO T3','rhythm','operate');
+            INSERT INTO dispatch_settings(connection_id,board,mode) VALUES(@c,@b,'off');
+            """, ("b", board), ("c", connection));
+        async Task<Guid> Go(string note)
+        {
+            var entry = Guid.NewGuid();
+            await MemoryRows.Run(s, """
+                INSERT INTO resources(id,subject_id,provider,external_id,kind,scope,title,content,checksum,source_updated_at,status,local_date,timezone,metadata)
+                VALUES(@e,'household','log','t3-work-dispatch:'||@e,'log-entry','shared','T3 work dispatch log · note','',md5(@n),now(),'current',current_date,'UTC',
+                  jsonb_build_object('log','t3-work-dispatch','note',@n));
+                INSERT INTO dashboard_writes(id,dashboard_id,version,name,kind,target,summary,after,entry,written_by,subject_id,written_at)
+                VALUES(gen_random_uuid(),@b,1,'handoffDispatch','log','{"log":"t3-work-dispatch","subject":"household"}','Good to go saved',
+                  jsonb_build_object('note',@n,'date',install_today()),@e,@p,'household',clock_timestamp())
+                """, ("e", entry), ("n", note), ("b", board), ("p", who.App));
+            return entry;
+        }
+        try
+        {
+            var none = await worker.Ok("verify_grant", new { id });
+            Assert.Equal((null, false, false), ((string?)none["grant"], (bool)none["in_force"]!, (bool)none["withdrawn"]!));
+            var grant = await Go($"dispatch/1 work-grant-gate +{id}");
+            var granted = await worker.Ok("verify_grant", new { id });
+            Assert.Equal((grant.ToString("D"), true, "projects", "work item", "work-grant-gate"),
+                ((string?)granted["grant"], (bool)granted["in_force"]!, (string?)granted["source"], (string?)granted["scope"], (string?)granted["project"]));
+            // Not handed to a lead yet: it waits for one, and no owner or generation is answered any more.
+            Assert.Equal(((string?)null, "waiting"), ((string?)granted["lead"], (string?)granted["dispatched"]));
+            Assert.False(granted.ContainsKey("owner") || granted.ContainsKey("generation"));
+            Assert.DoesNotContain("claim_id", granted.ToJsonString(), StringComparison.Ordinal);
+            await Go($"dispatch/1 work-grant-gate -{id}");
+            var withdrawn = await worker.Ok("verify_grant", new { id });
+            Assert.Equal((null, false, true), ((string?)withdrawn["grant"], (bool)withdrawn["in_force"]!, (bool)withdrawn["withdrawn"]!));
+            Assert.Equal("unknown", (string?)(await worker.Refused("verify_grant", new { id = Guid.NewGuid() }))["code"]);
+        }
+        finally { await MemoryRows.Run(s, "DELETE FROM dispatch_settings WHERE connection_id=@c; DELETE FROM connector_connections WHERE id=@c", ("c", connection)); }
+    }
+
     [PostgresFact] public async Task A_guard_the_install_adds_refuses_in_its_own_words_and_changes_nothing()
     {
         var s = fixture.Source;
@@ -1229,6 +1287,28 @@ public sealed class MemoryWorkAppTests(DatabaseFixture fixture) : IClassFixture<
             new AppHealth(fixture.Db, config));
         Assert.Equal(200, status);
         return content!;
+    }
+
+    [PostgresFact] public async Task App_capture_creates_one_backlog_task_in_the_selected_project()
+    {
+        await Scoped.Mode(fixture.Source, "off");
+        var who = await MemoryLogins.Make(fixture.Source, "capture-app");
+        const string project = "demo-capture-plot";
+        await Store.Create(who.Alex, new("DEMO: project setup", Project: project), Mcp, default);
+        var args = new { op = "capture", content = "DEMO: plant seedlings", scope = "shared", project, workType = "task", key = "demo-project-capture-01" };
+        Assert.True(Takes(args));
+        Assert.False(Takes(new { op = "capture", content = "DEMO", workType = "task" }));
+        Assert.False((bool)(await Call(who.App, args, MemoryToolSettings.On))["ok"]!);
+        var written = await Call(who.App, args, All);
+        Assert.True((bool)written["ok"]!, written.ToJsonString());
+        Assert.Equal((string?)written["id"], (string?)(await Call(who.App, args, All))["id"]);
+        var read = (await Call(who.App, new { op = "get", id = (string)written["id"]! }, All))["memory"]!;
+        Assert.Equal(project, (string?)read["project"]!["slug"]);
+        Assert.Equal("task", (string?)read["work"]!["type"]);
+        Assert.Equal("backlog", (string?)read["work"]!["state"]);
+        var unknown = await Call(who.App, new { op = "capture", content = "DEMO", scope = "shared",
+            project = "demo-missing-plot", workType = "task", key = "missing-project-01" }, All);
+        Assert.False((bool)unknown["ok"]!);
     }
 
     [Fact] public void A_list_and_its_tags_take_the_work_filter_and_nothing_else_does()

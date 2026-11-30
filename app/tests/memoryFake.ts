@@ -192,6 +192,7 @@ export function fakeEngine({
   history = {},
   sharing = false,
   forbidden = [],
+  working = [],
   older = false,
   shareAnswers = {},
   cascades = {},
@@ -206,6 +207,8 @@ export function fakeEngine({
   sharing?: boolean;
   // Memories this reader may not change.
   forbidden?: string[];
+  // Tickets something still works on that the card's Delete won't take now: a forget of several leaves them (working).
+  working?: string[];
   // An engine from before these ops: each is refused as unavailable.
   older?: boolean;
   // What a share of several answers for a memory it leaves where it is, by its id.
@@ -507,6 +510,15 @@ export function fakeEngine({
                   id: asked.id,
                   result: "conflict",
                   revision: m.revision,
+                  nonce: null,
+                  days: null,
+                  cascade: null,
+                };
+              if (working.includes(asked.id))
+                return {
+                  id: asked.id,
+                  result: "working",
+                  revision: null,
                   nonce: null,
                   days: null,
                   cascade: null,

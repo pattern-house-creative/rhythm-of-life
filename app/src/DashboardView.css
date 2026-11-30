@@ -209,16 +209,88 @@
 .dashboard-undo:hover:not(:disabled) {
   border-color: var(--ui-edge-strong);
 }
-/* Allow edits: a switch, with what it lets the page change beside it. */
-.dashboard-edits {
+/* The full-screen and native readers share a row for freshness and actions. */
+.dashboard-top {
   flex: none;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ui-space-1) var(--ui-space-4);
+  justify-content: flex-end;
+  gap: var(--ui-space-2) var(--ui-space-3);
+  min-width: 0;
+}
+.dashboard-top .dashboard-freshness {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dashboard-edit-sheet {
+  flex: none;
+  display: grid;
+  justify-items: start;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-3);
   font-size: var(--ui-text-meta);
   line-height: 1.5;
   color: var(--ui-soft);
+}
+.dashboard-edit-sheet:not(:last-child) {
+  border-bottom: 1px solid var(--ui-divider);
+}
+.dashboard-edit-sheet p {
+  margin: 0;
+  max-width: 70ch;
+  overflow-wrap: anywhere;
+}
+.edit-permissions {
+  justify-self: stretch;
+  min-width: 0;
+}
+.edit-permissions summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  min-height: 36px;
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+.edit-permissions summary::-webkit-details-marker {
+  display: none;
+}
+.edit-permissions summary svg {
+  color: var(--ui-faint);
+  transition: transform 0.25s ease;
+}
+.edit-permissions[open] summary svg {
+  transform: rotate(180deg);
+}
+.edit-permissions .permission-count {
+  color: var(--ui-faint);
+  font-variant-numeric: tabular-nums;
+}
+.edit-permissions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.edit-permissions > ul {
+  display: grid;
+  gap: var(--ui-space-2);
+  padding-bottom: var(--ui-space-1);
+}
+.edit-permissions b {
+  font-weight: 600;
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+.edit-permissions li li {
+  position: relative;
+  padding-left: 1em;
+  overflow-wrap: anywhere;
+}
+.edit-permissions li li::before {
+  content: "·";
+  position: absolute;
+  left: 0.3em;
+  color: var(--ui-faint);
 }
 .dashboard-allow {
   display: inline-flex;
@@ -260,17 +332,14 @@
   transform: translateX(14px);
   background: var(--ui-mint);
 }
-.dashboard-edits p {
-  flex: 1 1 24ch;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
+/* A large screen's full screen is for looking at; its dashboard is edited where it is read. */
 @media (min-width: 761px) and (min-height: 501px) {
-  .full-screen:not(.native-reader) .dashboard-edits {
+  .full-screen:not(.native-reader)
+    .dashboard-settings {
     display: none;
   }
 }
-.native-reader .dashboard-allow {
+.dashboard-settings-menu :is(.dashboard-allow, summary) {
   min-height: 44px;
 }
 /* On a phone the page gets the screen: its frame loses the rounding, and the
@@ -317,14 +386,6 @@
     min-height: 44px;
     font-size: var(--ui-text-body);
   }
-  .dashboard-edits {
-    max-height: 30dvh;
-    overflow: auto;
-  }
-  .full-screen .dashboard-edits {
-    position: relative;
-    z-index: 2;
-  }
   .dashboard-summary .summary-missing {
     color: var(--ui-amber);
   }
@@ -366,11 +427,13 @@
   .dashboard-version svg,
   .dashboard-versions button,
   .dashboard-undo,
+  .edit-permissions summary svg,
   .switch-track,
   .switch-thumb {
     transition: none;
   }
-  .dashboard-change {
+  .dashboard-change,
+  .dashboard-edit-sheet {
     animation: none;
   }
   .dashboard-versions,

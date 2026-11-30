@@ -1,8 +1,9 @@
 import type { HealthProvenance } from "../model";
-import { observationLabel, stamp } from "../health";
+import { observationDetail, stamp } from "../health";
 import { sourceName } from "../graphView";
 
-// Where a reading came from and when: shown at the foot of each panel.
+// Where a reading came from and when: shown at the foot of each panel, with the whole
+// observation time (its source day and zone, to the second), which the tiles shorten.
 export function Origin({ value }: { value: HealthProvenance }) {
   return (
     <div className="origin">
@@ -18,7 +19,7 @@ export function Origin({ value }: { value: HealthProvenance }) {
                 : "SOURCE RECORD"}
       </span>
       <p>
-        {sourceName(value.sourceId)} · {observationLabel(value)}
+        {sourceName(value.sourceId)} · {observationDetail(value)}
       </p>
       <small>
         {value.lastSyncedAt

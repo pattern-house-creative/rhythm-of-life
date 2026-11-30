@@ -20,6 +20,7 @@ import {
   EngineError,
   engineMode,
   hasPiece3,
+  hasPreviewData,
 } from "./engine.js";
 import type { EngineReason } from "./engine.js";
 
@@ -56,7 +57,9 @@ const refusals: ReadonlySet<EngineReason> = new Set([
 
 // Saved dashboards, read from the engine (app_dashboards): the list (GET), one
 // version with its page (?id=&version=), what that version's feeds hold now
-// (&data=1), read on request, a map part's focused sky (&map=&cursor=), the
+// (&data=1), read on request, at a launcher card's preview size with &preview=1
+// (the same shapes, fewer rows; the full read from an engine that has no
+// preview read), a map part's focused sky (&map=&cursor=), the
 // corners showing a dashboard's card (?cards=1) or the pinned stars (?pins=1).
 // POST makes one change: a page's declared write or its undo, edits on or off,
 // a corner's card, a pin or how the parts are arranged. In demo
@@ -75,6 +78,7 @@ export async function handleDashboards(
   const id = url.searchParams.get("id");
   const version = url.searchParams.get("version");
   const data = url.searchParams.get("data");
+  const preview = url.searchParams.get("preview");
   const cards = url.searchParams.get("cards");
   const pins = url.searchParams.get("pins");
   const map = url.searchParams.get("map");
@@ -83,6 +87,7 @@ export async function handleDashboards(
     "id",
     "version",
     "data",
+    "preview",
     "cards",
     "pins",
     "map",
@@ -98,6 +103,7 @@ export async function handleDashboards(
         !/^[1-9][0-9]{0,4}$/.test(version) ||
         +version > 10000)) ||
     (data !== null && (id === null || data !== "1")) ||
+    (preview !== null && (data === null || preview !== "1")) ||
     (map !== null && (id === null || data !== null || !partIdValid(map))) ||
     // A cursor as the engine pages the map: o: and at most five digits.
     (cursor !== null && (map === null || !/^o:[0-9]{1,5}$/.test(cursor)))
@@ -173,6 +179,10 @@ export async function handleDashboards(
       id: id.toLowerCase(),
       ...(version ? { version: +version } : {}),
       ...(data ? { data: true } : {}),
+      ...(preview &&
+      (await hasPreviewData(request.signal, fetcher))
+        ? { preview: true }
+        : {}),
     });
     if (data) {
       const now = cleanDashboardData(result);
@@ -269,6 +279,13 @@ async function change(request: Request, fetcher: typeof fetch) {
   )
     args = { undo: b.write.toLowerCase() };
   else if (
+    b?.action === "test" &&
+    keys === "action,id,test" &&
+    dashboardIdValid(b.id) &&
+    typeof b.test === "boolean"
+  )
+    args = { id: b.id.toLowerCase(), test: b.test };
+  else if (
     b?.action === "edits" &&
     keys === "action,allowed,id,version" &&
     dashboardIdValid(b.id) &&
@@ -344,6 +361,11 @@ async function change(request: Request, fetcher: typeof fetch) {
       const answer = cleanWriteAnswer(result);
       if (!answer) throw new Error();
       return json(answer);
+    }
+    if (b!.action === "test") {
+      if (!object(result) || typeof result.test !== "boolean")
+        throw new Error();
+      return json({ test: result.test });
     }
     if (b!.action === "edits") {
       if (!object(result) || typeof result.editsAllowed !== "boolean")

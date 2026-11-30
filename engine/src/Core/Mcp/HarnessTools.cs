@@ -128,14 +128,15 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
         if (DashboardDraft.FeedsProblem(feeds) is { } problem) throw new McpException(problem);
         // Feeds given here are refused when this install can't serve them; a saved dashboard's say so in their payload.
         if (dashboardId is null && services.GetRequiredService<DashboardFeeds>().Unserved(feeds!) is { } off) throw new McpException(off);
-        try { return (await services.GetRequiredService<DashboardFeeds>().Read(principal, feeds!, !full, cancellationToken)).ToJsonString(); }
+        try { return (await services.GetRequiredService<DashboardFeeds>().Read(principal, feeds!, !full, cancellationToken, dashboardId)).ToJsonString(); }
         catch (Exception e) when (e is not OperationCanceledException and not McpException) { throw Unavailable(services, "dashboard_data", e); }
     }
 
     [McpServerTool(Name = "save_dashboard", ReadOnly = false, Destructive = false, OpenWorld = false)]
-    public async Task<string> SaveDashboard(IServiceProvider services, string note, string? title = null, string? html = null, DashboardFeed[]? feeds = null, string? description = null, Guid? dashboardId = null, int? restoreVersion = null, DashboardWrite[]? writes = null, DashboardLayout? layout = null, int? layoutRevision = null, CancellationToken cancellationToken = default)
+    public async Task<string> SaveDashboard(IServiceProvider services, string note, string? title = null, string? html = null, DashboardFeed[]? feeds = null, string? description = null, Guid? dashboardId = null, int? restoreVersion = null, DashboardWrite[]? writes = null, DashboardLayout? layout = null, int? layoutRevision = null, bool? test = null, CancellationToken cancellationToken = default)
     {
         var principal = Principal();
+        if (test is not null && dashboardId is not null) throw new McpException("Only a new dashboard can take test. To change the mark later, use Dashboard settings in the app.");
         if (DashboardDraft.NoteProblem(note) is { } wrong) throw new McpException(wrong);
         if (Written("layout") is { ValueKind: JsonValueKind.Object } written && DashboardLayout.Read(written, out layout) is { } misread)
             throw new McpException(misread);
@@ -159,11 +160,11 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
             if (draft.Problem() is { } problem) throw new McpException(problem);
             var dashboardFeeds = services.GetRequiredService<DashboardFeeds>();
             if (dashboardFeeds.Unserved(draft.Feeds) is { } off) throw new McpException(off);
-            // The stars it reads and the sources it writes; a log has no star of its own until it has numbers, and a
-            // memories feed reads by filter, never a star. A dashboard names a star unless a feed reads memories
+            // The stars it reads and the sources it writes (DashboardWrite.NamesStar: log, session and team writes name
+            // none), and a memories feed reads by filter, never a star. A dashboard names a star unless a feed reads memories
             // (DashboardDraft.Unanchored), which reads them for every reader as that reader reads them.
-            var named = draft.Feeds.Where(f => f.Kind is not ("log" or "memories" or "projects")).Select(f => f.Star)
-                .Concat((draft.Writes ?? []).Where(w => w.Kind != "log").Select(w => w.Star!)).Distinct().ToArray();
+            var named = draft.Feeds.Where(f => f.Kind is not ("log" or "memories" or "projects" or "sessions" or "team")).Select(f => f.Star)
+                .Concat((draft.Writes ?? []).Where(w => w.NamesStar()).Select(w => w.Star!)).Distinct().ToArray();
             if (DashboardDraft.Unanchored(draft.Feeds, named) is { } unanchored) throw new McpException(unanchored);
             if (named.Length > 12) throw new McpException("A dashboard names at most 12 stars across its feeds and writes");
             if (await dashboardFeeds.UnknownProjects(principal, draft.Feeds, cancellationToken) is { } unknown) throw new McpException(unknown);
@@ -171,15 +172,15 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
             try { if (named.Length > 0) known = await dashboardFeeds.Stars(principal, named, cancellationToken); }
             catch (Exception e) when (e is not OperationCanceledException) { throw Unavailable(services, "save_dashboard", e, "Relationship graph unavailable; the dashboard was not saved"); }
             for (var i = 0; i < draft.Feeds.Count; i++)
-                if (draft.Feeds[i].Kind is not ("log" or "memories" or "projects") && !known.ContainsKey(draft.Feeds[i].Star)) throw new McpException($"feeds[{i}].star is not a star you can read; find stars with explore_graph");
+                if (draft.Feeds[i].Kind is not ("log" or "memories" or "projects" or "sessions" or "team") && !known.ContainsKey(draft.Feeds[i].Star)) throw new McpException($"feeds[{i}].star is not a star you can read; find stars with explore_graph");
             for (var i = 0; i < (draft.Writes?.Count ?? 0); i++)
-                if (draft.Writes![i].Kind != "log" && !known.ContainsKey(draft.Writes[i].Star!)) throw new McpException($"writes[{i}].star is not a star you can read; find the document with explore_graph");
+                if (draft.Writes![i].NamesStar() && !known.ContainsKey(draft.Writes[i].Star!)) throw new McpException($"writes[{i}].star is not a star you can read; find the document with explore_graph");
             stars = named.Select(s => new DashboardStar(s, known[s])).ToArray();
         }
         if (layout is not null && await LayoutProblem(services, principal, dashboardId, layout, null, cancellationToken) is { } refused) throw new McpException(refused);
         try
         {
-            var (id, saved) = await services.GetRequiredService<DashboardStore>().Save(principal, dashboardId, restoreVersion, draft, stars, note.Trim(), cancellationToken, layout);
+            var (id, saved) = await services.GetRequiredService<DashboardStore>().Save(principal, dashboardId, restoreVersion, draft, stars, note.Trim(), cancellationToken, layout, test);
             return JsonSerializer.Serialize(new { id, version = saved });
         }
         catch (Npgsql.PostgresException e) when (e.SqlState == "42501") { throw new McpException(Refusal(e, "Saving dashboards is not available to this login")); }
@@ -268,12 +269,12 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
     }
 
     [McpServerTool(Name = "delete_dashboard", ReadOnly = false, Destructive = true, OpenWorld = false)]
-    public async Task<string> DeleteDashboard(IServiceProvider services, Guid dashboardId, string title, CancellationToken cancellationToken = default)
+    public async Task<string> DeleteDashboard(IServiceProvider services, Guid dashboardId, string? title = null, CancellationToken cancellationToken = default)
     {
         try { return await services.GetRequiredService<DashboardStore>().Delete(Principal(), dashboardId, title, cancellationToken); }
         catch (Npgsql.PostgresException e) when (e.SqlState == "42501") { throw new McpException(Refusal(e, "Deleting dashboards is not available to this login")); }
         catch (Npgsql.PostgresException e) when (e.SqlState == "P0002") { throw new McpException("dashboardId names no saved dashboard"); }
-        catch (Npgsql.PostgresException e) when (e.SqlState == "22023") { throw new McpException("title doesn't match that dashboard's current title; nothing was deleted"); }
+        catch (Npgsql.PostgresException e) when (e.SqlState == "22023") { throw new McpException("Give the dashboard's exact current title after the person confirms deletion. Only a marked test dashboard can omit title."); }
     }
 
     [McpServerTool(Name = "dashboard_history", ReadOnly = true, Destructive = false, OpenWorld = false)]
@@ -519,6 +520,7 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
     {
         ["save_household_document"] = "save_document",
     };
+
     // Tools that exist only while their gate is open: semantic_search needs the local model.
     public static bool Open(string tool, IServiceProvider services) =>
         tool != "semantic_search" || services.GetService<Embeddings>()?.Model is not null;
@@ -546,6 +548,7 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
         foreach (var method in typeof(HarnessTools).GetMethods(BindingFlags.Public | BindingFlags.Instance))
         {
             if (method.GetCustomAttribute<McpServerToolAttribute>() is not { Name: { } name }) continue;
+            if (name == "dispatch_handoff" && !DispatchToolOn(config)) continue;
             // recall is RecallSearch, or with memory.tools on RecallAsOf, which takes as_of besides (SB-P4-07).
             if (method.Name == (MemorySettings.ToolsOn(config) ? nameof(RecallSearch) : nameof(RecallAsOf))) continue;
             var description = ToolText.Describe(name, config);
@@ -563,6 +566,11 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
         // unknown tool as before.
         if (MemorySettings.ToolsOn(config)) tools.AddRange(MemoryTools.Create(config));
         tools.AddRange(adapterTools);
+        // The hand-off's choice is an opaque argument, which the SDK lists as "any value": say that it is an object, so a
+        // client sends one. A call that still brings it as JSON text is read as the object (CheckedTool).
+        foreach (var tool in tools.Where(t => t.ProtocolTool.Name == Connectors.T3Runtime.HandoffTool))
+            tool.ProtocolTool.InputSchema = ToolArguments.WithObjectArgument(tool.ProtocolTool.InputSchema, "choice",
+                "The routing object of your brief, sent as a JSON object.");
         return [.. tools.Select(t => new CheckedTool(t))];
     }
 
@@ -572,9 +580,11 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
     // the work tools only with memory.work on as well.
     public static ListToolsResult Filter(ListToolsResult result, IServiceProvider services, RhythmConfig config)
     {
-        result.Tools = result.Tools.Where(t => (config.Engine.LegacyToolNames || !Aliases.ContainsKey(t.Name)) && Open(t.Name, services)
+        var reader = ReadOnlyHarness.Active(services);
+        result.Tools = result.Tools.Where(t => (!reader || ReadOnlyHarness.AllowsTool(t.Name)) && (config.Engine.LegacyToolNames || !Aliases.ContainsKey(t.Name)) && Open(t.Name, services)
             && (t.Name != RecallTool || RecallSettings.From(config).Tool)
             && (t.Name != CapsuleTool || MemorySettings.CapsulesOn(config))
+            && (t.Name != "dispatch_handoff" || DispatchToolOn(config))
             && (!MemoryTools.Names.Contains(t.Name) || MemorySettings.ToolsOn(config))
             && (t.Name != MemoryTools.ShareTool || MemorySettings.ShareOn(config))
             && (t.Name != MemoryTools.CapsuleWriteTool || MemorySettings.CapsuleWritesOn(config))

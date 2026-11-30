@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["/path/to/rhythm-hooks/rhythm-work-hook.mjs", "--agent", "claude-code"],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["/path/to/rhythm-hooks/rhythm-work-hook.mjs", "--agent", "claude-code"],
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

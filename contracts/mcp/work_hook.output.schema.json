@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /work-hook, the answer",
+  "description": "What a session started in a mapped folder needs for its brief (work_hook_view, migration 108): ids, first lines and states only. Never a ticket's text past its first line, a held ticket's title, a receipt's words, a claim's id, another project's lane or a memory that is no work item. A refusal has the door's body instead (contracts/README.md 1.4).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "project",
+    "lane",
+    "mine",
+    "receipts",
+    "asOf"
+  ],
+  "properties": {
+    "project": {
+      "description": "The project of that slug the token's person reads, active and not held; null when there is none (then lane is null).",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "slug",
+            "name"
+          ],
+          "properties": {
+            "slug": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            }
+          }
+        }
+      ]
+    },
+    "lane": {
+      "description": "The project's open lane on that branch, or null with no branch or no open lane.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "branch",
+            "tickets",
+            "more"
+          ],
+          "properties": {
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "tickets": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "$ref": "#/$defs/ticket"
+              }
+            },
+            "more": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many more open tickets the lane holds past the first 20."
+            }
+          }
+        }
+      ]
+    },
+    "mine": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "The live claims under this session's label (Outside/<session> - <client>), across projects, soonest to end first.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "state",
+          "branch",
+          "until"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "$ref": "#/$defs/title"
+          },
+          "state": {
+            "$ref": "#/$defs/state"
+          },
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "receipts": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "How many receipts were reported under this session's label: a higher count than the hook's last look means it reported since."
+    },
+    "asOf": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "$defs": {
+    "state": {
+      "enum": [
+        "backlog",
+        "ready",
+        "active",
+        "review",
+        "done",
+        "cancelled"
+      ]
+    },
+    "title": {
+      "description": "The ticket's first line, at most 80 characters; null for a ticket held for review.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 80
+    },
+    "ticket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "state",
+        "waits",
+        "milestone",
+        "dispatched",
+        "claim",
+        "ranOut",
+        "check"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "$ref": "#/$defs/title"
+        },
+        "state": {
+          "enum": [
+            "backlog",
+            "ready",
+            "active",
+            "review"
+          ]
+        },
+        "waits": {
+          "type": "boolean",
+          "description": "It waits on other open work (depends_on)."
+        },
+        "milestone": {
+          "type": "boolean"
+        },
+        "dispatched": {
+          "type": "boolean",
+          "description": "Its approval in force was handed to a lead in T3: a claim from outside dispatch is refused."
+        },
+        "claim": {
+          "description": "Its live claim, by label and end; never its id.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label",
+                "mine",
+                "until"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "mine": {
+                  "type": "boolean",
+                  "description": "The claim is this session's own."
+                },
+                "until": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            }
+          ]
+        },
+        "ranOut": {
+          "description": "When a work hook's claim on it ran out in the last seven days, while it is still Active and nothing moved it since; else null.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "check": {
+          "description": "The newest check a person makes of outside work covering it: open (waiting), notWorking (answered Didn't work), else null.",
+          "enum": [
+            "open",
+            "notWorking",
+            null
+          ]
+        }
+      }
+    }
+  }
+}

@@ -36,7 +36,7 @@ their files and stored vectors. See the [third-party inventory](licenses/README.
 
 Three places show the same states, read from the engine:
 
-- **The app**: Sources & settings, under Models. Each model with its job and state, and for the embeddings model how
+- **The app**: Settings → Models. Each model with its job and state, and for the embeddings model how
   many passages its index holds and whether the index job is still working through rows. With memory scopes on
   ([dev/memory.md](dev/memory.md) 6.2) the counts are left out there and in `/health`: they count every person's
   rows together. `rhythm doctor` then reads the passages from the database.

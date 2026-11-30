@@ -31,9 +31,13 @@ internal inline fun <T> withWebProvider(action: () -> T): T = try {
     throw IllegalStateException("Android System WebView unavailable", failure)
 }
 
-internal suspend fun clearWebSession() = suspendCancellableCoroutine<Unit> { continuation ->
+/** Signing out: the household's cookies, web storage and the WebViews' HTTP cache (the app's scripts and styles). */
+internal suspend fun clearWebSession(context: Context) = suspendCancellableCoroutine<Unit> { continuation ->
+    HouseholdClient.forget()
     try {
         withWebProvider {
+            // The cache is the app's, shared by every WebView: one made for this clears it for all of them.
+            WebView(context.applicationContext).apply { clearCache(true); destroy() }
             WebStorage.getInstance().deleteAllData()
             CookieManager.getInstance().removeAllCookies {
                 if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
@@ -42,6 +46,18 @@ internal suspend fun clearWebSession() = suspendCancellableCoroutine<Unit> { con
     } catch (failure: RuntimeException) {
         if (continuation.isActive) continuation.resumeWith(Result.failure(failure))
     }
+}
+
+/**
+ * The context a WebView is made with: its activity's, except that the UI mode service comes from the application. Android
+ * 14's UiModeManager, made the first time a context asks for it, registers a callback with the system and keeps that
+ * context for as long as the process lives; the WebView asks its context for it, so every closed reader stayed in memory.
+ * The application's own lasts as long as the process anyway. Everything else, the window and its pop-ups included, is
+ * the activity's.
+ */
+internal class WebViewContext(activity: Context) : android.content.ContextWrapper(activity) {
+    override fun getSystemService(name: String): Any? =
+        if (name == Context.UI_MODE_SERVICE) applicationContext.getSystemService(name) else super.getSystemService(name)
 }
 
 // The WebView stays on the household origin. A tapped Google original opens in a browser.
@@ -63,10 +79,12 @@ internal fun RestrictedWeb(
     var error by remember(url, attempt) { mutableStateOf<String?>(null) }
     val companion = url != origin
     LaunchedEffect(url, attempt) {
+        // The page's first reads go out now, beside the check below and the WebView's start (EarlyReads).
+        if (attempt == 0) EarlyReads.start(origin, EarlyReads.planFor(origin, url))
         if (companion) {
             try {
                 val requiredBuiltin = if (java.net.URI(url).fragment in listOf("builtin=glucose", "rhythm-launcher=builtin:glucose")) "glucose" else null
-                if (!HouseholdClient(origin).companionReady(requiredBuiltin)) {
+                if (!HouseholdClient(origin).companionReady(requiredBuiltin, requireActions = url.endsWith("&actions=1"))) {
                     error = "Household companion update required"; loading = false; return@LaunchedEffect
                 }
             } catch (e: CancellationException) { throw e }
@@ -95,7 +113,7 @@ internal fun RestrictedWeb(
                 val host = FrameLayout(viewContext)
                 try {
                     withWebProvider {
-                        val page = createWebView(viewContext)
+                        val page = createWebView(WebViewContext(viewContext))
                         host.addView(page)
                         page.apply {
                             setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -104,7 +122,9 @@ internal fun RestrictedWeb(
                             // including the 170dp card viewport and the phone reader's sheet layout.
                             settings.useWideViewPort = true; settings.loadWithOverviewMode = true
                             settings.allowFileAccess = false; settings.allowContentAccess = false
-                            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                            // The household's own caching applies: its pages are no-cache and its answers no-store,
+                            // so only the app's hashed scripts and styles are kept, and a preview or reader reuses them.
+                            settings.cacheMode = WebSettings.LOAD_DEFAULT
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.javaScriptCanOpenWindowsAutomatically = false
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
@@ -172,7 +192,9 @@ internal fun RestrictedWeb(
                                 }
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                     val destination = request.url.toString()
-                                    return if (sameOrigin(origin, destination) || destination == "about:blank") null
+                                    // A read the launcher already made for this page answers it once (EarlyReads).
+                                    return if (sameOrigin(origin, destination)) EarlyReads.take(origin, url, destination, request.method)
+                                    else if (destination == "about:blank") null
                                     else WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                 }
                             }

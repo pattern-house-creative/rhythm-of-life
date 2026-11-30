@@ -27,8 +27,12 @@ it("refreshes every minute while visible, coalesces restoration, and cancels hid
   });
   expect(fetch).toHaveBeenCalledTimes(2);
   hidden.mockReturnValue(true);
+  const kept = result.current.data;
   act(() => document.dispatchEvent(new Event("visibilitychange")));
-  expect(result.current.data).toBeNull();
+  // Covered, not cleared: what was read stays for when the page is shown again.
+  expect(result.current.data).toBe(kept);
+  expect(kept).not.toBeNull();
+  expect(document.documentElement).toHaveClass("privacy-curtain");
   await act(async () => {
     await vi.advanceTimersByTimeAsync(180_000);
   });
@@ -52,9 +56,12 @@ it("refreshes every minute while visible, coalesces restoration, and cancels hid
     result.current.refresh();
   });
   expect(fetch).toHaveBeenCalledTimes(4);
+  const shown = result.current.data;
   act(() => window.dispatchEvent(new Event("pagehide")));
+  // A read that answers after the page was hidden is dropped: what was there stays, covered.
   await act(async () => finish(response()));
-  expect(result.current.data).toBeNull();
+  expect(result.current.data).toBe(shown);
+  expect(fetch).toHaveBeenCalledTimes(4);
 });
 
 it("replaces a value with unavailable on failure, clears offline, and permanently stops on device exit", async () => {

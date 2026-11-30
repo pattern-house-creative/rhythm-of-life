@@ -31,9 +31,9 @@ internal fun drawerReleaseTarget(fraction:Float,velocityY:Float,moved:Float,dens
     val fullyClosed by derivedStateOf { !targetOpen && !dragging && !settling && fraction==0f }
     val settledOpen by derivedStateOf { targetOpen && !dragging && !settling && fraction==1f }
     val covered by derivedStateOf { fraction==1f }
+    var horizontal=false
     var reduced=false
     var viewport=Rect.Zero
-    var handle=Rect.Zero
     var header:LayoutCoordinates?=null
     var field:LayoutCoordinates?=null
     var grid:LayoutCoordinates?=null
@@ -42,8 +42,11 @@ internal fun drawerReleaseTarget(fraction:Float,velocityY:Float,moved:Float,dens
     private var start=0f
     private var anchor=false
     val travel get()=viewport.height.coerceAtLeast(1f)
-    fun contains(point:androidx.compose.ui.geometry.Offset)=exposed && Rect(viewport.left,
-        viewport.top+(1-fraction)*travel,viewport.right,viewport.bottom).contains(point)
+    fun contains(point:androidx.compose.ui.geometry.Offset): Boolean {
+        val left = if (horizontal) viewport.left + (1-fraction)*viewport.width else viewport.left
+        val top = if (horizontal) viewport.top else viewport.top + (1-fraction)*travel
+        return exposed && Rect(left, top, viewport.right, viewport.bottom).contains(point)
+    }
     fun request(open:Boolean) { interruption++;settle(open) }
     fun snapClosed(interrupt:Boolean=true) {
         if(interrupt)interruption++;animation++;job?.cancel();job=null
@@ -54,6 +57,10 @@ internal fun drawerReleaseTarget(fraction:Float,velocityY:Float,moved:Float,dens
         anchor=targetOpen;start=fraction;dragging=true
     }
     fun drag(deltaY:Float) { fraction=(start-deltaY/travel).coerceIn(0f,1f) }
+    fun dragAcross(dx:Float) { fraction=(start-dx/viewport.width.coerceAtLeast(1f)).coerceIn(0f,1f) }
+    fun releaseAcross(velocityX:Float,density:Float) {
+        settle(drawerReleaseTarget(fraction,velocityX,(fraction-start)*viewport.width,density,anchor))
+    }
     fun release(velocityY:Float,density:Float) {
         val open=drawerReleaseTarget(fraction,velocityY,(fraction-start)*travel,density,anchor)
         settle(open)

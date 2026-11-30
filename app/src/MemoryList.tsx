@@ -160,12 +160,17 @@ export function MemoryList({
     setChosen([]);
     const gone = results.filter((r) => r.nonce !== null);
     const days = gone[0]?.days ?? tools.settings?.trashDays ?? 14;
+    // A ticket something still works on that Delete won't take now (held, marked wrong or ended): its view says why.
+    const working = results.filter((r) => r.result === "working").length;
     tools.say({
       text: [
         gone.length
           ? `Moved ${counted(gone.length, "memory", "memories")} to the trash, deleted for good after ${days} days unless you bring ${gone.length === 1 ? "it" : "them"} back.`
           : "Nothing was moved to the trash.",
-        severalWords(results, ["forgotten"], failed),
+        working
+          ? `${working === 1 ? "1 ticket stays" : `${working} tickets stay`}: something still works on ${working === 1 ? "it" : "them"}, and Delete won't take ${working === 1 ? "it" : "them"} now. Open ${working === 1 ? "it" : "each"} to see why.`
+          : "",
+        severalWords(results, ["forgotten", "working"], failed),
         cascadeWords(cascades(results.map((r) => r.cascade))),
       ]
         .filter(Boolean)
@@ -260,10 +265,16 @@ export function MemoryList({
   // A private memory is shared only once a person has released it; a Family memory goes back only to an author.
   const toShare = chosen.filter((m) => m.scope === "private" && !m.held);
   const toTakeBack = chosen.filter((m) => m.scope === "shared" && m.author);
+  // A ticket something still works on goes to the trash only through Delete, which ends that work first and cancels it
+  // (docs/dev/agent-team.md, One way to trash a ticket): asked beforehand, as Projects asks.
+  const tickets = chosen.filter((m) => m.work).length;
+  const ticketWords = !tickets
+    ? ""
+    : ` ${chosen.length === 1 ? "If something still works on this ticket" : tickets === 1 ? "If something still works on the ticket among them" : "Where something still works on a ticket among them"} (a lead, a session's claim, a check under Needs you), that work ends first and the ticket is cancelled, as Delete does on Projects; it comes back cancelled.`;
   const actions: BulkAction[] = [
     {
       label: "Forget…",
-      asks: `Move ${chosen.length === 1 ? "this memory" : `these ${chosen.length} memories`} to the trash? Each stays there ${tools.settings?.trashDays ?? 14} days, and you can bring it back.`,
+      asks: `Move ${chosen.length === 1 ? "this memory" : `these ${chosen.length} memories`} to the trash? Each stays there ${tools.settings?.trashDays ?? 14} days, and you can bring it back.${ticketWords}`,
       go: "Move to the trash",
       keep: "Keep them",
       run: forgetChosen,

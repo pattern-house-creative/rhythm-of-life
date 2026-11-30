@@ -284,13 +284,23 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
     // memories (`replaced`, SB-P4-11) is told, on each such star's record, the star of the memory that replaced it, read
     // now (MemoryStars.ReplacedBy); never stored, and without `replaced` the read is exactly as before.
     internal static async Task<List<Stored>> Load(Guid principal, NpgsqlConnection c, NpgsqlTransaction? tx, bool vectors, CancellationToken ct,
-        bool serving = false, bool replaced = false, bool work = false)
+        bool serving = false, bool replaced = false, bool work = false, bool checkCatalogDocuments = false)
     {
         var snapshot = vectors ? "r.relationship_snapshot" : "r.relationship_snapshot - 'Embedding' - 'MapEmbedding' - 'MapEmbeddingModel'";
         var truth = serving && replaced;
         // A reader served work items (`work`, 079) is told, on each such star's record, its memory's work properties, read
         // now (MemoryStars.Work); never stored, and without `work` the read is exactly as before.
         var worked = serving && work;
+        // A shared install normally serves the last map snapshot until its next refresh. The app
+        // also opens documents from the live catalog, so a removed original must disappear from
+        // both paths at once. Scoped reads already check the original in Served.
+        var document = checkCatalogDocuments ? $"""
+            AND (NOT {Database.ScopesOff} OR r.provider<>@catalog OR r.kind<>'document' OR EXISTS(
+              SELECT 1 FROM resources d WHERE d.relationship_snapshot IS NULL AND d.subject_id=r.subject_id
+                AND d.provider=r.relationship_snapshot->'Key'->>'Account'
+                AND d.external_id=substr(r.relationship_snapshot->'Key'->>'ExternalId',length(r.subject_id)+2)
+                AND {Database.Visible("d")}))
+            """ : "";
         // At most the budget's most recently observed rows. A pass holds no more than the budget, so the latest pass is
         // always whole; the older rows past it are ones no pass has listed lately (an adapter turned off, a listing past
         // its cap), which no reader shows once their freshness lapses. Edges are retired only between rows in the working
@@ -298,7 +308,7 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
         await using var cmd = Database.Command(c, tx, $"""
             SELECT s.id,s.relationship_snapshot,s.version{(truth ? $",{MemoryStars.ReplacedBy("s")}" : "")}{(worked ? $",{MemoryStars.Work("s")}" : "")} FROM (
               SELECT r.id,{snapshot} AS relationship_snapshot,r.xmin::text AS version{(truth || worked ? ",r.external_id" : "")} FROM resources r {(serving ? Keys : "")}
-              WHERE r.relationship_snapshot IS NOT NULL AND {(serving ? Served(replaced: replaced) : Database.Visible())}
+              WHERE r.relationship_snapshot IS NOT NULL AND {(serving ? Served(replaced: replaced) : Database.Visible())} {document}
                 AND r.revision IS NOT DISTINCT FROM r.relationship_snapshot->>'Revision'
                 AND r.title=r.relationship_snapshot->>'Title'
                 AND r.scope=r.relationship_snapshot->>'Scope'
@@ -431,22 +441,28 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
     // moved into a shared workspace) can briefly have two fresh rows behind one viewer identity; only the most
     // recent observation is kept: of those this reader is served with scopes off, of all of them with scopes on
     // (Served), so a reader who can't read the newer row is not served the older one instead.
-    async Task<(Dictionary<Guid, Stored> Fresh, List<DiscoveredLink> Links)> Readable(Guid principal, TimeSpan freshness,
-        IReadOnlySet<string> unavailableProviders, CancellationToken ct, Dictionary<string, DateTimeOffset>? added = null)
+    // `Stale` names the stars this reader is served that no refresh confirmed within `freshness` (rule 3), for the map to
+    // say why one asked about is not on it (P4); graph ids only.
+    async Task<(Dictionary<Guid, Stored> Fresh, List<DiscoveredLink> Links, HashSet<string> Stale)> Readable(Guid principal, TimeSpan freshness,
+        IReadOnlySet<string> unavailableProviders, CancellationToken ct, Dictionary<string, DateTimeOffset>? added = null,
+        bool checkCatalogDocuments = false)
     {
         var cutoff = DateTimeOffset.UtcNow - freshness;
         await using var c = await db.Source.OpenConnectionAsync(ct);
         await using var read = await c.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         await Database.Execute(c, read, "SET TRANSACTION READ ONLY", ct);
-        var served = await Load(principal, c, read, false, ct, serving: true, replaced: Replaced, work: Work);
+        var served = await Load(principal, c, read, false, ct, serving: true, replaced: Replaced, work: Work,
+            checkCatalogDocuments: checkCatalogDocuments);
         var fresh = served
             .Where(s => s.Record.RetrievedAt >= cutoff && !unavailableProviders.Contains(s.Record.Key.Provider))
             .GroupBy(s => s.Record.Key.GraphId).Select(g => g.MaxBy(s => s.Record.RetrievedAt)!)
             .ToDictionary(s => s.Id);
+        var confirmed = fresh.Values.Select(s => s.Record.Key.GraphId).ToHashSet(StringComparer.Ordinal);
+        var stale = served.Select(s => s.Record.Key.GraphId).Where(id => !confirmed.Contains(id)).ToHashSet(StringComparer.Ordinal);
         var links = await ReadEdges(principal, c, read, fresh, [.. served.Select(s => s.Id)], ct, added);
         if (MadeLinks) links.AddRange(await ReadMade(c, read, fresh, links.Count, ct, added));
         await read.CommitAsync(ct);
-        return (fresh, links);
+        return (fresh, links, stale);
     }
 
     // The whole readable snapshot with each link's first-seen time, for bounded views built elsewhere.
@@ -457,7 +473,7 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
         operation.CancelAfter(limits.Operation);
         using var readBudget = DatabaseBudget(operation.Token);
         var added = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
-        var (fresh, links) = await Readable(principal, freshness, unavailableProviders, readBudget.Token, added);
+        var (fresh, links, _) = await Readable(principal, freshness, unavailableProviders, readBudget.Token, added);
         return new(fresh.Values.Select(s => s.Record).ToArray(), links, added);
     }
 
@@ -466,10 +482,13 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
     // disappears once that window lapses. Grants, principal state and the host's configuration and
     // local credential checks (`unavailableProviders`) still apply on every read; the page holds the providers the
     // install's map `shows`. With the page come the records it shows, so opening a memory reads its text without
-    // loading the snapshot again.
+    // loading the snapshot again. `asks`, given the graph ids of the stars this reader is served, reads what its household
+    // asks the sky to keep (its pins and the stars its dashboards read, SkyAsks); without it only the snapshot's own kept
+    // places count (projects with open work, data stars and new memories, SkyPlaces).
     public async Task<(GraphPage Page, IReadOnlyList<DiscoveryRecord> Shown)> ReadSnapshot(Guid principal, TimeSpan freshness, int nodeLimit,
         IReadOnlySet<string> unavailableProviders, Func<string, bool> shows, CancellationToken ct = default,
-        IReadOnlyList<string>? knownNodeIds = null, IReadOnlyList<string>? knownEdgeIds = null, GraphQuery? query = null)
+        IReadOnlyList<string>? knownNodeIds = null, IReadOnlyList<string>? knownEdgeIds = null, GraphQuery? query = null,
+        RelationshipCatalog? catalog = null, Func<IReadOnlyList<string>, CancellationToken, Task<SkyAsks>>? asks = null)
     {
         KnownBudget(knownNodeIds, knownEdgeIds);
         query?.Validate();
@@ -477,7 +496,8 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         operation.CancelAfter(limits.Operation);
         using var readBudget = DatabaseBudget(operation.Token);
-        var (fresh, links) = await Readable(principal, freshness, unavailableProviders, readBudget.Token);
+        var (fresh, links, stale) = await Readable(principal, freshness, unavailableProviders, readBudget.Token, checkCatalogDocuments: catalog is not null);
+        var asked = asks is null ? SkyAsks.None : await asks([.. fresh.Values.Select(s => s.Record.Key.GraphId)], readBudget.Token);
         // Memories and the records they cite first, then other documents, folders, and media/other records;
         // within each, most connected then most recent. Edges only among shown nodes, verified ones first.
         var degree = links.SelectMany(l => new[] { l.Source, l.Target }).GroupBy(k => k).ToDictionary(g => g.Key, g => g.Count());
@@ -493,6 +513,10 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
             .ThenByDescending(r => degree.GetValueOrDefault(r.Key))
             .ThenByDescending(r => r.CreatedAt ?? r.ModifiedAt)
             .ThenBy(r => r.Key.GraphId, StringComparer.Ordinal).ToArray();
+        // The overview's own order: the places kept before the ranking (P1, P2), then the ranking.
+        var (order, kept) = SkyPlaces.Overview(ranked, links, asked, nodeLimit, DateTimeOffset.UtcNow, shows);
+        var place = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < order.Count; i++) place.TryAdd(order[i].Key.GraphId, i + 1);
         // Operations run over every readable record, so search and neighbours are not limited to one page.
         query ??= new();
         var center = query.Operation == "neighbors" ? ranked.FirstOrDefault(r => r.Key.GraphId == query.Value) : null;
@@ -500,29 +524,70 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
             .Select(l => l.Source == center.Key ? l.Target : l.Source).ToHashSet();
         IReadOnlyList<DiscoveryRecord> selected = query.Operation switch
         {
-            "search" => ranked.Where(r => r.Title.Contains(query.Value!, StringComparison.OrdinalIgnoreCase)
-                || r.Overview?.Contains(query.Value!, StringComparison.OrdinalIgnoreCase) == true).ToArray(),
+            "search" => catalog is null ? Searched(ranked, query.Value!) : [],
             "get" => ranked.Where(r => r.Key.GraphId == query.Value).ToArray(),
             "neighbors" => center is null ? [] : [center, .. ranked.Where(r => around.Contains(r.Key) && r.Key != center.Key)],
             "project" => Project(ranked, links, query.Value!),
-            _ => ranked
+            _ => order
         };
         var offset = query.Offset;
-        var shown = selected.Skip(offset).Take(nodeLimit).ToArray();
+        var catalogPage = catalog is not null && (query.Operation == "search" || selected.Count == 0 && query.Operation is "get" or "neighbors");
+        if (catalogPage)
+            selected = await CatalogReader.SearchPage(db, principal, catalog!, ranked.Where(r => shows(r.Key.Provider)).ToArray(),
+                query, nodeLimit + 1, readBudget.Token);
+        var start = catalogPage ? 0 : offset;
+        var shown = selected.Skip(start).Take(nodeLimit).ToArray();
         var keys = shown.Select(r => r.Key).ToHashSet();
         var edges = links.Where(l => keys.Contains(l.Source) && keys.Contains(l.Target))
             .OrderBy(l => l.Verification == "verified" ? 0 : l.Verification == "inferred" ? 1 : 2)
             .ThenByDescending(l => degree[l.Source] + degree[l.Target]).ThenBy(l => l.Id, StringComparer.Ordinal)
             .Take(nodeLimit * 2).ToArray();
-        var scope = query.Operation == "overview" ? "readable records, memories and their sources first" : $"records matching '{query.Operation}'";
-        var graph = GraphProjection.Create(shown, edges, shows, [new(CatalogStars.Provider,
-            $"Scheduled-refresh snapshot, each record confirmed within the last {freshness.TotalMinutes:0} minutes. "
-            + $"Showing {shown.Length} of {selected.Count} {scope} ({fresh.Count} readable in all).")]);
+        var overview = query.Operation == "overview";
+        var scope = overview ? "readable records, memories and their sources first" : $"records matching '{query.Operation}'";
+        var keptNote = overview && kept > 0
+            ? $" {kept} of its places are kept for pinned stars, projects with open work, data stars, the stars dashboards read and memories saved in the last day."
+            : "";
+        var graph = GraphProjection.Create(shown, edges, shows, [new(CatalogStars.Provider, catalogPage
+            ? $"Showing {shown.Length} readable results from the catalog and current map."
+            : $"Scheduled-refresh snapshot, each record confirmed within the last {freshness.TotalMinutes:0} minutes. "
+              + $"Showing {shown.Length} of {selected.Count} {scope} ({fresh.Count} readable in all).{keptNote}")]);
+        // Say why (P4). In any answer but the overview, a star the overview leaves out carries its place in the overview's
+        // order. A star asked about that this page does not hold (a known id an overview leaves out, or a get that finds
+        // none) is named with the gate it stopped at, when this reader is served it: ranked (with its place), stale or
+        // hidden (its provider is not on the map). One it is not served, or no such star, is named nowhere, so a star
+        // another reader holds answers as an unknown one does.
+        if (!overview)
+            graph = graph with { nodes = [.. graph.nodes.Select(n => place.TryGetValue(n.id, out var at) && at > nodeLimit
+                ? n with { place = new(at, order.Count, nodeLimit) } : n)] };
+        var onPage = graph.nodes.Select(n => n.id).ToHashSet(StringComparer.Ordinal);
+        var askedAbout = overview ? knownNodeIds ?? [] : query.Operation == "get" && onPage.Count == 0 ? [query.Value!] : [];
+        GraphAbsent? Why(string id) =>
+            place.TryGetValue(id, out var at) ? shows(order[at - 1].Key.Provider) ? new(id, "ranked", at) : new(id, "hidden")
+            : stale.Contains(id) ? new(id, "stale") : null;
+        var absent = askedAbout.Where(id => !onPage.Contains(id)).Distinct(StringComparer.Ordinal).Select(Why).OfType<GraphAbsent>()
+            .Take(GraphAbsent.Most).ToArray();
         return (graph with {
-            nextCursor = offset + nodeLimit < selected.Count ? $"o:{offset + nodeLimit}" : null,
+            nextCursor = start + nodeLimit < selected.Count && offset + nodeLimit <= 99999 ? $"o:{offset + nodeLimit}" : null,
             removedNodeIds = knownNodeIds?.Except(graph.nodes.Select(n => n.id)).ToArray(),
-            removedEdgeIds = knownEdgeIds?.Except(graph.edges.Select(e => e.id)).ToArray()
+            removedEdgeIds = knownEdgeIds?.Except(graph.edges.Select(e => e.id)).ToArray(),
+            absent = absent.Length == 0 ? null : absent,
         }, shown);
+    }
+
+    // A search's matches: every record whose title or overview holds the words, in the map's own order within how closely
+    // its title matches (a search that names a star finds it first, on the first page): the title
+    // itself, then a title that starts with the words, then one that holds them, then the overview alone. A memory a newer
+    // one replaced (SB-P4-11) still comes after every current record, so it never takes their place on a bounded page.
+    static DiscoveryRecord[] Searched(IReadOnlyList<DiscoveryRecord> ranked, string words)
+    {
+        var wanted = words.Trim();
+        int Closeness(DiscoveryRecord r) =>
+            r.Title.Trim().Equals(wanted, StringComparison.OrdinalIgnoreCase) ? 0
+            : r.Title.TrimStart().StartsWith(wanted, StringComparison.OrdinalIgnoreCase) ? 1
+            : r.Title.Contains(words, StringComparison.OrdinalIgnoreCase) ? 2 : 3;
+        return [.. ranked.Where(r => r.Title.Contains(words, StringComparison.OrdinalIgnoreCase)
+                || r.Overview?.Contains(words, StringComparison.OrdinalIgnoreCase) == true)
+            .OrderBy(r => r.ReplacedBy is null ? 0 : 1).ThenBy(Closeness)];
     }
 
     // One project's members as their own view (SB-P3-07, API-24): the project's star first, then the stars in it (an

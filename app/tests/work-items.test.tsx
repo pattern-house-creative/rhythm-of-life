@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 // Work items in the app (the engine's memory.work, migration 079): a project's backlog kept as memories. The Memories list is
 // the backlog: its work filter keeps work items only, by state, type and priority, with the list's own count beside it, and a work
 // item's row and its opened memory say what it is where a memory shows its kind and importance. On the sky a work item is a star
@@ -441,9 +442,7 @@ it("offers the switch in Sources & settings only while there is a work item to h
   const user = userEvent.setup();
   // The demo's map has no work item: no switch, and Sources & settings is as it was.
   const first = render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Display");
   expect(
     await screen.findByRole("button", {
       name: "Automatic links on the sky: on",
@@ -456,9 +455,7 @@ it("offers the switch in Sources & settings only while there is a work item to h
   // Hidden on this screen: the switch is there to bring them back, says nothing is deleted, and stays off after a reload.
   saveWorkItems(false);
   const second = render(<App />);
-  await user.click(
-    await screen.findByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Display");
   const off = await screen.findByRole("button", {
     name: "Work items on the sky: off",
   });
@@ -594,7 +591,8 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       expect(within(list).getAllByRole("listitem")).toHaveLength(4),
     );
 
-    // Opened, a work item says what it is where a memory shows its kind and importance; nothing here changes it.
+    // Opened, a work item says what it is where a memory shows its kind and importance; nothing here changes it. Its card's
+    // controls are read too (op ticket, a read): an engine that gives none leaves the line as it was.
     await userEvent.click(within(list).getByText(/rain gauge/));
     expect(
       await within(region).findByText(
@@ -614,6 +612,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
           "queues",
           "changes",
           "review",
+          "ticket",
         ].includes(String(c.op)),
       ),
     ).toBe(true);

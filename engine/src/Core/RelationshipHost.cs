@@ -54,8 +54,8 @@ public sealed record RelationshipHostConfiguration(Guid Principal, string Refres
 }
 
 // The map: a scheduled refresh writes a snapshot of every graph source (the catalog and each enabled Memory- or
-// DocumentSource adapter); reads serve that snapshot without calling a source, except to read one star's text when
-// it is opened. No writes during graph reads.
+// DocumentSource adapter). The app can also search and open the reader's own catalog records outside that snapshot.
+// Opening a star reads its current text when requested. No writes during graph reads.
 public sealed class RelationshipHost(Database db, Func<RelationshipHostConfiguration?> configuration,
     Func<RelationshipHostConfiguration, IRelationshipSource> connect, AdapterRegistry? adapters = null)
 {
@@ -63,21 +63,27 @@ public sealed class RelationshipHost(Database db, Func<RelationshipHostConfigura
 
     // The engine's own principal, or a harness or app principal.
     async Task<bool> Reads(RelationshipHostConfiguration config, Guid principal, CancellationToken ct) =>
-        config.Principal == principal || await db.RoleOf(principal, ct) is "harness" or "app" or "system";
+        await Role(config, principal, ct) is "harness" or "app" or "system";
+    async Task<string?> Role(RelationshipHostConfiguration config, Guid principal, CancellationToken ct) =>
+        config.Principal == principal ? "system" : await db.RoleOf(principal, ct);
 
     RelationshipHostConfiguration Config() => configuration() ?? throw new UnauthorizedAccessException("Relationship graph unavailable");
 
     public async Task<GraphPage> Read(Guid principal, IReadOnlyList<string>? knownNodes,
-        IReadOnlyList<string>? knownEdges, CancellationToken ct, GraphQuery? query = null)
+        IReadOnlyList<string>? knownEdges, CancellationToken ct, GraphQuery? query = null, bool includeCatalog = false)
     {
         var config = Config();
-        if (!await Reads(config, principal, ct)) throw new UnauthorizedAccessException("Relationship graph unavailable");
+        var role = await Role(config, principal, ct);
+        if (role is not ("harness" or "app" or "system")) throw new UnauthorizedAccessException("Relationship graph unavailable");
         config.Validate();
         // "content" and "data" are "get" plus that one node's current text or measurements, read when it is opened.
         var one = query is { Operation: "content" or "data" };
+        // The app's login and a harness read what their household asks the sky to keep (SkyAsks); the engine's own reads don't.
+        Func<IReadOnlyList<string>, CancellationToken, Task<SkyAsks>>? asks = role is "harness" or "app" ? (served, token) => Asks(db, principal, served, token) : null;
         var (page, shown) = await new RelationshipEngine(db, SnapshotOnly.Instance) { Replaced = config.Catalog.Replaced, MadeLinks = config.Catalog.MadeLinks, Work = config.Catalog.Work }.ReadSnapshot(principal,
             TimeSpan.FromSeconds(config.FreshnessSeconds), config.GraphNodeLimit, Unavailable(), adapters.Shows, ct,
-            one ? null : knownNodes, one ? null : knownEdges, one ? query! with { Operation = "get" } : query);
+            one ? null : knownNodes, one ? null : knownEdges, one ? query! with { Operation = "get" } : query,
+            includeCatalog ? config.Catalog : null, asks);
         if (query is { Operation: "content" })
             page = page.nodes is not [var node] ? page
                 : node.provenance.sourceId == MemoryStars.Provider ? await WithNativeText(principal, page, config.Catalog.Replaced, ct)
@@ -88,6 +94,36 @@ public sealed class RelationshipHost(Database db, Func<RelationshipHostConfigura
     }
     // Providers whose adapter is off are not shown at all (AdapterRegistry.Shows), so nothing else is withheld here.
     static HashSet<string> Unavailable() => new(StringComparer.Ordinal);
+
+    // What this reader's household asks its sky to keep (SkyAsks, docs/dev/sky-selection.md P1): its pins, oldest first,
+    // and the stars each dashboard's newest version reads, as read_sky_pins and read_dashboards answer the app's login or
+    // a harness, given the stars it is served (with memory.scopes on they answer only of those). Read only, never kept. A
+    // read the database refuses keeps nothing extra rather than failing the map.
+    internal static async Task<SkyAsks> Asks(Database db, Guid principal, IReadOnlyList<string> served, CancellationToken ct)
+    {
+        try
+        {
+            await using var cmd = db.Source.CreateCommand("SELECT read_sky_pins(@p,@s)::text,read_dashboards(@p,NULL,NULL,false,@s)::text");
+            cmd.Parameters.AddWithValue("p", principal);
+            cmd.Parameters.AddWithValue("s", served.ToArray());
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return SkyAsks.None;
+            var pins = reader.IsDBNull(0) ? [] : JsonSerializer.Deserialize<string[]>(reader.GetString(0)) ?? [];
+            var stars = new List<string>();
+            if (!reader.IsDBNull(1))
+            {
+                using var boards = JsonDocument.Parse(reader.GetString(1));
+                if (boards.RootElement.ValueKind == JsonValueKind.Array)
+                    foreach (var board in boards.RootElement.EnumerateArray())
+                        if (board.TryGetProperty("stars", out var named) && named.ValueKind == JsonValueKind.Array)
+                            foreach (var star in named.EnumerateArray())
+                                if (star.ValueKind == JsonValueKind.Object && star.TryGetProperty("graphId", out var id)
+                                    && id.ValueKind == JsonValueKind.String) stars.Add(id.GetString()!);
+            }
+            return new(pins, stars);
+        }
+        catch (Npgsql.PostgresException) { return SkyAsks.None; }
+    }
 
     // One reader's whole snapshot, exactly as the freshness window allows.
     async Task<SnapshotView> View(Guid principal, CancellationToken ct)
@@ -189,7 +225,7 @@ public sealed class RelationshipHost(Database db, Func<RelationshipHostConfigura
         return page with { nodes = [node with { resource = node.resource with { content = text, retrievedAt = DateTimeOffset.UtcNow } }] };
     }
     // A document star's saved text (its pages in order), read from the catalog row the star stands for, and what its
-    // archived original is when it has one. The star must be in the snapshot and its subject configured, and the row is
+    // archived original is when it has one. The record's subject must be configured, and the row is
     // read through the reader's own predicate; nothing is cached.
     async Task<GraphPage> WithRecordText(Guid principal, RelationshipHostConfiguration config, GraphPage page, CancellationToken ct)
     {
@@ -469,12 +505,15 @@ public sealed class CatalogRelationshipSource(RelationshipHostConfiguration conf
             try { listing = memory is not null ? await memory.List(pass, ct) : await ((IDocumentSource)adapter).List(pass, ct); }
             catch (Exception e) when (e is HttpRequestException or IOException or JsonException or InvalidOperationException
                 or UnauthorizedAccessException or TimeoutException || e is OperationCanceledException && !ct.IsCancellationRequested)
-            { notes.Add($"{adapter.Name} unavailable ({e.GetType().Name})"); continue; }
+            { notes.Add($"{adapter.Name} unavailable ({e.GetType().Name})"); adapters.Report(adapter, null, e.GetType().Name); continue; }
             if (listing.Note is { Length: > 0 } said) notes.Add(said);
             // An adapter speaks only for its own providers.
             var own = listing.Records.Where(r => adapter.Providers.ContainsKey(r.Key.Provider)).ToList();
             records.AddRange(own);
             if (listing.Complete) records.AddRange(Missing(r => adapter.Providers.ContainsKey(r.Key.Provider), own));
+            // Complete for some accounts only (the connector host's connections): only their records that are gone leave.
+            else if (listing.CompleteFor is { } whole) records.AddRange(Missing(r => adapter.Providers.ContainsKey(r.Key.Provider) && whole(r.Key), own));
+            adapters.Report(adapter, own.Count(r => r.Status == "current"), null);
             if (shares is null)
             {
                 var listed = own.Count(r => r.Status == "current");

@@ -16,6 +16,7 @@ const init = {
   headers: { Authorization: `Bearer ${secret}` },
 };
 const url = "http://engine.example.invalid:8080/mcp";
+const connectionId = "00000000-0000-4000-8000-0000000000c1";
 
 it("retries one timed-out read with a fresh signal and the same request", async () => {
   const fetcher = vi
@@ -191,6 +192,24 @@ it("counts the tools/list check against a call's total time", async () => {
   expect(timeout.mock.calls.map((call) => call[0])).toEqual([8000, 8000, 4000]);
 });
 
+it("gives a connection's change the provider's time, one try, and the list a read's", async () => {
+  withEngine();
+  vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+  const timeout = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation(() => new AbortController().signal);
+  const ok = () => vi.fn<typeof fetch>().mockResolvedValue(rpc({}));
+  await callTool(
+    "app_connectors",
+    { op: "check", connection: connectionId },
+    undefined,
+    ok(),
+  );
+  await callTool("app_connectors", {}, undefined, ok());
+  // The engine gives a provider 30 seconds; the facade waits 35 for a change, 8 for the list.
+  expect(timeout.mock.calls.map((call) => call[0])).toEqual([35000, 8000]);
+});
+
 it("retries the app's reads but never a change, feedback or request", async () => {
   withEngine();
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -226,6 +245,38 @@ it("retries the app's reads but never a change, feedback or request", async () =
       false,
     ],
     ["app_screens", { op: "list", screen: "fictional" }, false],
+    // Connections' list only reads; a connection's change is never sent twice: a lost connect may
+    // have made the connection, and a check asks the provider.
+    ["app_connectors", {}, true],
+    ["app_connectors", { op: "list" }, true],
+    [
+      "app_connectors",
+      {
+        op: "connect",
+        connector: "reference",
+        label: "Fictional board",
+        subject: "alex",
+        credential: "fictional-key",
+      },
+      false,
+    ],
+    ["app_connectors", { op: "check", connection: connectionId }, false],
+    [
+      "app_connectors",
+      { op: "mode", connection: connectionId, mode: "observe" },
+      false,
+    ],
+    [
+      "app_connectors",
+      { op: "rename", connection: connectionId, label: "Fictional" },
+      false,
+    ],
+    [
+      "app_connectors",
+      { op: "rotate", connection: connectionId, credential: "fictional-key" },
+      false,
+    ],
+    ["app_connectors", { op: "disconnect", connection: connectionId }, false],
   ];
   for (const [tool, args, retry] of cases) {
     const fetcher = vi

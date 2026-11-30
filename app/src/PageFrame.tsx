@@ -2,14 +2,16 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import bodyFont from "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?inline";
 import displayFont from "@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2?inline";
 import { sandboxDocument } from "./dashboardFrame";
-import type { Dashboard, DashboardData } from "./dashboards";
+import { sessionLink } from "./dashboards";
+import type { Dashboard, DashboardData, SessionActionOutcome } from "./dashboards";
 import "./PageFrame.css";
 
 // A page that hasn't drawn eight seconds after its data arrived is treated as broken.
 const drawMs = 8_000;
 
 export type WriteAnswer =
-  { ok: true; summary: string } | { ok: false; reason: string };
+  | { ok: true; summary: string; action?: SessionActionOutcome }
+  | { ok: false; reason: string };
 
 // A dashboard's page part (docs/dev/screens.md 10.3 and 10.9): its page in the same sealed
 // frame as ever, with the same policies and the same bridge. Data goes in; `ready`, `idle`,
@@ -168,6 +170,7 @@ export function PageFrame({
         name?: unknown;
         change?: unknown;
         selectionRevision?: unknown;
+        url?: unknown;
       } | null;
       if (m?.type === "ready") {
         if (typeof m.selectionRevision === "number")
@@ -191,6 +194,10 @@ export function PageFrame({
         else failNow(`The page stopped: ${message}`);
       } else if (m?.type === "open" && typeof m.star === "string")
         latest.current.onOpenStar(m.star);
+      // A T3 session's link, opened in a new tab only when this dashboard's sessions feed gave it (the engine resolved
+      // it through the connection's mappings): the page can't send the browser anywhere else.
+      else if (m?.type === "link" && typeof m.url === "string" && sessionLink(latest.current.data, m.url))
+        window.open(m.url, "_blank", "noopener,noreferrer");
       else if (
         m?.type === "write" &&
         Number.isInteger(m.id) &&

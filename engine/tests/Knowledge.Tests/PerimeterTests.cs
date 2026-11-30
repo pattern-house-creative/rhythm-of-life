@@ -120,6 +120,15 @@ public sealed class PerimeterTests
           hostRoles: {{rules}}
         """);
 
+    [Fact] public void Collection_reader_requires_its_own_entry_on_a_role_restricted_host()
+    {
+        Assert.False(WithHostRules("[{ host: RHYTHM-MCP.EXAMPLE.INVALID, roles: [harness] }]").Engine.AcceptsRole(PublicHost, "reader"));
+        var config = WithHostRules("[{ host: RHYTHM-MCP.EXAMPLE.INVALID, roles: [harness, reader] }]");
+        Assert.True(config.Engine.AcceptsRole(PublicHost, "reader"));
+        Assert.True(config.Engine.AcceptsRole(PublicHost, "harness"));
+        Assert.False(config.Engine.AcceptsRole(PublicHost, "app"));
+    }
+
     [Fact] public async Task Public_host_accepts_harness_only_across_allowed_ports_and_keeps_internal_roles()
     {
         var config = WithHostRules("[{ host: RHYTHM-MCP.EXAMPLE.INVALID, roles: [harness] }]");
@@ -230,6 +239,64 @@ public sealed class PerimeterTests
             Assert.Equal((HttpStatusCode.Forbidden, "forbidden"), (refused.Status, Code(refused.Body)));
         }
         Assert.Equal([App.Id], door.Principals);
+    }
+
+    // POST /work-hook (harness/hooks/work-hooks.md) is the work-hook role's alone, and that role reaches nothing else; with
+    // work items off the path is no route, refused before any token is looked at.
+    [Fact] public async Task The_work_hook_route_is_the_work_hook_roles_alone()
+    {
+        var hook = new Caller(Guid.NewGuid(), "laptop", "work-hook", null);
+        async Task<(WebApplication App, HttpClient Client, List<string> Asked)> Open(bool on)
+        {
+            var asked = new List<string>();
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Logging.ClearProviders();
+            var app = builder.Build();
+            var callers = new Dictionary<string, Caller>(StringComparer.Ordinal) { ["hook-key"] = hook, ["app-key"] = App, ["plugin-key"] = Plugin, ["assistant-key"] = Assistant };
+            app.Use(new Perimeter(["engine"], () => true, (token, _) => { lock (asked) asked.Add(token); return Task.FromResult(callers.GetValueOrDefault(token)); },
+                new(App: (c, _) => c.Response.WriteAsync("app"), Ingest: (c, _) => c.Response.WriteAsync("ingest"), Document: (c, _, _) => c.Response.WriteAsync("document"),
+                    WorkHook: on ? (c, _) => c.Response.WriteAsync("work-hook") : null)).Handle);
+            app.MapMethods("/mcp", ["GET", "POST"], () => "harness");
+            await app.StartAsync();
+            return (app, app.GetTestClient(), asked);
+        }
+        async Task<(HttpStatusCode Status, string Body)> Send(HttpClient client, string method, string path, string token)
+        {
+            using var request = new HttpRequestMessage(new HttpMethod(method), "http://engine" + path) { Content = method == "POST" ? new StringContent("{}") : null };
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            using var response = await client.SendAsync(request);
+            return (response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+        var (onApp, on, _) = await Open(true);
+        try
+        {
+            Assert.Equal((HttpStatusCode.OK, "work-hook"), await Send(on, "POST", "/work-hook", "hook-key"));
+            foreach (var other in new[] { "app-key", "plugin-key", "assistant-key" })
+            {
+                var (status, body) = await Send(on, "POST", "/work-hook", other);
+                Assert.Equal((HttpStatusCode.Forbidden, "forbidden"), (status, Code(body)));
+            }
+            Assert.Equal(HttpStatusCode.Forbidden, (await Send(on, "POST", "/mcp", "hook-key")).Status);
+            Assert.Equal(HttpStatusCode.NotFound, (await Send(on, "POST", "/capture", "hook-key")).Status);
+            Assert.Equal(HttpStatusCode.MethodNotAllowed, (await Send(on, "GET", "/work-hook", "hook-key")).Status);
+        }
+        finally { await onApp.DisposeAsync(); }
+        var (offApp, off, asked) = await Open(false);
+        try
+        {
+            var (status, body) = await Send(off, "POST", "/work-hook", "hook-key");
+            Assert.Equal((HttpStatusCode.NotFound, "not_found"), (status, Code(body)));
+            Assert.Empty(asked);
+        }
+        finally { await offApp.DisposeAsync(); }
+    }
+
+    [Fact] public void Host_roles_accept_the_work_hook_role()
+    {
+        var config = WithHostRules("[{ host: engine, roles: [harness, reader, app, ingest, capture, work-hook] }]");
+        Assert.True(config.Engine.AcceptsRole("engine", "work-hook"));
+        Assert.False(WithHostRules("[{ host: engine, roles: [harness] }]").Engine.AcceptsRole("engine", "work-hook"));
     }
 
     [Fact] public async Task The_document_route_answers_only_GET()

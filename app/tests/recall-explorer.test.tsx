@@ -185,7 +185,7 @@ it("counts the stars it found when no title matches, and leaves with another wor
     within(panel()).queryByRole("list", { name: "Found by words and meaning" }),
   ).not.toBeInTheDocument();
   expect(
-    within(panel()).getByRole("heading", {
+    await within(panel()).findByRole("heading", {
       name: "No stars match your search",
     }),
   ).toBeInTheDocument();

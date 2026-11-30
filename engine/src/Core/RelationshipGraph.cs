@@ -22,7 +22,25 @@ public sealed record GraphNode(string id, string title, string type, string over
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     GraphTruth? truth = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    GraphWork? work = null);
+    GraphWork? work = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? catalogOnly = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    GraphPlace? place = null);
+// Why a star is not on the overview (docs/dev/sky-selection.md, P4), on a star in any answer but the overview (a search,
+// get, neighbours or project read) that the overview leaves out: its place in the overview's order (rank, from 1), of how
+// many readable stars, and how many places the overview holds. Absent on a star the overview holds.
+public sealed record GraphPlace(int rank, int of, int holds);
+// A star asked about that a page does not hold, and the gate it stopped at (P4): an overview's known id it leaves out, or
+// the star a get finds none of, when the reader is served it. gate: ranked (confirmed, past the overview's cut, at `rank`
+// of its order), stale (no refresh confirmed it within the freshness window) or hidden (its provider is not on the map).
+// A star the reader is not served, or no such star, is never named. Graph ids only.
+public sealed record GraphAbsent(string id, string gate,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? rank = null)
+{
+    public const int Most = 50;
+}
 // A native memory's star whose memory is a work item (migration 079, served only with memory.work on): its type, state
 // and priority (1 first to 4 last, or none), for the app to draw it as work and to leave it off a sky when asked. Absent
 // on every other star.
@@ -42,7 +60,9 @@ public sealed record GraphPage(IReadOnlyList<GraphNode> nodes, IReadOnlyList<Gra
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     IReadOnlyList<string>? removedEdgeIds = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    GraphRecall? recall = null);
+    GraphRecall? recall = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<GraphAbsent>? absent = null);
 
 // app_graph's recall operation (SB-P2-10, RecallStars): what combined retrieval found for one question, as the stars
 // that stand for it on the reader's map, best first, each with why; how many records it found that have no star the
@@ -78,7 +98,8 @@ public static class GraphProjection
                     new(r.Scope, true, url is not null), "available", null),
                 r.Groups is { Count: > 0 } groups ? groups.Select(g => new GraphGroup(g.Id, g.Label)).ToArray() : null,
                 truth: r.ReplacedBy is { } by ? new GraphTruth("replaced", by) : null,
-                work: r.Work is { } work ? new GraphWork(work.Type, work.State, work.Priority) : null);
+                work: r.Work is { } work ? new GraphWork(work.Type, work.State, work.Priority) : null,
+                catalogOnly: r.CatalogOnly ? true : null);
         }).ToArray();
         var edges = links.Where(l => supported.ContainsKey(l.Source) && supported.ContainsKey(l.Target))
             .Select(l => new GraphEdge(l.Id, l.Source.GraphId, l.Target.GraphId, l.Type,

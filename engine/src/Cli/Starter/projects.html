@@ -1,3 +1,43 @@
+<style>
+  /* Projects (starter version 5): Good to go and Undo on each card, Close on a card in Review that is yours to close, a
+     status menu on each card (set its status yourself, Not needed, or Delete), a project's ship rule and lead pin, and
+     plain words where a ticket can't be approved or closed and why. The rest of the look is style.html's. */
+  .strip { margin: 8px 0; padding: 8px 12px; border: 1px solid #415560; border-radius: 10px; font-size: 13px; color: #c7d6d9; background: #182630; }
+  .rules { margin: 12px 0; padding: 10px 12px; border: 1px solid #2c3d47; border-radius: 12px; background: #15212a; }
+  .rules h3 { font-family: var(--rhythm-display); font-size: 14px; margin: 0 0 6px; }
+  .rule { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid #22323c; flex-wrap: wrap; }
+  .rule:first-of-type { border-top: 0; }
+  .rule small { display: block; color: #8fa9b7; font-size: 12px; }
+  .rule b { font-weight: 600; font-size: 13px; }
+  .gtg { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .gtg button.primary { background: #a4daca; border-color: #a4daca; color: #0b1015; font-weight: 600; }
+  .dl { font-size: 12.5px; color: #c7d6d9; margin: 4px 0 0; }
+  .dl.warn { color: #e0b56a; }
+  .dl.bad { color: #e08a97; }
+  .why { font-size: 12px; color: #8fa9b7; margin: 2px 0 0; }
+  .shut { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .shut label { flex: 1 1 100%; font-size: 12.5px; }
+  .shut input { flex: 1 1 220px; min-width: 0; }
+  @media (max-width: 480px) { .shut input { flex-basis: 100%; } }
+  /* The status menu on each card, and the step that asks before a change is sent. */
+  .move { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .move label { font-size: 12.5px; }
+  .move select { flex: 1 1 140px; min-width: 0; max-width: 240px; }
+  .ask { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .ask p, .ask label { flex: 1 1 100%; font-size: 12.5px; }
+  .ask input { flex: 1 1 220px; min-width: 0; }
+  @media (max-width: 480px) { .ask input { flex-basis: 100%; } }
+  /* A note on a ticket: one box of a few lines, then its buttons. */
+  .jot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .jot label { flex: 1 1 100%; font-size: 12.5px; }
+  .jot textarea { flex: 1 1 100%; min-width: 0; box-sizing: border-box; font: inherit; font-size: 14px; line-height: 1.4; color: #eef4f3;
+    border: 1px solid #415560; border-radius: 8px; background: #20303b; padding: 7px 12px; resize: vertical; }
+  @media (max-width: 510px) { .jot textarea { font-size: 16px; } }
+  button[role="switch"] { min-width: 72px; }
+  button[role="switch"][aria-checked="true"] { background: #a4daca; border-color: #a4daca; color: #0b1015; }
+  /* Grill it: a T3 session that asks about a Backlog or Ready ticket. */
+  .grill { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+</style>
 <main>
   <header>
     <h1>Projects</h1>
@@ -7,11 +47,32 @@
     <label for="project">Project</label
     ><select id="project"></select>
   </div>
+  <p class="strip" id="strip" hidden></p>
+  <p class="strip" id="grillStrip" hidden></p>
+  <div id="rules"></div>
   <div id="board"></div>
 </main>
 <script>
+  // Projects (docs/dev/agent-team.md, Projects; docs/dev/work-layer.md, Approvals): the work of each project in its lanes,
+  // milestones and the ideas inbox. Good to go approves a ticket by the log write dispatch takes on its board
+  // (portfolio.goodToGo names it), and Undo takes the approval back; the page asks before it sends, so a ticket another
+  // session is working, or a milestone, shows why instead of a button. Close marks a card in Review Done that is yours to
+  // close (work.close.ok: a milestone whose every piece is Done or Cancelled, or a ticket that waits in Review for you),
+  // with one line on what it delivered, kept as its summary; it waits a few seconds with Undo before it is sent, and a
+  // card the engine would refuse shows its words instead. Grill it starts a T3 session on a Backlog or Ready card no agent
+  // works (work.grill.ok), whose first message is the prompt the install keeps; its questions show under Needs you on Agent
+  // Team. Where Grill isn't set up, portfolio.grill says why. The status menu on each card (work.status) sets its status
+  // by hand, marks it Not needed or deletes it; it asks before it sends, saying what the change ends (a lead's work, a
+  // session's claim, a check under Needs you). Add a note puts a few lines in the person's own words on any ticket
+  // (work.note), and says whom it tells: its lead, when dispatch has one, else nobody. Filed by agents lists the open
+  // tickets the orchestrator or a lead filed (work.filed), with Good to go and Drop (the status menu's Not needed), and how
+  // many wait for your review against each project's limit of 3; every card an agent filed says so. A project's ship rule and its
+  // leads' pin change here only where the host allows it (portfolio.projects[].rules.editable); otherwise the page shows
+  // the reason and the command.
   const board = document.querySelector("#board"),
-    select = document.querySelector("#project");
+    select = document.querySelector("#project"),
+    strip = document.querySelector("#strip"),
+    rulesBox = document.querySelector("#rules");
   const lanes = [
     ["backlog", "Backlog"],
     ["ready", "Ready"],
@@ -20,13 +81,575 @@
     ["done", "Done"],
   ];
   let feeds = {},
+    edits = false,
     view = "work",
     project = "";
+  // The board's own words under a card after a refusal, by ticket; and each card the person opened or closed, by ticket.
+  const refused = {};
+  const opened = new Map();
+  // Close, by ticket: the line being written, a Close waiting its few seconds with Undo, and one the board took.
+  const GRACE = 5000,
+    SUMMARY = 280;
+  const drafts = {},
+    grace = {},
+    closed = {};
+  const projectOf = (id) => (feeds.portfolio?.projects || []).find((p) => p.id === id);
+  const isMilestone = (m) => m.work.type === "feature" && m.work.dependencies?.total > 0;
+  const approved = (m) => !!m.work.dispatch?.grantActive;
+  const started = (m) => m.work.state === "active" || m.work.state === "review" || !!m.work.claim;
+  // A live claim's own words: a session outside T3, any other plain claim. A dispatched claim is dispatch's.
+  function claimWords(m) {
+    const label = m.work.claim?.label;
+    if (!label || label.startsWith("T3 dispatch/")) return null;
+    if (label.startsWith("Outside/"))
+      return `A session outside T3 is working this ticket (${label}). Good to go waits until it releases the ticket or closes its work.`;
+    return `${label} is working this ticket. Good to go waits until it releases it.`;
+  }
+  function send(m, note, label) {
+    const go = feeds.portfolio?.goodToGo;
+    delete refused[m.id];
+    window.rhythm.write(go.write, { date: go.today, note }).then((answer) => {
+      if (!answer.ok) refused[m.id] = answer.reason || "Refused.";
+      draw();
+    });
+    return label;
+  }
+  // What a Backlog or Ready card offers: Good to go (with the unapproved, unfinished prerequisites in this project), or
+  // why not; an approved card offers Undo, or Withdraw approval once started.
+  function approval(box, m, related) {
+    const go = feeds.portfolio?.goodToGo,
+      w = m.work,
+      slug = m.project?.slug;
+    if (!go?.ok || !slug) return;
+    if (isMilestone(m)) {
+      if (["backlog", "ready", "active"].includes(w.state))
+        box.append(el("p", "A milestone is closed by you when its pieces are done; it is not handed to a lead.", "dl"));
+      return;
+    }
+    const acts = el("div", undefined, "gtg");
+    if (approved(m)) {
+      if (w.state === "done" || w.state === "cancelled") return;
+      const b = action(started(m) ? "Withdraw approval" : "Undo", () => send(m, `dispatch/1 ${slug} -${m.id}`));
+      b.disabled = !edits;
+      acts.append(b);
+      box.append(acts);
+      if (started(m)) box.append(el("p", "Its lead stops, and the ticket goes back to Ready.", "why"));
+      return;
+    }
+    if (w.state === "review") return;
+    // A live plain claim (a claim moves its ticket to Active): Good to go waits until it is released or closed.
+    const claim = claimWords(m);
+    if (claim) {
+      box.append(el("p", claim, "dl warn"));
+      return;
+    }
+    if (w.state !== "backlog" && w.state !== "ready") return;
+    // A grill session on it is live: Good to go waits until it ends (dispatch leaves the ticket alone until then too).
+    if (w.grill?.session) {
+      box.append(el("p", "A grill session is running on this ticket: Good to go waits until it ends.", "dl warn"));
+      return;
+    }
+    // Its unfinished prerequisites, and theirs in turn: the board takes Good to go only with every one approved before or
+    // in the same write, so the chain in this project goes with it (at most 20); one in another project must be approved
+    // there first.
+    const unfinished = (d) => d.work ? !["done", "cancelled"].includes(d.work.state) : !["done", "cancelled"].includes(d.state);
+    const along = [], seen = new Set([m.id]);
+    let elsewhere = null;
+    for (let queue = [...(w.blockedBy || [])]; queue.length && along.length < 20; ) {
+      const d = related.get(queue.shift().id);
+      if (!d || seen.has(d.id) || !unfinished(d)) continue;
+      seen.add(d.id);
+      if (approved(d)) continue;
+      if (d.project?.id !== m.project?.id) { elsewhere ||= d; continue; }
+      along.push(d);
+      queue.push(...(d.work.blockedBy || []));
+    }
+    const b = action(along.length ? `Good to go (and ${along.length} prerequisite${along.length === 1 ? "" : "s"})` : "Good to go",
+      () => send(m, ["dispatch/1", slug, `+${m.id}`, ...along.map((d) => `+${d.id}`)].join(" ")));
+    b.className = "primary";
+    b.disabled = !edits || !!elsewhere;
+    acts.append(b);
+    box.append(acts);
+    if (elsewhere)
+      box.append(el("p", `Waits on ${firstLine(elsewhere)} in ${elsewhere.project?.name || elsewhere.project?.slug}: approve that there first.`, "why"));
+    else if (along.length) box.append(el("p", along.length === 1 ? "Its prerequisite in this project is approved with it." : "Its prerequisites in this project are approved with it.", "why"));
+  }
+  // Close on a card in Review (work.close): offered where the board takes it; else its words, why not. Pressing it asks
+  // for one line on what it delivered; Close it waits GRACE with Undo, then sends the team write close with the ticket's
+  // revision as the feed read it. A milestone drawn again in its lane leaves the control to its card under Milestones.
+  function closing(box, m, lane) {
+    const c = m.work.close;
+    if (!c || (lane && isMilestone(m))) return;
+    if (closed[m.id]) {
+      box.append(el("p", "Closed: it moves to Done.", "dl"));
+      return;
+    }
+    if (!c.ok) {
+      if (c.reason) box.append(el("p", c.reason, isMilestone(m) ? "why" : "meta"));
+      return;
+    }
+    const row = el("div", undefined, "shut");
+    const held = grace[m.id];
+    if (held) {
+      if (held.timer === null) {
+        box.append(el("p", "Saving the closing summary…", "dl"));
+        return;
+      }
+      row.append(el("span", `Closing in a few seconds: “${held.summary}”`));
+      row.append(action("Undo", () => {
+        clearTimeout(held.timer);
+        delete grace[m.id];
+        drafts[m.id] = held.summary;
+        draw();
+      }));
+      box.append(row);
+      return;
+    }
+    if (drafts[m.id] === undefined) {
+      const b = action("Close", () => {
+        drafts[m.id] = "";
+        draw();
+        document.querySelector(`input[data-close="${m.id}"]`)?.focus();
+      });
+      b.className = "primary";
+      b.disabled = !edits;
+      row.append(b);
+      box.append(row);
+      box.append(el("p", !edits ? "Turn on Allow edits in Dashboard settings to close it here." :
+        isMilestone(m) ? "Every piece is done: close it with one line on what it delivered." : "It waits in Review for you to close.", "why"));
+      return;
+    }
+    const id = "close-" + m.id;
+    const label = el("label", "What did it deliver? One line, kept as its summary.");
+    label.setAttribute("for", id);
+    const input = el("input");
+    input.id = id;
+    input.type = "text";
+    input.dataset.close = m.id;
+    input.setAttribute("maxlength", String(SUMMARY));
+    input.setAttribute("enterkeyhint", "done");
+    input.value = drafts[m.id];
+    const go = action("Close it", () => start(m, input.value));
+    go.className = "primary";
+    go.disabled = !edits || !input.value.trim();
+    input.addEventListener("input", () => {
+      drafts[m.id] = input.value;
+      go.disabled = !edits || !input.value.trim();
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !go.disabled) start(m, input.value);
+      if (e.key === "Escape") {
+        delete drafts[m.id];
+        draw();
+      }
+    });
+    row.append(label, input, go, action("Cancel", () => { delete drafts[m.id]; draw(); }));
+    box.append(row);
+  }
+  // Grill it on a Backlog or Ready card (work.grill): offered where work.grill.ok; a grill starting or running says so
+  // instead (work.grill.session), and one whose launch answer was lost offers Try again, which retries it under its own
+  // request id; else the board's words why not. The team write grill sends the ticket and a request id made once per
+  // press; the prompt is the install's, never the page's. A milestone drawn again in its lane leaves it to its card.
+  const grills = {};
+  function uuid() {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+    const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+  function grilling(box, m, lane) {
+    const g = m.work.grill,
+      s = g?.session;
+    if (!g || (lane && isMilestone(m))) return;
+    // Once the feed shows the session, its words stand in for the press's answer.
+    if (s && grills[m.id] && !grills[m.id].pending) delete grills[m.id];
+    const held = grills[m.id];
+    if (held?.pending) {
+      box.append(el("p", "Starting a grill session…", "dl"));
+      return;
+    }
+    const lost = s?.state === "unknown" ? s.request : held?.unknown ? held.request : null;
+    if (lost) {
+      box.append(el("p", s?.state === "unknown" ? g.reason : held.said, "dl warn"));
+      const row = el("div", undefined, "grill");
+      const again = action("Try again", () => grill(m, lost, true));
+      again.disabled = !edits;
+      row.append(again);
+      box.append(row);
+      return;
+    }
+    if (s || held?.said) {
+      box.append(el("p", s ? g.reason : held.said, "dl"));
+      return;
+    }
+    if (!g.ok) {
+      if (g.reason) box.append(el("p", g.reason, "meta"));
+      return;
+    }
+    const row = el("div", undefined, "grill");
+    const b = action("Grill it", () => grill(m));
+    b.disabled = !edits;
+    row.append(b);
+    box.append(row);
+    box.append(el("p", !edits ? "Turn on Allow edits in Dashboard settings to grill it here."
+      : "A T3 session asks you about this ticket, one question at a time, under Needs you on Agent Team. It runs in a new "
+        + "worktree with your leads' permission mode (full access unless you set another).", "meta"));
+  }
+  async function grill(m, request = uuid(), retry = false) {
+    if (!edits || grills[m.id]?.pending) return;
+    delete refused[m.id];
+    grills[m.id] = { request, pending: true };
+    draw();
+    const answer = await window.rhythm.write("grill", retry ? { work: m.id, request, retry: true } : { work: m.id, request });
+    const state = answer.action?.state;
+    if (!answer.ok || ["refused", "failed"].includes(state)) {
+      delete grills[m.id];
+      refused[m.id] = answer.reason || answer.action?.reason || "Refused.";
+    } else grills[m.id] = { request, said: answer.summary || "Grill started in T3.", unknown: state === "unknown" };
+    draw();
+  }
+  // A Close waits GRACE with Undo before it is sent; the board's answer is shown under the card.
+  function start(m, text) {
+    const summary = text.trim().slice(0, SUMMARY);
+    if (!edits || !summary || grace[m.id]) return;
+    delete drafts[m.id];
+    delete refused[m.id];
+    grace[m.id] = {
+      summary,
+      timer: setTimeout(async () => {
+        if (edits) {
+          grace[m.id].timer = null;
+          draw();
+          const answer = await window.rhythm.write("close", { work: m.id, revision: m.work.close.revision, summary });
+          if (answer.ok && !["refused", "failed"].includes(answer.action?.state)) closed[m.id] = summary;
+          else refused[m.id] = answer.reason || answer.action?.reason || "Refused.";
+        } else drafts[m.id] = summary;
+        delete grace[m.id];
+        draw();
+      }, GRACE),
+    };
+    draw();
+  }
+  // The status menu (work.status): a person's own change of a ticket, which always goes through. Choosing asks first, with
+  // what the change ends (work.status.warning), how many pieces of a milestone are still open (work.status.pieces) and,
+  // for Done, Cancelled, Not needed and Delete, an approval never handed going too; Done, Cancelled and Not needed (which
+  // is Cancelled) take one line, kept as its summary. "Set to" sends the team write status {work, revision, state[,
+  // summary]}, "Move to trash" {work, revision, delete: true}, with the revision the card gave. A milestone drawn again in
+  // its lane leaves the menu to its card under Milestones.
+  const CHOICES = [
+    ["backlog", "Backlog"],
+    ["ready", "Ready"],
+    ["active", "Active"],
+    ["review", "In review"],
+    ["done", "Done"],
+    ["cancelled", "Cancelled"],
+    ["not-needed", "Not needed"],
+    ["delete", "Delete…"],
+  ];
+  const LINES = {
+    done: "What did it deliver? One line, kept as its summary.",
+    cancelled: "Why was it dropped? One line, kept as its summary.",
+    "not-needed": "Why isn't it needed? One line, kept as its summary.",
+  };
+  // By ticket: the choice being asked about ({to, line, sending}), and what the board took ({to, words}) until the feed
+  // shows it.
+  const moving = {},
+    moved = {};
+  let archiveOpen = false;
+  const named = (to) => (CHOICES.find(([k]) => k === to)?.[1] || to).replace("…", "");
+  function statusMenu(box, m, lane) {
+    const st = m.work.status;
+    if (!st || (lane && isMilestone(m))) return;
+    if (moved[m.id]) {
+      box.append(el("p", moved[m.id].words, "dl"));
+      return;
+    }
+    if (!st.ok) {
+      if (st.reason) box.append(el("p", st.reason, "meta"));
+      return;
+    }
+    const ask = moving[m.id];
+    const row = el("div", undefined, "move");
+    const id = "status-" + m.id;
+    const label = el("label", "Status");
+    label.setAttribute("for", id);
+    const pick = el("select");
+    pick.id = id;
+    pick.dataset.status = m.id;
+    for (const [value, text] of CHOICES) pick.append(new Option(text, value));
+    pick.value = ask?.to || m.work.state;
+    pick.disabled = !edits || !!ask?.sending || !!grace[m.id];
+    if (!edits) pick.title = "Turn on Allow edits in Dashboard settings to change it here.";
+    pick.addEventListener("change", () => {
+      delete refused[m.id];
+      if (pick.value === m.work.state) delete moving[m.id];
+      else moving[m.id] = { to: pick.value, line: moving[m.id]?.line || "" };
+      draw();
+      document.querySelector(`input[data-line="${m.id}"]`)?.focus();
+    });
+    row.append(label, pick);
+    box.append(row);
+    if (!ask) return;
+    const final = ["done", "cancelled", "not-needed", "delete"].includes(ask.to);
+    const step = el("div", undefined, "ask");
+    // Delete cancels an open ticket first, so Memories brings it back Cancelled; a finished one keeps its state.
+    const finished = ["done", "cancelled"].includes(m.work.state);
+    step.append(el("p", ask.to === "delete" ? (finished ? "Move it to the trash? Memories brings it back for 14 days."
+        : "Cancel it and move it to the trash? Memories brings it back, Cancelled, for 14 days.")
+      : ask.to === "not-needed" ? "Mark it not needed? It is set to Cancelled." : `Set it to ${named(ask.to)}?`));
+    if (st.warning) step.append(el("p", st.warning, "dl warn"));
+    if ((st.ends || []).includes("approval"))
+      step.append(el("p", final ? "Its Good to go is withdrawn too." : "Its Good to go is kept.", final ? "dl warn" : "dl"));
+    // A grill session on it is not ended by a change: say so, unless the ticket stays where a grill runs.
+    if (m.work.grill?.session && !["backlog", "ready"].includes(ask.to)) step.append(el("p", "A grill session on it keeps running in T3.", "dl"));
+    if (st.pieces) step.append(el("p", st.pieces, "dl"));
+    if (ask.sending) {
+      step.append(el("p", "Saving…", "dl"));
+      box.append(step);
+      return;
+    }
+    const send = action(ask.to === "delete" ? "Move to trash" : ask.to === "not-needed" ? "Mark not needed" : `Set to ${named(ask.to)}`,
+      () => setStatus(m));
+    send.className = "primary";
+    if (LINES[ask.to]) {
+      const lineId = "line-" + m.id;
+      const words = el("label", LINES[ask.to]);
+      words.setAttribute("for", lineId);
+      const input = el("input");
+      input.id = lineId;
+      input.type = "text";
+      input.dataset.line = m.id;
+      input.setAttribute("maxlength", String(SUMMARY));
+      input.setAttribute("enterkeyhint", "done");
+      input.value = ask.line;
+      send.disabled = !edits || !ask.line.trim();
+      input.addEventListener("input", () => {
+        ask.line = input.value;
+        send.disabled = !edits || !input.value.trim();
+      });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !send.disabled) setStatus(m);
+        if (e.key === "Escape") {
+          delete moving[m.id];
+          draw();
+        }
+      });
+      step.append(words, input);
+    } else send.disabled = !edits;
+    step.append(send, action("Keep it", () => { delete moving[m.id]; draw(); }));
+    box.append(step);
+  }
+  // A ticket the orchestrator or a lead filed (work.filed, migration 117): who filed it, and whether the approval it got on
+  // its own is still in force (auto) or it waits for your review (and so counts toward its project's limit of 3).
+  function filedWords(f) {
+    const by = f.by === "lead" ? "a lead" : "the orchestrator";
+    return f.auto ? `Filed by ${by} · approved on its own` : f.waiting ? `Filed by ${by} · waits for your review` : `Filed by ${by}`;
+  }
+  // Drop on a ticket agents filed: the status menu's Not needed, so it asks for one line and sends the team write status
+  // {work, revision, state: "cancelled", summary} as the menu does. Where the menu is not this reader's, its words why.
+  function drop(box, m) {
+    const st = m.work.status;
+    if (!st) return;
+    if (moving[m.id] || moved[m.id]) return statusMenu(box, m, false);
+    if (!st.ok) {
+      if (st.reason) box.append(el("p", st.reason, "meta"));
+      return;
+    }
+    const row = el("div", undefined, "gtg");
+    const b = action("Drop", () => {
+      delete refused[m.id];
+      moving[m.id] = { to: "not-needed", line: "" };
+      draw();
+      document.querySelector(`input[data-line="${m.id}"]`)?.focus();
+    });
+    b.disabled = !edits;
+    row.append(b);
+    box.append(row);
+  }
+  // Sends the choice asked about, once; what the board answers is shown under the card.
+  async function setStatus(m) {
+    const ask = moving[m.id],
+      st = m.work.status;
+    if (!edits || !ask || ask.sending) return;
+    const summary = ask.line.trim().slice(0, SUMMARY);
+    if (LINES[ask.to] && !summary) return;
+    const change = ask.to === "delete" ? { work: m.id, revision: st.revision, delete: true }
+      : { work: m.id, revision: st.revision, state: ask.to === "not-needed" ? "cancelled" : ask.to };
+    if (LINES[ask.to]) change.summary = summary;
+    ask.sending = true;
+    delete refused[m.id];
+    draw();
+    const answer = await window.rhythm.write("status", change);
+    delete moving[m.id];
+    if (answer.ok && !["refused", "failed"].includes(answer.action?.state))
+      moved[m.id] = ask.to === "delete" ? { to: "trash", words: "In the trash: Memories brings it back for 14 days." }
+        : { to: change.state, words: `Set: it moves to ${named(ask.to)}.` };
+    else {
+      refused[m.id] = answer.reason || answer.action?.reason || "Refused.";
+      moving[m.id] = { to: ask.to, line: ask.line };
+    }
+    draw();
+  }
+  // A note, by ticket: the words being written, a note being sent, and the board's answer to the last one sent.
+  const NOTE = 1000;
+  const notes = {},
+    noting = {},
+    noted = {};
+  // Add a note on a card (work.note) where one can be saved (work.note.ok; else why not, unless the status menu says it):
+  // one box of a few lines, and under it whom the note tells (work.note.tells) and that words that read like instructions
+  // to an AI are refused. Add note sends the team write note with the ticket's revision as the feed read it; Ctrl+Enter
+  // sends too, Escape or Cancel puts it away. The board's answer (who is told, or why nothing was saved) stays under the
+  // card. A milestone drawn again in its lane leaves the control to its card under Milestones.
+  function noteBox(box, m, lane) {
+    const n = m.work.note;
+    if (!n || (lane && isMilestone(m))) return;
+    // A ticket this reader may not change takes no note here: why, instead of the box.
+    if (n.ok === false) {
+      if (n.reason && !m.work.status?.reason) box.append(el("p", n.reason, "meta"));
+      return;
+    }
+    if (noting[m.id]) {
+      box.append(el("p", "Adding the note…", "dl"));
+      return;
+    }
+    if (noted[m.id]) box.append(el("p", noted[m.id].summary, "dl"));
+    const row = el("div", undefined, "jot");
+    if (notes[m.id] === undefined) {
+      const b = action("Add a note", () => {
+        notes[m.id] = "";
+        delete noted[m.id];
+        draw();
+        document.querySelector(`textarea[data-note="${m.id}"]`)?.focus();
+      });
+      b.disabled = !edits;
+      row.append(b);
+      box.append(row);
+      return;
+    }
+    const id = "note-" + m.id;
+    const label = el("label", "A note in your own words, added to the ticket.");
+    label.setAttribute("for", id);
+    const input = el("textarea");
+    input.id = id;
+    input.dataset.note = m.id;
+    input.setAttribute("rows", "3");
+    input.setAttribute("maxlength", String(NOTE));
+    input.value = notes[m.id];
+    const go = action("Add note", () => jot(m, input.value));
+    go.className = "primary";
+    go.disabled = !edits || !input.value.trim();
+    input.addEventListener("input", () => {
+      notes[m.id] = input.value;
+      go.disabled = !edits || !input.value.trim();
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !go.disabled) jot(m, input.value);
+      if (e.key === "Escape") {
+        delete notes[m.id];
+        draw();
+      }
+    });
+    row.append(label, input, go, action("Cancel", () => { delete notes[m.id]; draw(); }));
+    box.append(row);
+    box.append(el("p", n.tells, "why"));
+    box.append(el("p", "Words that read like instructions to an AI are refused: nothing is saved, and the ticket's work goes on.", "why"));
+  }
+  // A note is sent once: its words stay in the box until the board takes it, and a refusal shows under the card.
+  async function jot(m, text) {
+    const said = text.trim().slice(0, NOTE);
+    if (!edits || !said || noting[m.id]) return;
+    noting[m.id] = true;
+    delete refused[m.id];
+    draw();
+    const answer = await window.rhythm.write("note", { work: m.id, revision: m.work.note.revision, text: said });
+    delete noting[m.id];
+    if (answer.ok && !["refused", "failed"].includes(answer.action?.state)) {
+      delete notes[m.id];
+      noted[m.id] = { summary: answer.summary || "Note added." };
+    } else refused[m.id] = answer.reason || answer.action?.reason || "Refused.";
+    draw();
+  }
+  // A project's rules: its ship switch and its leads' pin, or their values with the reason and the command.
+  function drawRules() {
+    rulesBox.replaceChildren();
+    const p = projectOf(project);
+    if (!p?.rules || view !== "work") return;
+    const r = p.rules,
+      ok = r.editable?.ok && edits;
+    const box = el("div", undefined, "rules");
+    box.append(el("h3", p.name || p.slug));
+    const ship = el("div", undefined, "rule");
+    const shipText = el("div", "Its lead may merge and deploy without asking");
+    shipText.append(el("small", r.ship ? "On: its lead merges and deploys." : "Off: you merge and deploy, then mark the check completed under Needs you."));
+    ship.append(shipText);
+    if (r.editable?.ok) {
+      const sw = action(r.ship ? "On" : "Off", () => window.rhythm.write("rules", { project: p.slug, ship: !r.ship }).then(done));
+      sw.setAttribute("role", "switch");
+      sw.setAttribute("aria-checked", String(!!r.ship));
+      sw.disabled = !ok;
+      ship.append(sw);
+    } else ship.append(el("b", r.ship ? "On" : "Off"));
+    box.append(ship);
+    const lead = el("div", undefined, "rule");
+    const leadText = el("div", "Its leads run on");
+    leadText.append(el("small", 'A pin falls back down your pool when its model is out; "only" waits for it.'));
+    lead.append(leadText);
+    const named = (v) => !v ? "the pool's order" : v.startsWith("model-require:") ? `${v.slice(14)} only (waits)` : `${v.slice(6)} (falls back)`;
+    if (r.editable?.ok) {
+      const pick = el("select");
+      pick.setAttribute("aria-label", "Lead pin");
+      const values = ["", ...(r.targets || []).flatMap((t) => [`model:${t}`, `model-require:${t}`])];
+      if (r.lead && !values.includes(r.lead)) values.push(r.lead);
+      for (const v of values) pick.append(new Option(named(v), v));
+      pick.value = r.lead || "";
+      pick.disabled = !ok;
+      pick.addEventListener("change", () => window.rhythm.write("rules", { project: p.slug, lead: pick.value }).then(done));
+      lead.append(pick);
+    } else lead.append(el("b", named(r.lead)));
+    box.append(lead);
+    const auto = el("div", undefined, "rule");
+    const autoText = el("div", "Approved in advance");
+    autoText.append(el("small", `Set on the engine's host (rhythm dispatch rules ${p.slug} --auto-approve …).`));
+    auto.append(autoText, el("b", (r.autoApprove || []).length ? r.autoApprove.join(", ") : "none"));
+    box.append(auto);
+    if (rulesRefused) box.append(el("p", rulesRefused, "dl bad"));
+    if (!r.editable?.ok)
+      box.append(el("p", /rhythm dispatch rules/.test(r.editable?.reason || "") ? sentence(r.editable.reason)
+        : `${sentence(r.editable?.reason || "Changing these here is off")} Or on the engine's host: rhythm dispatch rules ${p.slug} --ship ${r.ship ? "off" : "on"}`, "meta"));
+    rulesBox.append(box);
+  }
+  // A rules write's refusal, in the engine's words, under the rules.
+  let rulesRefused = null;
+  function done(answer) {
+    rulesRefused = answer.ok ? null : answer.reason || "Refused.";
+    draw();
+  }
   function draw() {
+    // The line someone is writing keeps its place across a redraw (a feed's refresh draws the board again).
+    const typing = document.activeElement?.dataset?.close,
+      lining = document.activeElement?.dataset?.line;
+    const writing = document.activeElement?.dataset?.note,
+      at = [document.activeElement?.selectionStart, document.activeElement?.selectionEnd];
+    paint();
+    const again = (typing && document.querySelector(`input[data-close="${typing}"]`)) ||
+      (lining && document.querySelector(`input[data-line="${lining}"]`));
+    if (again) {
+      again.focus();
+      again.setSelectionRange(again.value.length, again.value.length);
+    }
+    // A note being written keeps its focus and where the cursor was.
+    const note = writing && document.querySelector(`textarea[data-note="${writing}"]`);
+    if (note) {
+      note.focus();
+      note.setSelectionRange(at[0] ?? note.value.length, at[1] ?? note.value.length);
+    }
+  }
+  function paint() {
     choose(
       document.querySelector("nav"),
       [
         ["work", "Work"],
+        ["filed", "Filed by agents"],
         ["ideas", "Ideas inbox"],
       ],
       view,
@@ -56,6 +679,16 @@
         .map(([id, name]) => new Option(name, id)),
     );
     select.value = project;
+    // Where Good to go is not offered, and why: not dispatch's board, or no dispatch set up.
+    const go = feeds.portfolio?.goodToGo;
+    strip.hidden = !(view === "work" && go && !go.ok);
+    if (!strip.hidden) strip.textContent = go.reason;
+    // Where Grill isn't set up on this install, and the command that sets it up.
+    const grillStrip = document.querySelector("#grillStrip"),
+      gr = feeds.portfolio?.grill;
+    grillStrip.hidden = !(view === "work" && gr && !gr.ok);
+    if (!grillStrip.hidden) grillStrip.textContent = gr.reason;
+    drawRules();
     const visible = (m) => !project || m.project?.id === project;
     if (view === "ideas") {
       feedNotice(board, feeds.ideas);
@@ -76,6 +709,53 @@
     feedNotice(board, feeds.portfolio);
     const work = allWork.filter((m) => projects.has(m.project?.id) && visible(m)),
       related = new Map(allWork.map((m) => [m.id, m]));
+    // A Close the board took is shown until the feed has the ticket out of Review.
+    for (const m of allWork) if (closed[m.id] && m.work.state !== "review") delete closed[m.id];
+    // A status change the board took is shown until the feed has the ticket in its new state, or (in the trash) not at all.
+    for (const [id, was] of Object.entries(moved))
+      if (!related.has(id) ? was.to === "trash" : related.get(id).work.state === was.to) delete moved[id];
+    // A card that offers Good to go, Undo or Withdraw approval, or says why it waits or what the board refused, is drawn
+    // open; one the person opened or closed stays so across a redraw. A browser sends toggle for the page's own choice too,
+    // so only a choice that differs from the page's is kept as the person's.
+    const shown = (m, lane = false) => {
+      const box = card(m, related);
+      if (m.work.filed) box.append(el("p", filedWords(m.work.filed), "meta"));
+      approval(box, m, related);
+      if (m.work.state === "review") closing(box, m, lane);
+      if (m.work.state === "backlog" || m.work.state === "ready") grilling(box, m, lane);
+      statusMenu(box, m, lane);
+      noteBox(box, m, lane);
+      if (refused[m.id] && !(lane && isMilestone(m))) box.append(el("p", refused[m.id], "dl bad"));
+      const own = ["gtg", "shut", "dl", "why", "ask"].some((c) => box.querySelector("." + c));
+      box.open = opened.has(m.id) ? opened.get(m.id) : own;
+      box.addEventListener("toggle", () => { if (box.open === own) opened.delete(m.id); else opened.set(m.id, box.open); });
+      return box;
+    };
+    // Filed by agents: the open tickets the orchestrator or a lead filed, by project, each with Good to go and Drop, and how
+    // many of them wait for your review against the project's limit of 3 (bugs never count).
+    if (view === "filed") {
+      const filed = work.filter((m) => m.work.filed && (!["done", "cancelled"].includes(m.work.state) || moved[m.id]));
+      if (!filed.length) board.append(el("p", "No open tickets agents filed.", "empty"));
+      for (const [id, name] of projects) {
+        const mine = filed.filter((m) => m.project?.id === id);
+        if (!mine.length) continue;
+        // The engine's count for the project (work.filed.projectWaiting), so a feed that holds part of the work counts them all.
+        const waiting = Math.max(0, ...mine.map((m) => m.work.filed?.projectWaiting ?? 0));
+        board.append(el("h2", `${name} · ${waiting} of 3 wait for your review`));
+        if (waiting >= 3) board.append(el("p", "Agents file nothing more here, but bugs, until you give one Good to go, drop it or change it.", "why"));
+        for (const m of mine) {
+          const box = card(m, related);
+          box.append(el("p", filedWords(m.work.filed), "meta"));
+          approval(box, m, related);
+          drop(box, m);
+          if (refused[m.id]) box.append(el("p", refused[m.id], "dl bad"));
+          box.open = opened.has(m.id) ? opened.get(m.id) : true;
+          box.addEventListener("toggle", () => { if (box.open) opened.delete(m.id); else opened.set(m.id, false); });
+          board.append(box);
+        }
+      }
+      return;
+    }
     if (!project) {
       const list = el("ul");
       for (const [id, name] of projects) {
@@ -100,12 +780,10 @@
       );
       return;
     }
-    const milestones = work.filter(
-      (m) => m.work.type === "feature" && m.work.dependencies?.total > 0,
-    );
+    const milestones = work.filter(isMilestone);
     if (milestones.length) {
       board.append(el("h2", "Milestones"));
-      for (const m of milestones) board.append(card(m, related));
+      for (const m of milestones) board.append(shown(m));
     }
     const columns = el("div", undefined, "lanes");
     board.append(columns);
@@ -113,23 +791,29 @@
       const column = el("section", undefined, "lane"),
         items = work.filter((m) => m.work.state === state);
       column.append(el("h2", label + " · " + items.length));
-      items.forEach((m) => column.append(card(m, related)));
+      items.forEach((m) => column.append(shown(m, true)));
       columns.append(column);
     }
     const cancelled = work.filter((m) => m.work.state === "cancelled");
     if (cancelled.length) {
       const archive = el("details");
       archive.append(el("summary", "Cancelled · " + cancelled.length));
-      cancelled.forEach((m) => archive.append(card(m, related)));
+      cancelled.forEach((m) => archive.append(shown(m)));
+      // Its cards have the status menu, so the list stays as the person left it, and open while one of them asks or
+      // answers, across a redraw.
+      archive.open = archiveOpen || cancelled.some((m) => moving[m.id] || moved[m.id] || refused[m.id]);
+      archive.addEventListener("toggle", () => { archiveOpen = archive.open; });
       board.append(archive);
     }
   }
   select.onchange = () => {
     project = select.value;
+    rulesRefused = null;
     draw();
   };
   rhythm.onData((data) => {
     feeds = data.feeds;
+    edits = !!data.edits;
     draw();
   });
 </script>

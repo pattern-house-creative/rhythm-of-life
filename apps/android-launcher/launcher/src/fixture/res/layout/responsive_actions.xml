@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="horizontal" android:gravity="center" android:background="#263040">
+    <TextView android:id="@+id/type_action" style="@style/FixtureWidgetAction" android:text="Type" />
+    <TextView android:id="@+id/voice_action" style="@style/FixtureWidgetAction" android:text="Voice" />
+    <TextView android:id="@+id/camera_action" style="@style/FixtureWidgetAction" android:text="Camera" />
+    <TextView android:id="@+id/files_action" style="@style/FixtureWidgetAction" android:text="Files" />
+</LinearLayout>

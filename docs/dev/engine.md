@@ -438,9 +438,15 @@ restored database gets it again):
 - **EXECUTE** on every function; no `CREATE` on the schema and no temporary tables.
 
 A migration that adds a memory table lists it in `checked_tables()`; a database test fails for a table named like one
-that isn't. These limits hold only when the engine has a login of its own: one that is the owner (allowed above) passes
-every check. `EngineLoginTests` checks the grant table by table and the guards; `MemoryRestoreTests` checks them again
-after a backup is restored.
+that isn't. A row lock (`FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`) needs UPDATE rights as well, so
+the login takes none on those tables itself: a memory row is locked inside a checked function, as 102's and 106's lock
+the tickets they change and 115's `work_grill_hold` locks the ticket Grill it records a grill on, and a token for a
+collection reader reads its collection without locking it. These limits hold only when the engine has a login of its
+own: one that is the owner (allowed above) passes every check, which is how every other database test runs.
+`EngineLoginTests` checks the grant table by table and the guards, scans `engine/src` for a row lock on a table
+`checked_tables()` lists, and makes a collection reader's token as that login; the three ticket controls on Projects run
+end to end as it (`Grill_StatusAndNote_WorkUnderTheEnginesOwnLogin`); `MemoryRestoreTests` checks the grants again after a
+backup is restored.
 
 ## Roles and tools
 
@@ -496,7 +502,9 @@ after a backup is restored.
 - `app`: `app_graph`, `app_insights`, `app_insight_feedback`, `app_dashboards`, `app_request_refresh`, `app_screens`,
   `app_status` (the engine's version and each model's state, as `/health` gives them, for the Sources view),
   `app_sync` (Sync now in the Sources view: the adapters on the scheduler's clock, and one batch now of one of them,
-  `SyncRequests`, below), `app_latest_glucose` / `app_recent_glucose` while any glucose data exists, and `app_upload_document` while the
+  `SyncRequests`, below), `app_connectors` while the connector host is on (Settings → Connections: every connector
+  and connection with health apart from data age, and a person's changes to an installed provider's connections,
+  `Connectors/AppConnectors.cs`, [connectors.md](connectors.md)), `app_latest_glucose` / `app_recent_glucose` while any glucose data exists, and `app_upload_document` while the
   documents adapter is on (an app call whose body may exceed 32 KiB: up to 7 MiB), `app_memories` only while
   `memory.tools` is on (the app's Memories view, `Mcp/AppMemories.cs`: the memory store's reads and writes as the app, channel
   `app` fixed in its handler, a body of up to 288 KiB for a memory's whole text; the review queue, a release of several

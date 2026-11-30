@@ -23,7 +23,7 @@ class InteractiveDrawerTest {
     private fun open(){rule.onNodeWithTag("swipe-search").performClick();rule.onNodeWithTag("search-input").assertIsDisplayed()}
     private fun root()=rule.onNodeWithTag("launcher-root")
     @Test fun openingTracksFingerBeforeReleaseReversesAndCancellationRollsBack(){
-        val start=rule.onNodeWithTag("swipe-search").fetchSemanticsNode().boundsInRoot.center
+        val start=rule.onNodeWithTag("home-grid").fetchSemanticsNode().boundsInRoot.center
         rule.mainClock.autoAdvance=false
         root().performTouchInput{down(start);moveTo(start+Offset(0f,-140f),40)}
         rule.mainClock.advanceTimeBy(32)
@@ -78,7 +78,7 @@ class InteractiveDrawerTest {
         rule.onNodeWithTag("search-input").assertDoesNotExist()
     }
     @Test fun lifecycleAndHomeCancelPartialGestureWithoutSavingOrLeavingStaleInput(){
-        val start=rule.onNodeWithTag("swipe-search").fetchSemanticsNode().boundsInRoot.center
+        val start=rule.onNodeWithTag("home-dock").fetchSemanticsNode().boundsInRoot.center
         root().performTouchInput{down(start);moveTo(start+Offset(0f,-180f),60)}
         rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)

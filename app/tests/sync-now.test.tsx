@@ -15,7 +15,8 @@ import {
 } from "../src/sync";
 import type { AdapterSync, SyncAnswer, SyncList } from "../src/sync";
 import { SyncNow } from "../src/SyncNow";
-import { Details } from "../src/Details";
+import { Settings } from "../src/Settings";
+import { settingsProps } from "./settings";
 import { demoAdapter } from "../src/demo";
 import { setInstance, demoInstance } from "../src/instance";
 import { called, rpc, withEngine } from "./engine";
@@ -403,17 +404,8 @@ it("says why a request was refused, and when Sync now can't be offered", async (
 
 it("shows Sync now only in a live install's Sources & settings", async () => {
   const data = await demoAdapter.load();
-  const props = {
-    view: "sources" as const,
-    data,
-    state: "ready" as const,
-    setState: vi.fn(),
-    paused: false,
-    setPaused: vi.fn(),
-    close: vi.fn(),
-    selectNode: vi.fn(),
-  };
-  const { unmount } = render(<Details {...props} />);
+  const props = settingsProps(data, "sources");
+  const { unmount } = render(<Settings {...props} />);
   expect(screen.queryByRole("region", { name: "Sync now" })).toBeNull();
   unmount();
   // Live: the panel reads /api/sync when it opens; pressing posts the adapter's name.
@@ -438,7 +430,7 @@ it("shows Sync now only in a live install's Sources & settings", async () => {
       );
     throw new Error("Unexpected request");
   });
-  render(<Details {...props} />);
+  render(<Settings {...props} />);
   const panel = await screen.findByRole("region", { name: "Sync now" });
   fireEvent.click(
     await within(panel).findByRole("button", { name: "Sync CSV files now" }),

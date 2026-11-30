@@ -6,7 +6,8 @@ import { GET, OPTIONS, POST } from "../api/sources";
 import { rpc, withEngine } from "./engine";
 
 // SB-X-04: the hosted recipe (deploy/vercel/) deploys each app/api/*.ts as one Vercel Function, and
-// Vercel Hobby takes at most twelve in a deployment. /api/status and /api/sync share one,
+// Vercel Hobby takes at most twelve in a deployment. /api/status, /api/sync, /api/memories and
+// /api/connections share one,
 // app/api/sources.ts, through vercel.json's rewrites; a new route folds into a function in the
 // same way rather than adding one.
 afterEach(() => {
@@ -57,7 +58,7 @@ const read = async (answer: Promise<Response> | Response) => {
   return { status: response.status, body: await response.json() };
 };
 
-it("answers /api/status, /api/sync and /api/memories through the rewrite as their own routes do", async () => {
+it("answers /api/status, /api/sync, /api/memories and /api/connections through the rewrite as their own routes do", async () => {
   // Demo mode first, then a live engine; each path's answer is the same by either way in.
   const pairs: [string, string, RequestInit?][] = [
     ["/api/status", "/api/sources?route=status"],
@@ -81,6 +82,20 @@ it("answers /api/status, /api/sync and /api/memories through the rewrite as thei
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ op: "list" }),
+      },
+    ],
+    // Connections in Sources & settings: the list and one change, folded into the same function.
+    ["/api/connections", "/api/sources?route=connections"],
+    [
+      "/api/connections",
+      "/api/sources?route=connections",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          op: "check",
+          connection: "00000000-0000-4000-8000-0000000000c1",
+        }),
       },
     ],
   ];

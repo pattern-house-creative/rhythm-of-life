@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "item": "6d3c2a10-0000-4000-8000-00000000a063",
+  "project": "allotment",
+  "scope": "work item",
+  "grant": "6d3c2a10-0000-4000-8000-00000000f001",
+  "in_force": true,
+  "withdrawn": false,
+  "source": "projects",
+  "at": "2026-11-08T10:00:00Z",
+  "lead": "thread-demo-allotment-lead",
+  "dispatched": "working",
+  "notice": "DEMO notice"
+}

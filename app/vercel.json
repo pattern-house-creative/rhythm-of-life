@@ -4,12 +4,21 @@
   "buildCommand": "npm run verify",
   "outputDirectory": "dist",
   "functions": {
-    "api/screens.ts": { "maxDuration": 60, "supportsCancellation": true }
+    "api/screens.ts": { "maxDuration": 60, "supportsCancellation": true },
+    "api/sources.ts": { "maxDuration": 60 }
   },
   "rewrites": [
+    { "source": "/api/watch/glucose-now", "destination": "/api/sources?route=watch/glucose-now" },
+    { "source": "/api/watch/training", "destination": "/api/sources?route=watch/training" },
+    { "source": "/api/watch/daily", "destination": "/api/sources?route=watch/daily" },
+    { "source": "/api/watch/glucose", "destination": "/api/sources?route=watch/glucose" },
     { "source": "/api/status", "destination": "/api/sources?route=status" },
     { "source": "/api/sync", "destination": "/api/sources?route=sync" },
-    { "source": "/api/memories", "destination": "/api/sources?route=memories" }
+    { "source": "/api/memories", "destination": "/api/sources?route=memories" },
+    {
+      "source": "/api/connections",
+      "destination": "/api/sources?route=connections"
+    }
   ],
   "headers": [
     {

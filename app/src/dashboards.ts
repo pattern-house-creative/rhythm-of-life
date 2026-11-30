@@ -44,10 +44,23 @@ export type DashboardCards = Partial<Record<Corner, string>> & {
 // again (migration 032): what a screen's Undo puts back where the corner had no own choice.
 export const followHousehold = "00000000-0000-0000-0000-000000000000";
 // What a version may write, declared when it is saved: an engine log, cells
-// in a Google Sheet, or a Google Doc's section, table cell or end.
+// in a Google Sheet, a Google Doc's section, table cell or end, or an installed
+// connector provider's typed action on one of its stars (docs/dev/connectors.md;
+// the page's change is the action's inputs as strings, and the revision it read
+// when the action takes one), or one verb a person may use on an agent session
+// (docs/dev/agent-sessions.md: a message, an interrupt, a launch, a model, an archive and its Undo, a fresh start), or one
+// of Agent Team's own writes: a decision's
+// answer, dispatch's pause and resume, a hand-off, the model pool, a usage limit, a project's rules,
+// Projects' close of a ticket in Review, a person's own status change or delete of a ticket, a note on a ticket, or a
+// grill of a ticket no agent works (docs/dev/agent-team.md).
+export type DashboardWriteKind = "log" | "sheet" | "doc" | "action" | "session" | "team";
+export type SessionVerb = "steer" | "interrupt" | "launch" | "resume" | "release" | "model" | "archive" | "fresh";
+export const sessionVerbs: readonly SessionVerb[] = ["steer", "interrupt", "launch", "resume", "release", "model", "archive", "fresh"];
+export type TeamVerb = "answer" | "dispatch" | "handoff" | "pool" | "limit" | "rules" | "close" | "status" | "note" | "grill";
+export const teamVerbs: readonly TeamVerb[] = ["answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill"];
 export interface DashboardWrite {
   name: string;
-  kind: "log" | "sheet" | "doc";
+  kind: DashboardWriteKind;
   log?: string;
   subject?: string;
   star?: string;
@@ -56,7 +69,22 @@ export interface DashboardWrite {
   section?: string;
   table?: number;
   append?: boolean;
+  action?: string;
+  verb?: SessionVerb | TeamVerb;
 }
+const writeKinds: readonly DashboardWriteKind[] = [
+  "log",
+  "sheet",
+  "doc",
+  "action",
+  "session",
+  "team",
+];
+const writeKind = (v: unknown): v is DashboardWriteKind =>
+  writeKinds.includes(v as DashboardWriteKind);
+// A provider's action, such as card.rename.
+const actionName = (v: unknown): v is string =>
+  typeof v === "string" && /^[a-z][a-z0-9.-]{0,63}$/.test(v);
 // How a version is arranged (docs/dev/screens.md 10.7): its layout, null for
 // the page alone (never arranged, or a layout this app can't draw, which then
 // isn't read whole either); whether it was read whole, which is when the app
@@ -96,11 +124,12 @@ export interface DashboardSummary extends DashboardArrangement {
   versions: DashboardVersionNote[];
   writes: DashboardWrite[];
   // Someone in the household allowed edits for exactly this version's writes.
+  test?: boolean;
   editsAllowed: boolean;
   corners: Corner[];
 }
 export type FeedKind =
-  "data" | "contents" | "links" | "log" | "memories" | "projects";
+  "data" | "contents" | "links" | "log" | "memories" | "projects" | "sessions" | "team";
 export interface DashboardFeed {
   name: string;
   kind: FeedKind;
@@ -151,8 +180,18 @@ export interface DashboardWriteRecord {
   writtenAt: string;
   undoneAt: string | null;
 }
+// A session action's outcome as far as it is known when the engine answered: requested, queued, confirmed, refused,
+// failed or unknown, with T3's code and Rhythm's reason (docs/dev/agent-sessions.md).
+export interface SessionActionOutcome {
+  id: string;
+  verb: SessionVerb | TeamVerb;
+  state: "requested" | "queued" | "confirmed" | "refused" | "failed" | "unknown" | "unchanged";
+  code: string | null;
+  reason: string | null;
+}
 export type DashboardWriteAnswer =
-  { ok: true; write: DashboardWriteRecord } | { ok: false; reason: string };
+  | { ok: true; write: DashboardWriteRecord; action?: SessionActionOutcome }
+  | { ok: false; reason: string };
 
 const uuid = (v: unknown): v is string =>
   typeof v === "string" &&
@@ -172,6 +211,8 @@ const kinds: FeedKind[] = [
   "log",
   "memories",
   "projects",
+  "sessions",
+  "team",
 ];
 const logName = (v: unknown): v is string =>
   typeof v === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(v);
@@ -270,6 +311,7 @@ export function cleanSummary(v: unknown): DashboardSummary | null {
   if (
     !writes ||
     !shown ||
+    (v.test !== undefined && typeof v.test !== "boolean") ||
     !(v.editsAllowed === undefined || typeof v.editsAllowed === "boolean")
   )
     return null;
@@ -288,6 +330,7 @@ export function cleanSummary(v: unknown): DashboardSummary | null {
     updatedAt: v.updatedAt,
     versions: versions as DashboardVersionNote[],
     writes,
+    ...(typeof v.test === "boolean" ? { test: v.test } : {}),
     editsAllowed: v.editsAllowed === true && writes.length > 0,
     corners: shown,
     ...cleanArrangement(v, v.id.toLowerCase()),
@@ -306,12 +349,7 @@ function cleanStarRefs(value: unknown): DashboardStarRef[] | null {
 function cleanWrites(value: unknown): DashboardWrite[] | null {
   if (!Array.isArray(value) || value.length > 12) return null;
   const writes = value.map((w): DashboardWrite | null => {
-    if (
-      !object(w) ||
-      !feedName(w.name) ||
-      (w.kind !== "log" && w.kind !== "sheet" && w.kind !== "doc")
-    )
-      return null;
+    if (!object(w) || !feedName(w.name) || !writeKind(w.kind)) return null;
     if (w.kind === "log")
       return logName(w.log) && subject(w.subject)
         ? {
@@ -321,7 +359,17 @@ function cleanWrites(value: unknown): DashboardWrite[] | null {
             subject: w.subject as string,
           }
         : null;
+    // A session write names its verb, nothing else: it acts on the session the change names.
+    if (w.kind === "session")
+      return sessionVerbs.includes(w.verb as SessionVerb) ? { name: w.name, kind: "session", verb: w.verb as SessionVerb } : null;
+    if (w.kind === "team")
+      return teamVerbs.includes(w.verb as TeamVerb) ? { name: w.name, kind: "team", verb: w.verb as TeamVerb } : null;
     if (!text(w.star, 1000, 1)) return null;
+    // An action write names its star and the provider's action, nothing else.
+    if (w.kind === "action")
+      return actionName(w.action)
+        ? { name: w.name, kind: "action", star: w.star, action: w.action }
+        : null;
     return {
       name: w.name,
       kind: w.kind,
@@ -385,6 +433,7 @@ function cleanFeed(v: unknown): DashboardFeed | null {
         }
       : null;
   if (v.kind === "projects") return { name: v.name, kind: "projects" };
+  if (v.kind === "sessions" || v.kind === "team") return v.star === undefined ? { name: v.name, kind: v.kind } : null;
   if (v.kind === "memories")
     return v.star === undefined &&
       (v.where === undefined || object(v.where)) &&
@@ -453,7 +502,7 @@ export function cleanDashboardData(value: unknown): DashboardData | null {
       (f.status !== "ok" && f.status !== "unavailable") ||
       (f.kind === "log"
         ? f.star !== undefined || !logName(f.log)
-        : f.kind === "memories" || f.kind === "projects"
+        : f.kind === "memories" || f.kind === "projects" || f.kind === "sessions" || f.kind === "team"
           ? f.star !== undefined
           : !object(f.star) ||
             !text(f.star.graphId, 1000, 1) ||
@@ -612,7 +661,7 @@ export function cleanWriteAnswer(value: unknown): DashboardWriteAnswer | null {
     !uuid(w.dashboard) ||
     !count(w.version) ||
     !feedName(w.name) ||
-    (w.kind !== "log" && w.kind !== "sheet" && w.kind !== "doc") ||
+    !writeKind(w.kind) ||
     !text(w.summary, 300, 1) ||
     !time(w.writtenAt) ||
     !(w.undoneAt === null || time(w.undoneAt))
@@ -630,7 +679,25 @@ export function cleanWriteAnswer(value: unknown): DashboardWriteAnswer | null {
       writtenAt: w.writtenAt,
       undoneAt: w.undoneAt,
     },
+    ...((w.kind === "session" || w.kind === "team") && cleanSessionOutcome(w.action) ? { action: cleanSessionOutcome(w.action)! } : {}),
   };
+}
+const sessionStates = ["requested", "queued", "confirmed", "refused", "failed", "unknown", "unchanged"] as const;
+function cleanSessionOutcome(v: unknown): SessionActionOutcome | null {
+  return object(v) &&
+    text(v.id, 36, 1) &&
+    (sessionVerbs.includes(v.verb as SessionVerb) || teamVerbs.includes(v.verb as TeamVerb)) &&
+    sessionStates.includes(v.state as (typeof sessionStates)[number]) &&
+    (v.code === null || v.code === undefined || (typeof v.code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(v.code))) &&
+    (v.reason === null || v.reason === undefined || text(v.reason, 300))
+    ? {
+        id: v.id,
+        verb: v.verb as SessionVerb | TeamVerb,
+        state: v.state as SessionActionOutcome["state"],
+        code: (v.code as string | null | undefined) ?? null,
+        reason: (v.reason as string | null | undefined) ?? null,
+      }
+    : null;
 }
 
 // A dashboard on the sky: its own star, linked to every star it reads that is
@@ -649,7 +716,65 @@ export const isDashboardStar = (n: GraphNode) =>
   n.resource.identity.account === "dashboard";
 export const dashboardOf = (n: GraphNode) =>
   isDashboardStar(n) ? n.resource.identity.externalId : null;
+// The dashboard a star id names, whether or not that star is on the map now.
+export const dashboardIdOf = (id: string) =>
+  isDashboardId(id) ? id.slice(dashboardStarId("").length) : null;
+// Where a mark on a dashboard's page leads (the page's `openStar`). A saved
+// dashboard's star leads to that dashboard itself: a dashboard that names stars
+// is on the sky only beside one of them, so its star is often not on the map,
+// and a page that points at a dashboard wants the dashboard, not its star. Any
+// other star leads to its place on the map, when it is there. Nothing else
+// leads anywhere.
+export const markLeadsTo = (
+  id: string,
+  saved: (dashboard: string) => boolean,
+  onMap: (star: string) => boolean,
+): { dashboard: string } | { star: string } | null => {
+  const dashboard = dashboardIdOf(id);
+  if (dashboard !== null) return saved(dashboard) ? { dashboard } : null;
+  return onMap(id) ? { star: id } : null;
+};
 export const drawsOn = (e: GraphEdge) => e.type === "draws_on";
+
+// A saved dashboard's own star, as the sky draws it: the same star whether it
+// joins the sky beside what it reads (withDashboards) or a search finds it off
+// the sky (Explorer.tsx), so opening it there opens the same reader.
+export function dashboardStar(
+  d: DashboardSummary,
+  demo = false,
+  retrieved = new Date().toISOString(),
+): GraphNode {
+  const provider = catalogProvider();
+  return {
+    id: dashboardStarId(d.id),
+    title: d.title,
+    type: "record",
+    overview: d.description || d.note,
+    provenance: {
+      sourceId: provider,
+      recordId: d.id,
+      observedAt: d.updatedAt,
+      demo,
+    },
+    resource: {
+      identity: {
+        provider,
+        account: "dashboard",
+        externalId: d.id,
+      },
+      canonicalUrl: null,
+      sourceUrl: null,
+      sourceModifiedAt: d.savedAt,
+      retrievedAt: retrieved,
+      revision: `version ${d.version}`,
+      owner: "household",
+      access: { scope: "shared", canRead: true, canOpen: false },
+      availability: "available",
+      content: null,
+      representation: "original",
+    },
+  };
+}
 
 export function withDashboards(
   page: GraphPage,
@@ -672,44 +797,13 @@ export function withDashboards(
     const beside = (named ? d.stars : (d.projects ?? [])).filter((s) =>
       known.has(s.graphId),
     );
-    // A dashboard that names stars joins the sky beside what it reads, so not
-    // before (or after) any of its stars is on the map. One that names none
-    // waits only for the map, so it never shows alone while the sky loads. One
-    // a screen was asked to open (`kept`) joins whatever is on the map.
-    if (
-      d.id !== kept &&
-      (named ? beside.length === 0 : page.nodes.length === 0)
-    )
-      continue;
-    nodes.push({
-      id,
-      title: d.title,
-      type: "record",
-      overview: d.description || d.note,
-      provenance: {
-        sourceId: provider,
-        recordId: d.id,
-        observedAt: d.updatedAt,
-        demo,
-      },
-      resource: {
-        identity: {
-          provider,
-          account: "dashboard",
-          externalId: d.id,
-        },
-        canonicalUrl: null,
-        sourceUrl: null,
-        sourceModifiedAt: d.savedAt,
-        retrievedAt: retrieved,
-        revision: `version ${d.version}`,
-        owner: "household",
-        access: { scope: "shared", canRead: true, canOpen: false },
-        availability: "available",
-        content: null,
-        representation: "original",
-      },
-    });
+    // A dashboard joins the sky beside the stars it reads that are on the map,
+    // and on its own when none is (docs/dev/sky-selection.md, P3): the map's
+    // overview may leave them all out. It waits only for the map, so it never
+    // shows alone while the sky loads. One a screen was asked to open (`kept`)
+    // joins whatever is on the map.
+    if (d.id !== kept && page.nodes.length === 0) continue;
+    nodes.push(dashboardStar(d, demo, retrieved));
     for (const star of beside) {
       edges.push({
         id: `dashboard:${d.id}:${star.graphId}`,
@@ -743,4 +837,15 @@ export function withDashboards(
     nodes: [...page.nodes, ...nodes],
     edges: [...page.edges, ...edges],
   };
+}
+
+// Whether `url` is a session link the delivered data's sessions feeds hold.
+export function sessionLink(data: DashboardData | null | undefined, url: string) {
+  if (!data || url.length > 2000 || !url.startsWith("https://")) return false;
+  return Object.values(data.feeds).some(
+    (f) =>
+      f.kind === "sessions" &&
+      Array.isArray(f.sessions) &&
+      f.sessions.some((s: unknown) => typeof s === "object" && s !== null && (s as { link?: unknown }).link === url),
+  );
 }

@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "POST /work-hook, the question",
+  "description": "What a work hook on a person's computer asks with a work-hook token (contracts/README.md section 7): one project's open lane on one branch, and one session's own claims by the tag its label carries. Exactly these members; at most 4 KiB.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "project",
+    "session"
+  ],
+  "properties": {
+    "project": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+      "description": "The slug of the project the session's folder is mapped to."
+    },
+    "session": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}$",
+      "description": "The session's tag: the first 8 hex characters of sha256(\"<agent>:<session id>\"). The session id never leaves the computer."
+    },
+    "branch": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\s\\u0000-\\u001f\\u007f]+$",
+      "description": "The branch the session's checkout is on, or null when it could not be read: then no lane is answered."
+    }
+  }
+}

@@ -226,7 +226,9 @@ export interface GraphSession {
   ) => Promise<DailyInsight>;
   // Saved dashboards (each one's latest version, without its page), one
   // version with its page, and what a version's feeds hold now, read when the
-  // dashboard is open and never kept.
+  // dashboard is open and never kept; `preview` asks for a launcher card's
+  // size (the same shapes, fewer rows), which the demo and an older engine
+  // answer in full.
   dashboards?: (signal?: AbortSignal) => Promise<DashboardSummary[]>;
   dashboard?: (
     id: string,
@@ -237,6 +239,7 @@ export interface GraphSession {
     id: string,
     version?: number,
     signal?: AbortSignal,
+    preview?: boolean,
   ) => Promise<DashboardData | null>;
   // A page's declared write, once edits are allowed, and its undo; both
   // answer what changed, or why nothing did.
@@ -271,6 +274,11 @@ export interface GraphSession {
     cursor?: string | null,
     signal?: AbortSignal,
   ) => Promise<DashboardMap | null>;
+  dashboardSetTest?: (
+    id: string,
+    test: boolean,
+    signal?: AbortSignal,
+  ) => Promise<boolean>;
   // Turns edits on or off for exactly that version's writes; answers whether
   // they are on.
   dashboardAllowEdits?: (

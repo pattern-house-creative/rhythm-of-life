@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 import "./index.css";
+import { captureReturn, forgetSignIn } from "./t3Return";
 import Start from "./Start.tsx";
 import { startPage } from "./startPage.ts";
 import { instance, keepReading, loadInstance } from "./instance.ts";
@@ -14,6 +15,8 @@ window.addEventListener("beforeinstallprompt", (event) => {
 // A page the Memories view's bookmark sent (bookmarklet.ts): read from the address and taken out of it first. Its tab
 // shows the page for saving instead of the sky, and is not reloaded into a new build, which would lose what came; when
 // the engine doesn't serve the Memories view (memory.tools off) it draws the app as any tab does, kept up to date again.
+captureReturn();
+window.addEventListener("observatory-access-lost", forgetSignIn);
 const { captured, plain } = startPage(registerSW);
 let saving = Boolean(captured);
 

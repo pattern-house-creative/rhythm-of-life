@@ -18,10 +18,12 @@ namespace Knowledge.Adapters.Nightscout;
 // glucose view shows it after any archive the same person has (contracts/README.md 3.2).
 // The credential is the file secrets/adapters/nightscout_token: an access token (sent as a bearer) or the API secret
 // (sent as its SHA-1 in the api-secret header). Never in a URL, never logged. A site readable without one needs none.
-public sealed partial class NightscoutAdapter(HttpMessageHandler? handler = null) : IMeasurementSource, ISyncNow
+public sealed partial class NightscoutAdapter(HttpMessageHandler? handler = null) : IMeasurementSource, ISyncNow, IConnectionCheck
 {
     public const string AdapterName = "nightscout", Provider = "nightscout";
     public string Name => AdapterName;
+    // One site an install: its readings' sources are keyed by provider, subject and external id (Connections).
+    public string Account => Provider;
     public IReadOnlyDictionary<string, ProviderPolicy> Providers { get; } =
         new Dictionary<string, ProviderPolicy> { [Provider] = new(SourceAuthority.LiveSource, "health") };
     public TimeSpan Interval { get; private set; } = TimeSpan.FromMinutes(5);

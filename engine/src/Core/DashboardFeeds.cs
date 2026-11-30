@@ -37,13 +37,15 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
         return graphIds.Distinct(StringComparer.Ordinal).Where(records.ContainsKey).ToDictionary(id => id, id => records[id].Title, StringComparer.Ordinal);
     }
 
-    // `{asOf, feeds: {name: payload}}`. A preview keeps each payload's exact shape with fewer rows and less text.
-    public async Task<JsonObject> Read(Guid principal, IReadOnlyList<DashboardFeed> feeds, bool preview, CancellationToken ct)
+    // `{asOf, feeds: {name: payload}}`. A preview keeps each payload's exact shape with fewer rows and less text. dashboard:
+    // the saved dashboard being read, when it is one (a projects feed says whether Good to go works on it); none for a
+    // Studio preview or feeds given by hand.
+    public async Task<JsonObject> Read(Guid principal, IReadOnlyList<DashboardFeed> feeds, bool preview, CancellationToken ct, Guid? dashboard = null)
     {
         // The map is read only for feeds that name a star: a log and a memories feed read none.
         RelationshipHostConfiguration? config = null;
         var records = new Dictionary<string, DiscoveryRecord>(StringComparer.Ordinal);
-        if (feeds.Any(f => f.Kind is not ("log" or "memories" or "projects")))
+        if (feeds.Any(f => f.Kind is not ("log" or "memories" or "projects" or "sessions" or "team")))
         {
             (var view, config) = await host.Readable(principal, ct);
             records = Shown(view);
@@ -52,13 +54,15 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
         // Every feed is read at once; the size budget then applies in the dashboard's own order.
         var read = await Task.WhenAll(feeds.Select(f => f.Normalized()).Select(async feed =>
         {
-            var record = feed.Kind is "log" or "memories" or "projects" ? null : records.GetValueOrDefault(feed.Star);
+            var record = feed.Kind is "log" or "memories" or "projects" or "sessions" or "team" ? null : records.GetValueOrDefault(feed.Star);
             var payload = feed.Kind == "log" ? await LogFeed(principal, feed, ct)
-                : feed.Kind == "projects" ? await Portfolio(principal, ct)
+                : feed.Kind == "projects" ? await Portfolio(principal, dashboard, ct)
+                : feed.Kind == "sessions" ? await Sessions(principal, preview, ct)
+                : feed.Kind == "team" ? await Team(principal, preview, ct)
                 : feed.Kind == "memories" ? await MemoriesFeed(principal, feed, preview, ct)
                 : record is null ? Unavailable(feed, null, "This star isn't on the map now.")
                 : await One(principal, feed, record, config!, ct);
-            return (feed, record, payload: preview && feed.Kind is not ("memories" or "projects") ? Preview(payload) : payload);
+            return (feed, record, payload: preview && feed.Kind is not ("memories" or "projects" or "sessions" or "team") ? Preview(payload) : payload);
         }));
         foreach (var (feed, record, read1) in read)
         {
@@ -67,7 +71,7 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
             if (used + size > MaxBytes)
             {
                 payload = feed.Kind == "memories" ? Memories(feed, "unavailable", MemoriesTooLarge)
-                    : feed.Kind == "projects" ? new JsonObject { ["kind"] = "projects", ["status"] = "unavailable", ["asOf"] = Instant(DateTimeOffset.UtcNow), ["reason"] = "Dashboard data limit exceeded." }
+                    : feed.Kind is "projects" or "sessions" or "team" ? new JsonObject { ["kind"] = feed.Kind, ["status"] = "unavailable", ["asOf"] = Instant(DateTimeOffset.UtcNow), ["reason"] = "Dashboard data limit exceeded." }
                     : Unavailable(feed, record, "Too much data for one dashboard: ask for by day, fewer days or fewer metrics.");
                 size = Encoding.UTF8.GetByteCount(payload.ToJsonString());
             }
@@ -77,7 +81,49 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
         return new JsonObject { ["asOf"] = Instant(DateTimeOffset.UtcNow), ["feeds"] = result };
     }
 
-    async Task<JsonObject> Portfolio(Guid principal, CancellationToken ct)
+    // The agent sessions Rhythm observes in its connected T3 environments, for this reader (docs/dev/agent-sessions.md).
+    // With the connector host off, or no environment connected, the feed is unavailable and every other feed reads as before.
+    // A read in full (not a launcher card's preview) is someone watching: T3 is observed every 15 seconds for a while.
+    async Task<JsonObject> Sessions(Guid principal, bool preview, CancellationToken ct)
+    {
+        if (adapters.Enabled.OfType<Connectors.ConnectorHost>().FirstOrDefault() is not { } host)
+            return new JsonObject { ["kind"] = "sessions", ["status"] = "unavailable", ["asOf"] = Instant(DateTimeOffset.UtcNow),
+                ["reason"] = "Agent sessions are off in this install (the connector host is off)." };
+        if (!preview) host.Runtime.Watching.Seen();
+        try { return await host.Runtime.Feed(await Connectors.ConnectorStatus.Readable(db.Source, principal, ct), ct, reader: principal); }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return new JsonObject { ["kind"] = "sessions", ["status"] = "unavailable", ["asOf"] = Instant(DateTimeOffset.UtcNow),
+                ["reason"] = "The agent sessions cannot be read right now." };
+        }
+    }
+
+    // Agent Team's own view for this reader (docs/dev/agent-team.md): decisions to answer, hand-offs, dispatch, Outside T3,
+    // the projects' pipelines and the timeline. Without the connector host it is unavailable, like the sessions feed. Read in
+    // full, it is someone watching, as the sessions feed is.
+    async Task<JsonObject> Team(Guid principal, bool preview, CancellationToken ct)
+    {
+        if (adapters.Enabled.OfType<Connectors.ConnectorHost>().FirstOrDefault() is not { } host)
+            return new JsonObject { ["kind"] = "team", ["status"] = "unavailable", ["asOf"] = Instant(DateTimeOffset.UtcNow),
+                ["reason"] = "Agent Team is off in this install (the connector host is off)." };
+        if (!preview) host.Runtime.Watching.Seen();
+        try { return await new Connectors.AgentTeam(db.Source, host.Runtime).Feed(principal, await Connectors.ConnectorStatus.Readable(db.Source, principal, ct), ct); }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            return new JsonObject { ["kind"] = "team", ["status"] = "unavailable", ["asOf"] = Instant(DateTimeOffset.UtcNow),
+                ["reason"] = "Agent Team cannot be read right now." };
+        }
+    }
+
+    // A fault the tests stand in for in one of the projects feed's own members ("rules", "goodToGo", "grill"; and "work.grill",
+    // the memories feed's grill of each card); null in the engine.
+    internal static readonly AsyncLocal<string?> StandInFault = new();
+
+    // The projects a reader's portfolio shows, each with its dispatch rules (AgentTeam.AddRules), and whether Good to go
+    // works on the dashboard being read (GoodToGo). Each of those two is read on its own: a fault in one leaves that member
+    // out (the page draws a project with no rules without them, and no goodToGo as Good to go not offered here), the projects
+    // are still listed, and the fault's kind and words go to the engine's error output, since the page shows nothing of it.
+    async Task<JsonObject> Portfolio(Guid principal, Guid? dashboard, CancellationToken ct)
     {
         var payload = new JsonObject { ["kind"] = "projects", ["asOf"] = Instant(DateTimeOffset.UtcNow) };
         if (!MemorySettings.ToolsOn(Settings))
@@ -90,11 +136,44 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
         {
             var projects = await new MemoryStore(db.Source).Projects(principal, new(PortfolioOnly: true), ct);
             payload["status"] = "ok";
-            payload["projects"] = new JsonArray([.. projects.Select(p => (JsonNode)new JsonObject
+            var list = new JsonArray([.. projects.Select(p => (JsonNode)new JsonObject
             {
                 ["id"] = p.Id, ["slug"] = p.Slug, ["name"] = p.Name,
                 ["graphId"] = MemoryStars.ProjectKey(p.Subject, p.Id).GraphId
             })]);
+            if (adapters.Enabled.OfType<Connectors.ConnectorHost>().FirstOrDefault() is { } host)
+                try
+                {
+                    await new Connectors.AgentTeam(db.Source, host.Runtime).AddRules(list, principal, await Connectors.ConnectorStatus.Readable(db.Source, principal, ct), ct);
+                    if (StandInFault.Value == "rules") throw new InvalidOperationException("A stand-in fault.");
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The projects feed left out each project's dispatch rules: {e.GetType().Name}: {e.Message}");
+                    foreach (var p in list.OfType<JsonObject>()) p.Remove("rules");
+                }
+            payload["projects"] = list;
+            try
+            {
+                if (StandInFault.Value == "goodToGo") throw new InvalidOperationException("A stand-in fault.");
+                payload["goodToGo"] = await GoodToGo(dashboard, ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"The projects feed left out whether Good to go works here: {e.GetType().Name}: {e.Message}");
+                payload.Remove("goodToGo");
+            }
+            // Whether Grill it is set up on this install (migration 114): read on its own, like goodToGo.
+            try
+            {
+                if (StandInFault.Value == "grill") throw new InvalidOperationException("A stand-in fault.");
+                payload["grill"] = await Connectors.AgentTeam.GrillSetUp(db.Source, adapters.Enabled.OfType<Connectors.ConnectorHost>().Any(), ct, principal);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"The projects feed left out whether Grill is set up: {e.GetType().Name}: {e.Message}");
+                payload.Remove("grill");
+            }
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -102,6 +181,34 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
             payload["reason"] = "The project collections cannot be read right now.";
         }
         return payload;
+    }
+
+    // Whether Good to go on this dashboard approves work (docs/dev/work-layer.md, Approvals): it does only on the Projects
+    // board a T3's dispatch names, under a log write to t3-work-dispatch whose name that T3 takes (work_board_choice). ok
+    // with the write's name and today's date as the log keeps it; else the reason, word for word, and what fixes it.
+    async Task<JsonObject> GoodToGo(Guid? dashboard, CancellationToken ct)
+    {
+        await using var c = await db.Source.OpenConnectionAsync(ct);
+        await using var cmd = new Npgsql.NpgsqlCommand("""
+            SELECT install_today()::text,(SELECT count(*) FROM dispatch_settings),
+              (SELECT s.grant_writes FROM dispatch_settings s WHERE s.board=@d ORDER BY s.connection_id LIMIT 1),
+              (SELECT v.writes::text FROM dashboard_versions v WHERE v.dashboard_id=@d ORDER BY v.version DESC LIMIT 1)
+            """, c);
+        cmd.Parameters.Add(new("d", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = (object?)dashboard ?? DBNull.Value });
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        await r.ReadAsync(ct);
+        var today = r.GetString(0);
+        JsonObject Answer(string? reason, string? write = null) => new() { ["ok"] = reason is null, ["reason"] = reason, ["write"] = write, ["today"] = today };
+        if (dashboard is null) return Answer("A preview: Good to go works on the saved page.");
+        if (r.GetInt64(1) == 0) return Answer("Dispatch isn't set up on this install, so Good to go isn't offered. Cards show where each ticket stands.");
+        if (r.IsDBNull(2))
+            return Answer($"Good to go works on the Projects board dispatch uses, and this page is not it. On the engine's host: rhythm dispatch configure --board {dashboard:D}");
+        var taken = r.GetFieldValue<string[]>(2);
+        var logged = (JsonNode.Parse(r.IsDBNull(3) ? "[]" : r.GetString(3)) as JsonArray ?? []).OfType<JsonObject>()
+            .Where(w => (string?)w["kind"] == "log" && (string?)w["target"]?["log"] == "t3-work-dispatch" || (string?)w["log"] == "t3-work-dispatch")
+            .Select(w => (string?)w["name"]).OfType<string>().ToArray();
+        return logged.FirstOrDefault(taken.Contains) is { } name ? Answer(null, name)
+            : Answer($"This page's Good to go write is not one dispatch takes: rhythm dispatch configure --writes {logged.FirstOrDefault() ?? "<its name>"}");
     }
 
     Dictionary<string, DiscoveryRecord> Shown(SnapshotView view) => view.Records.Where(r => adapters.Shows(r.Key.Provider))
@@ -300,7 +407,68 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
                 return Memories(feed, "unavailable", Reason($"This feed names a project you don't read: {string.Join(", ", found.UnknownProjects)}."));
             var payload = Memories(feed, "ok", null);
             payload["count"] = found.Count;
-            payload["memories"] = new JsonArray([.. found.Items.Select(m => (JsonNode)Memory(m, work))]);
+            // A dispatched work item carries its dispatch: its state, lead and worker, and who owns the next action. Its next
+            // action is a person's while its lead or worker waits on a question in its T3 thread.
+            var ledger = work ? await new Knowledge.Connectors.DispatchStore(db.Source).Views(
+                [.. found.Items.Where(m => m.Memory.Work is not null).Select(m => m.Memory.Id)], ct,
+                adapters.Enabled.OfType<Connectors.ConnectorHost>().FirstOrDefault()?.Runtime.Asking()) : new Dictionary<Guid, JsonObject>();
+            // A work item in Review says whether the owner may close it from a page, or why not (migration 111).
+            var closing = work ? await Connectors.AgentTeam.Closing(db.Source,
+                [.. found.Items.Where(m => m.Memory.Work?.State == "review").Select(m => m.Memory.Id)], ct) : new Dictionary<Guid, Connectors.AgentTeam.Closable>();
+            // Every work item says whether this reader may change its status from a page, and what a change would end now
+            // (migration 112); and what a note on it does: whether this reader may add one, whom it tells, or that it waits on
+            // the ticket (migration 113). Each read on its own, as Grill's below: a fault leaves only its part of the cards null.
+            IReadOnlyDictionary<Guid, Connectors.AgentTeam.TicketStatus> statuses = new Dictionary<Guid, Connectors.AgentTeam.TicketStatus>();
+            IReadOnlyDictionary<Guid, (string Tells, string? Refusal)> noting = new Dictionary<Guid, (string, string?)>();
+            Guid[] items = [.. found.Items.Where(m => m.Memory.Work is not null).Select(m => m.Memory.Id)];
+            if (work)
+            {
+                try
+                {
+                    if (StandInFault.Value == "work.status") throw new InvalidOperationException("A stand-in fault.");
+                    statuses = await Connectors.AgentTeam.Statuses(db.Source, principal, items, ct);
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The memories feed left out each card's status: {e.GetType().Name}: {e.Message}");
+                }
+                try
+                {
+                    if (StandInFault.Value == "work.note") throw new InvalidOperationException("A stand-in fault.");
+                    noting = await Connectors.AgentTeam.Noting(db.Source, principal, items, ct);
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The memories feed left out each card's note: {e.GetType().Name}: {e.Message}");
+                }
+            }
+            // A work item in Backlog or Ready says whether Grill it starts a T3 session on it now, or why not (migration 114). Read
+            // on its own: a fault leaves every card's grill null, and the rest of the feed as it is.
+            var grilling = new Dictionary<Guid, JsonObject>();
+            if (work && adapters.Enabled.OfType<Connectors.ConnectorHost>().FirstOrDefault() is { } sessions)
+                try
+                {
+                    if (StandInFault.Value == "work.grill") throw new InvalidOperationException("A stand-in fault.");
+                    foreach (var (id, grill) in await new Connectors.AgentTeam(db.Source, sessions.Runtime).Grilling(principal,
+                        await Connectors.ConnectorStatus.Readable(db.Source, principal, ct),
+                        [.. found.Items.Where(m => m.Memory.Work?.State is "backlog" or "ready").Select(m => m.Memory.Id)], ct))
+                        grilling[id] = grill;
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The memories feed left out each card's grill: {e.GetType().Name}: {e.Message}");
+                    grilling.Clear();
+                }
+            // A ticket the orchestrator or a lead filed says so (migration 117): who, approved on its own or not, and whether it
+            // counts toward its project's limit. Read on its own: a fault leaves every card's filed null.
+            IReadOnlyDictionary<Guid, JsonObject> filings = new Dictionary<Guid, JsonObject>();
+            if (work)
+                try { filings = await Connectors.Dispatcher.Filings(db.Source, items, ct); }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The memories feed left out each card's filed: {e.GetType().Name}: {e.Message}");
+                }
+            payload["memories"] = new JsonArray([.. found.Items.Select(m => (JsonNode)Memory(m, work, ledger, closing, statuses, noting, grilling, filings))]);
             payload["truncated"] = found.Count > limit;
             if (found.Items.Count < Math.Min(limit, found.Count)) payload["previewOf"] = Math.Min(limit, found.Count);
             return payload;
@@ -324,8 +492,20 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
     // it was written and last changed, its due date, a preview of its words as the Memories list cuts it, and
     // for a work item (with memory.work on) its type, state, priority, assignee, claim (who holds it and until when; never
     // the claim's id), whether it is blocked, what it waits on and how far all it depends on has come (how many, and how
-    // many of those are done and cancelled). Never a hold: a feed gives no held memory.
-    static JsonObject Memory(MemoryMatched found, bool work)
+    // many of those are done and cancelled), dispatch: where its approval stands with its lead, or null
+    // (docs/dev/dispatch.md), and close: for one in Review, whether the owner may close it from a page ({ok, reason: the
+    // words a Close is refused with, revision: the one a Close names, since: when it entered Review this time}), else null;
+    // status: whether this reader may set
+    // its status or delete it from a page, and what that would end ({ok, reason, revision, ends, warning, pieces},
+    // migration 112); note: what a note on it does ({tells: whom it tells, or that it waits on the ticket, in the card's
+    // words; ok and reason: whether this reader may add one, as the status menu's refusal says; revision: the one a note
+    // names}, migration 113); grill: for one in Backlog or Ready, while Grill is set
+    // up, whether Grill it starts a T3 session on it now ({ok, reason, session}: AgentTeam.Grilling, migration 114), else
+    // null; and filed: for one the orchestrator or a lead filed ({by, approved, waiting, at}, migration 117), else null.
+    // Never a hold: a feed gives no held memory.
+    static JsonObject Memory(MemoryMatched found, bool work, IReadOnlyDictionary<Guid, JsonObject> ledger, IReadOnlyDictionary<Guid, Connectors.AgentTeam.Closable> closing,
+        IReadOnlyDictionary<Guid, Connectors.AgentTeam.TicketStatus> statuses, IReadOnlyDictionary<Guid, (string Tells, string? Refusal)> noting,
+        IReadOnlyDictionary<Guid, JsonObject> grilling, IReadOnlyDictionary<Guid, JsonObject>? filings = null)
     {
         var m = found.Memory;
         return new JsonObject
@@ -346,6 +526,14 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
                 ["blockedBy"] = new JsonArray([.. found.BlockedBy.Select(b => (JsonNode)new JsonObject { ["id"] = b.Id.ToString(),
                     ["graphId"] = MemoryStars.Key(m.Subject, b.Id).GraphId, ["type"] = b.Type, ["state"] = b.State, ["priority"] = b.Priority })]),
                 ["dependencies"] = Counted(found.Depends ?? MemoryWorkDepends.None),
+                ["dispatch"] = ledger.GetValueOrDefault(m.Id)?.DeepClone(),
+                ["close"] = closing.TryGetValue(m.Id, out var shut)
+                    ? new JsonObject { ["ok"] = shut.Why is null, ["reason"] = shut.Why, ["revision"] = m.Revision, ["since"] = shut.Since } : null,
+                ["status"] = statuses.TryGetValue(m.Id, out var status) ? Connectors.AgentTeam.StatusCard(status, m.Revision) : null,
+                ["note"] = noting.TryGetValue(m.Id, out var note)
+                    ? new JsonObject { ["ok"] = note.Refusal is null, ["reason"] = note.Refusal, ["tells"] = note.Tells, ["revision"] = m.Revision } : null,
+                ["grill"] = grilling.GetValueOrDefault(m.Id)?.DeepClone(),
+                ["filed"] = filings?.GetValueOrDefault(m.Id)?.DeepClone(),
             } : null,
         };
     }

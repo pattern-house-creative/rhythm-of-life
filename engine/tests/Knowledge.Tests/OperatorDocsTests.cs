@@ -99,8 +99,8 @@ public sealed partial class OperatorDocsTests : IDisposable
         var withNotes = RhythmConfig.Load(Init("--notes", "../../demo/notes"));
         var adapters = Rows(Section(Section(Text("docs", "configuration.md"), "## rhythm.yaml"), "### Adapters"));
         var names = Schema["properties"]!["adapters"]!["properties"]!.AsObject().Select(p => p.Key).ToList();
-        Assert.Equal(["notes", "csv", "documents", "embeddings"], names.Where(n => On(example, n)));
-        Assert.Equal(["csv", "documents", "embeddings"], names.Where(n => On(init, n)));
+        Assert.Equal(["notes", "csv", "documents", "embeddings", "connectors"], names.Where(n => On(example, n)));
+        Assert.Equal(["csv", "documents", "embeddings", "connectors"], names.Where(n => On(init, n)));
         foreach (var name in names)
         {
             var row = Assert.Single(adapters, r => r.Names.SequenceEqual([$"adapters.{name}"]));
@@ -140,10 +140,10 @@ public sealed partial class OperatorDocsTests : IDisposable
     {
         var table = Rows(Section(Text("docs", "operations.md"), "## Connectors, each off and not connected until you connect it"));
         var example = RhythmConfig.Load(Path.Combine(AppContext.BaseDirectory, "rhythm.example.yaml"));
-        // Every adapter the schema knows but those the example turns on (notes, csv, documents and embeddings, which need
-        // nothing outside Rhythm): one the schema gains needs a row here even when the example leaves it out.
+        // Every adapter the schema knows but those the example turns on (notes, csv, documents, embeddings and the connector
+        // host, which need nothing outside Rhythm): one the schema gains needs a row here even when the example leaves it out.
         var off = Schema["properties"]!["adapters"]!["properties"]!.AsObject().Select(p => p.Key).Where(a => !On(example, a)).ToList();
-        Assert.Equal(["notes", "csv", "documents", "embeddings"],
+        Assert.Equal(["notes", "csv", "documents", "embeddings", "connectors"],
             Schema["properties"]!["adapters"]!["properties"]!.AsObject().Select(p => p.Key).Where(a => On(example, a)));
         Assert.Equal(["titles", "drive", "garmin", "second-brain", "nightscout", "calendar", "tailscale", "cloudflare", "openai-tunnel"], off);
         Assert.Empty(example.Plugins);
@@ -300,8 +300,10 @@ public sealed partial class OperatorDocsTests : IDisposable
 
     // Whether settings turn an adapter on: EmbeddingSettings.From for the local model, whose absent section is on, and
     // AdapterSettings.Enabled for every other adapter.
+    // The connector host is on while its section is absent (IAdapter.OnByDefault), as AdapterRegistry.For reads it.
     static bool On(RhythmConfig config, string adapter) =>
-        adapter == "embeddings" ? EmbeddingSettings.From(config).Enabled : config.AdapterEnabled(adapter);
+        adapter == "embeddings" ? EmbeddingSettings.From(config).Enabled
+        : config.Adapter(adapter).Bool("enabled", Knowledge.Adapters.AdapterCatalog.Known.Select(make => make()).FirstOrDefault(a => a.Name == adapter)?.OnByDefault ?? false);
 
     // Whether each adapter of the schema is on in a rhythm.yaml without its section: the example with that section taken out.
     static readonly Lazy<IReadOnlyDictionary<string, bool>> Absent = new(() =>

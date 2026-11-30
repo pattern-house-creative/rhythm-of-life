@@ -7,7 +7,7 @@ namespace Knowledge;
 
 // An authenticated caller: its principal, role (harness, app, ingest; system for the engine's own jobs) and, for an
 // ingest principal, the plugin it writes for.
-public sealed record Caller(Guid Id, string Name, string Role, string? Plugin);
+public sealed record Caller(Guid Id, string Name, string Role, string? Plugin, Guid? ReadAs = null);
 
 public sealed class Database(NpgsqlDataSource source, ProviderPolicies? policies = null)
 {
@@ -28,11 +28,14 @@ public sealed class Database(NpgsqlDataSource source, ProviderPolicies? policies
 
     // Applies every migration not yet recorded, in one transaction, and refuses to start when a recorded one changed.
     // `accepted` lists extra checksums an existing install may hold for a version (its private overlay's mapping,
-    // docs/dev/migration-compat.md); nothing in this repository names them.
-    public async Task<IReadOnlyList<string>> Migrate(CancellationToken ct = default, IReadOnlyDictionary<string, IReadOnlySet<string>>? accepted = null)
+    // docs/dev/migration-compat.md); nothing in this repository names them. `notice` hears each NOTICE a migration raises,
+    // such as what an upgrade carried over (102's), so the migrate service can print it.
+    public async Task<IReadOnlyList<string>> Migrate(CancellationToken ct = default, IReadOnlyDictionary<string, IReadOnlySet<string>>? accepted = null,
+        Action<string>? notice = null)
     {
         var applied = new List<string>();
         await using var c = await source.OpenConnectionAsync(ct);
+        if (notice is not null) c.Notice += (_, e) => notice(e.Notice.MessageText);
         await using var tx = await c.BeginTransactionAsync(ct);
         await Execute(c, tx, "SELECT pg_advisory_xact_lock(61984421); CREATE TABLE IF NOT EXISTS schema_versions(version text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())", ct);
         foreach (var (name, sql) in Migrations())
@@ -127,9 +130,20 @@ public sealed class Database(NpgsqlDataSource source, ProviderPolicies? policies
           AND (x.provider IS NULL OR x.provider={provider}) AND (x.scope IS NULL OR x.scope={scope}))
         """;
     // Every read path shares this predicate, including both sides of relationships and metric joins.
-    public static string Visible(string alias = "r") => $"""
+    public static string Visible(string alias = "r") => VisibleWithin(alias, Allowed($"{alias}.subject_id", $"{alias}.provider", $"{alias}.scope"));
+
+    // Reader credentials have no general readable_subjects grant. Only a current memory in the bound collection
+    // can satisfy this alternative grant. Both paths share the resource's lifecycle and copy checks below.
+    internal static string VisibleToCollectionReader() => VisibleWithin("r", $"""
+        EXISTS(SELECT 1 FROM principals p JOIN memory_projects c ON c.id=p.read_project
+          WHERE p.id=@principal AND p.role='reader' AND {Principals.TokenCurrent}
+            AND c.id=m.project_id AND c.subject_id='household' AND c.status='active' AND NOT c.held
+            AND m.subject_id=c.subject_id AND m.scope='shared' AND r.subject_id=m.subject_id AND r.scope=m.scope)
+        """);
+
+    static string VisibleWithin(string alias, string scope) => $"""
         {alias}.status='current' AND ({alias}.authorized_until IS NULL OR {alias}.authorized_until>now())
-        AND {Allowed($"{alias}.subject_id", $"{alias}.provider", $"{alias}.scope")}
+        AND {scope}
         AND {Copies(alias)}
         """;
     // True while the recorded memory.scopes mode is exactly 'off' (migration 023): a missing row reads as on, never off.
@@ -194,13 +208,15 @@ public sealed class Database(NpgsqlDataSource source, ProviderPolicies? policies
             UPDATE principals p SET last_used_at=greatest(p.last_used_at,clock_timestamp())
             WHERE p.token_hash=@hash AND {Principals.TokenCurrent} AND {Principals.PersonCurrent}
               AND (p.role<>'app' OR p.person_id IS NULL OR @viewers AND {ViewerSessions.Current})
-            RETURNING p.id,p.name,p.role,p.plugin
+              AND (p.role<>'reader' OR p.read_project IS NOT NULL OR p.read_as IN (SELECT p.id FROM principals p WHERE {Principals.ReadSource}))
+            RETURNING p.id,p.name,p.role,p.plugin,p.read_as
             """);
         cmd.Parameters.AddWithValue("hash", Hashing.Hash(token));
         cmd.Parameters.AddWithValue("viewers", viewers);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
-        return new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3));
+        return new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3),
+            reader.IsDBNull(4) ? null : reader.GetGuid(4));
     }
     public async Task<string?> RoleOf(Guid principal, CancellationToken ct)
     {

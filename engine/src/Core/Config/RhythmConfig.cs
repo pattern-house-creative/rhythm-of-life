@@ -64,9 +64,9 @@ public sealed partial class RhythmConfig
                 if (rule is null || string.IsNullOrEmpty(rule.Host) || rule.Host.EndsWith('.') || rule.Host.Length > 253
                     || Uri.CheckHostName(rule.Host) == UriHostNameType.Unknown || !allowed.Contains(rule.Host) || !seen.Add(rule.Host))
                     throw new ConfigException("engine.hostRoles needs a distinct hostname from engine.allowedHosts, without a port or final dot");
-                if (rule.Roles is null || rule.Roles.Count is < 1 or > 4 || rule.Roles.Distinct().Count() != rule.Roles.Count
-                    || rule.Roles.Any(r => r is not ("harness" or "app" or "ingest" or "capture")))
-                    throw new ConfigException("engine.hostRoles roles are one or more distinct values: harness, app, ingest, capture");
+                if (rule.Roles is null || rule.Roles.Count is < 1 or > 6 || rule.Roles.Distinct().Count() != rule.Roles.Count
+                    || rule.Roles.Any(r => r is not ("harness" or "reader" or "app" or "ingest" or "capture" or "work-hook")))
+                    throw new ConfigException("engine.hostRoles roles are one or more distinct values: harness, reader, app, ingest, capture, work-hook");
             }
         }
 

@@ -23,7 +23,22 @@
     },
     "removedNodeIds": { "type": "array", "maxItems": 1500, "items": { "type": "string", "maxLength": 1000 } },
     "removedEdgeIds": { "type": "array", "maxItems": 12000, "items": { "type": "string", "maxLength": 1000 } },
-    "recall": { "$ref": "#/$defs/recall" }
+    "recall": { "$ref": "#/$defs/recall" },
+    "absent": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Why a star asked about is not on this page (docs/dev/sky-selection.md, P4): each known id an overview leaves out, or the star a get finds none of, when this reader is served it. gate ranked: confirmed, past the overview's cut, at rank of its order; stale: no refresh confirmed it within the freshness window; hidden: its provider is not on the map. A star the reader is not served, or no such star, is never named. Absent when there is none.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "gate"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 1000 },
+          "gate": { "enum": ["ranked", "stale", "hidden"] },
+          "rank": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
   },
   "$defs": {
     "recall": {
@@ -140,6 +155,17 @@
             "type": { "enum": ["task", "bug", "feature", "improvement"] },
             "state": { "enum": ["backlog", "ready", "active", "review", "done", "cancelled"] },
             "priority": { "type": ["integer", "null"], "minimum": 1, "maximum": 4 }
+          }
+        },
+        "place": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rank", "of", "holds"],
+          "description": "In any answer but the overview (search, get, neighbors, project): a star the overview leaves out, at rank (from 1) of the overview's order of of readable stars, which holds holds (docs/dev/sky-selection.md, P4). Absent on a star the overview holds.",
+          "properties": {
+            "rank": { "type": "integer", "minimum": 1 },
+            "of": { "type": "integer", "minimum": 1 },
+            "holds": { "type": "integer", "minimum": 1 }
           }
         }
       }

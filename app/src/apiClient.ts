@@ -1,3 +1,4 @@
+import { automaticReturn } from "./t3Return";
 import { readDeadline } from "./readDeadline";
 import type { GraphSession, OriginalFile } from "./liveGraph";
 import type { GraphPage } from "./knowledge";
@@ -45,6 +46,8 @@ import type { SendAnswer } from "./screens";
 import { createDemoScreens } from "./demoScreens";
 import { cleanStatusAnswer } from "./modelStatus";
 import { cleanSyncAnswer, cleanSyncList } from "./sync";
+import { cleanConnectionReply, cleanConnectionsList } from "./connections";
+import type { ConnectionRequest } from "./connections";
 import { cleanRecalled } from "./recall";
 import type { RecallAnswer } from "./recall";
 import {
@@ -55,8 +58,13 @@ import {
 } from "./memories";
 import type { MemoryClient, MemoryReply } from "./memories";
 
-const dashboardPath = (id: string, version?: number, data = false) =>
-  `/api/dashboards?id=${encodeURIComponent(id)}${version ? `&version=${version}` : ""}${data ? "&data=1" : ""}`;
+const dashboardPath = (
+  id: string,
+  version?: number,
+  data = false,
+  preview = false,
+) =>
+  `/api/dashboards?id=${encodeURIComponent(id)}${version ? `&version=${version}` : ""}${data ? "&data=1" : ""}${data && preview ? "&preview=1" : ""}`;
 
 async function read(
   path: string,
@@ -137,7 +145,7 @@ export async function loadObservatory(
   return data;
 }
 
-// The engine's version and each model's state, for Sources & settings (docs/models.md). Never
+// The engine's version and each model's state, for Settings (docs/models.md). Never
 // throws: an unreadable or failed answer is "unavailable".
 export async function loadStatus(signal?: AbortSignal) {
   try {
@@ -147,7 +155,7 @@ export async function loadStatus(signal?: AbortSignal) {
   }
 }
 
-// Sync now from Sources & settings (SB-P6-09): the adapters on the engine's clock, and one batch
+// Sync now from Settings (SB-P6-09): the adapters on the engine's clock, and one batch
 // now of one of them. Neither throws: an unreadable or failed answer is "unavailable".
 export async function loadSyncs(signal?: AbortSignal) {
   try {
@@ -161,6 +169,31 @@ export async function requestSync(adapter: string, signal?: AbortSignal) {
     return cleanSyncAnswer(await read("/api/sync", signal, { adapter }));
   } catch {
     return cleanSyncAnswer(null);
+  }
+}
+
+// Connections in Settings (docs/dev/connectors.md): every connector and live connection, and one change to
+// a connection. Neither throws: an unreadable or failed answer is "unavailable", which for a change means it may or
+// may not have been made (it is never sent again; the panel reads the list again to show where it stands). A change
+// may wait on its provider, which the engine gives 30 seconds and the app's server 35, so it waits 40 here.
+export async function loadConnections(signal?: AbortSignal) {
+  try {
+    return cleanConnectionsList(await read("/api/connections", signal));
+  } catch {
+    return cleanConnectionsList(null);
+  }
+}
+export async function changeConnection(
+  request: ConnectionRequest,
+  signal?: AbortSignal,
+) {
+  try {
+    return cleanConnectionReply(
+      await read((request.op === "signin" || request.op === "reauth") && automaticReturn()
+        ? "/api/connections?return=app" : "/api/connections", signal, request, "POST", 40000),
+    );
+  } catch {
+    return cleanConnectionReply(null);
   }
 }
 
@@ -352,6 +385,17 @@ async function sendCommand(
         reason:
           "It may have been sent: the answer couldn't be read. Check that screen before sending again.",
       };
+}
+
+// The household's collections this login reads, for mapping a T3 project in Connections: archived ones left out. Null
+// when they can't be read.
+export async function loadCollections(): Promise<{ slug: string; name: string }[] | null> {
+  const reply = await memoryClient.call<{ projects: { slug: string; name: string; status?: string }[] }>({ op: "projects" });
+  if (!reply.available || !reply.ok) return null;
+  return reply.projects
+    .filter((p) => p.status !== "archived")
+    .map((p) => ({ slug: p.slug, name: p.name || p.slug }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // The Memories view (SB-P3-13; /api/memories, app_memories): whether the engine serves it, and one op. Neither throws
@@ -571,10 +615,10 @@ export function createApiSession(demoMode = true): GraphSession {
     // A dashboard's feeds may read Drive and several stars, so they get longer.
     dashboardData: boards
       ? async (id, version) => boards.data(id, version)
-      : async (id, version, signal) =>
+      : async (id, version, signal, preview) =>
           cleanDashboardData(
             await read(
-              dashboardPath(id, version, true),
+              dashboardPath(id, version, true, preview),
               signal,
               undefined,
               "GET",
@@ -609,6 +653,19 @@ export function createApiSession(demoMode = true): GraphSession {
             ),
             part,
           ),
+    dashboardSetTest: boards
+      ? undefined
+      : async (id, test, signal) => {
+          const answer = await read(
+            "/api/dashboards",
+            signal,
+            { action: "test", id, test },
+            "POST",
+          );
+          if (!object(answer) || typeof answer.test !== "boolean")
+            throw new Error("Invalid answer");
+          return answer.test;
+        },
     dashboardAllowEdits: boards
       ? async (id, version, allowed) => boards.allowEdits(id, version, allowed)
       : async (id, version, allowed, signal) => {

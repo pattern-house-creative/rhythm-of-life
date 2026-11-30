@@ -44,7 +44,7 @@ class LauncherTest {
         val store=LauncherStore(InstrumentationRegistry.getInstrumentation().targetContext)
         rule.waitUntil(10000){store.load().tiles.size>=4}
         val old=store.load()
-        val many=old.copy(tiles=old.tiles.take(4)+(0 until 44).map{Tile(TileKind.STAR,"synthetic-drag-$it")},breaks=emptyList())
+        val many=old.copy(tiles=old.tiles.take(4)+(0 until 44).map{Tile(TileKind.STAR,"synthetic-drag-$it")},breaks=emptyList()).fit(4)
         try {
             store.save(many);rule.activityRule.scenario.recreate();rule.waitForIdle()
             // Home splits the long list into pages that fit, keeping every pin in order.
@@ -77,7 +77,8 @@ class LauncherTest {
         val a = before.tiles[0]; val b = before.tiles[1]
         val first = rule.onNodeWithTag("tile:${a.key}")
         val second = rule.onNodeWithTag("tile:${b.key}")
-        val distance = second.fetchSemanticsNode().boundsInRoot.center - first.fetchSemanticsNode().boundsInRoot.center
+        val target = second.fetchSemanticsNode().boundsInRoot
+        val distance = androidx.compose.ui.geometry.Offset(target.right - 4f, target.center.y) - first.fetchSemanticsNode().boundsInRoot.center
         first.performTouchInput { down(center); advanceEventTime(700); moveBy(distance); up() }
         rule.waitForIdle()
         assertEquals(b.key, store.load().tiles.first().key)
@@ -102,18 +103,20 @@ class LauncherTest {
             rule.onNodeWithText("More sky").performClick()
             rule.onNodeWithText("Less sky").performClick()
             rule.onNodeWithContentDescription("Settings").performClick()
-            rule.onNodeWithText("Your household").assertExists()
-            rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            rule.onNodeWithText("Household connection").assertExists()
+            rule.onNodeWithText("Done").performClick()
         }
         rule.activityRule.scenario.recreate()
         rule.onNodeWithText("Rhythm OS").assertExists()
         rule.onNodeWithTag("home-search").assertDoesNotExist()
-        rule.onNodeWithText("Swipe up to search",substring=true).assertExists()
+        rule.onNodeWithText("Swipe up to search",substring=true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Open apps and search").assertHasClickAction()
     }
     @Test fun settingsSaysWhatANewAddressDoesBeforeItIsSaved() {
         val store=LauncherStore(InstrumentationRegistry.getInstrumentation().targetContext)
         val origin=store.origin;val before=store.load()
         rule.onNodeWithContentDescription("Settings").performClick()
+        rule.onNodeWithText("Household connection").performClick()
         val field=rule.onNode(hasSetTextAction())
         field.performTextReplacement("https://household.example/app")
         rule.onNodeWithTag("address-change-notice").assertDoesNotExist()

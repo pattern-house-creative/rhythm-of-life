@@ -11,7 +11,7 @@ A second token is not a second view of your data.
 | What you separate | What that gives you | What it does not give you |
 |---|---|---|
 | A Claude settings folder per account (`CLAUDE_CONFIG_DIR`) | separate settings, plugins and session history; both accounts can run side by side | a sandbox, or any change to what Rhythm returns |
-| A Rhythm token per account | each can be revoked on its own | a read-only or narrower view: every harness token reads the whole install and can write |
+| A separate `reader` token bound to the personal harness | the personal credential’s record visibility on approved reads, plus independent revocation | permission to write |
 | `memory.scopes: on`, with a token made for a person (`--person`) | that person's private memories and what Family shares | a barrier between two tokens of the same person |
 | A separate install holding only what that account may see | a different set of data and tokens | permission to copy household data into it |
 
@@ -24,14 +24,21 @@ install. Connect it to a separate install, or to none.
 
 ## Set it up
 
-1. Make a token for each account, on the install it should read:
+1. Keep the credential your personal account uses. On a new install, create it first:
 
    ```sh
-   ./rhythm token create claude-personal
-   ./rhythm token create claude-work
+   ./rhythm token create personal
    ```
 
-   Each is written to `deploy/compose/secrets/harness_<name>_token`.
+   When a second account, such as a work account, should read the same records, issue its independent reader:
+
+   ```sh
+   ./rhythm token create work-reader --role reader --read-as personal
+   ```
+
+   The default protected files are `deploy/compose/secrets/harness_personal_token` and
+   `deploy/compose/secrets/reader_work-reader_token`. Use each only in its corresponding account’s
+   private setup. If the MCP hostname has an `engine.hostRoles` rule, it must admit the reader role.
 
 2. Make a working folder for each account, outside any project, and put the `.mcp.json` from the
    [one-account setup](README.md#2-claude-code) in each, with your install's MCP address. That file
@@ -40,22 +47,22 @@ install. Connect it to a separate install, or to none.
 3. Run each account in a terminal of its own. In sh:
 
    ```sh
-   export CLAUDE_CONFIG_DIR="$HOME/.claude-personal"    # an absolute path, different for each account
+   export CLAUDE_CONFIG_DIR="$HOME/.claude-account-a"    # an absolute path, different for each account
    cd ~/rhythm-claude/personal
    claude auth login                                     # the first time
    claude auth status                                    # which account, and which settings folder
-   RHYTHM_MCP_TOKEN="$(cat /path/to/harness_claude-personal_token)" \
+   RHYTHM_MCP_TOKEN="$(cat /path/to/harness_personal_token)" \
      claude --strict-mcp-config --mcp-config .mcp.json
    ```
 
    In Windows PowerShell:
 
    ```powershell
-   $env:CLAUDE_CONFIG_DIR = Join-Path $env:LOCALAPPDATA 'claude-personal'
+   $env:CLAUDE_CONFIG_DIR = Join-Path $env:LOCALAPPDATA 'claude-account-a'
    Set-Location "$env:USERPROFILE\rhythm-claude\personal"
    claude auth login
    claude auth status
-   $env:RHYTHM_MCP_TOKEN = (Get-Content -LiteralPath 'C:\path\to\harness_claude-personal_token' -Raw).Trim()
+   $env:RHYTHM_MCP_TOKEN = (Get-Content -LiteralPath 'C:\path\to\harness_personal_token' -Raw).Trim()
    try { claude --strict-mcp-config --mcp-config .\.mcp.json }
    finally { Remove-Item Env:RHYTHM_MCP_TOKEN }
    ```
@@ -79,7 +86,7 @@ Revoke one of the two tokens and ask each account for something. The revoked one
 refused with `401`; the other still works.
 
 ```sh
-./rhythm token revoke claude-work
+./rhythm token revoke work-reader
 ```
 
 Closing Claude Code or deleting a settings folder does not revoke a token.

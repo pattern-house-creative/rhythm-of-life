@@ -231,6 +231,11 @@
     node.addEventListener("click", fn);
     return node;
   }
+  // Words as a sentence: a reason that ends without a full stop gets one, so what follows reads as a sentence of its own.
+  function sentence(words) {
+    const s = String(words || "").trim();
+    return /[.!?]$/.test(s) ? s : s + ".";
+  }
   function records(feed) {
     return feed?.status === "ok" ? feed.memories || [] : [];
   }
@@ -264,6 +269,8 @@
       ];
       if (w.blocked) fields.push("Blocked");
       box.append(el("p", fields.filter(Boolean).join(" · "), "meta"));
+      // Its dispatch, in plain words: where its approval stands and who owns the next action.
+      if (w.dispatch) box.append(el("p", dispatchLine(w), w.dispatch.next === "person" ? "meta warn" : "meta"));
       if (w.dependencies?.total) {
         const d = w.dependencies,
           total = d.total - d.cancelled,
@@ -298,6 +305,22 @@
     if (m.graphId)
       box.append(action("Open memory", () => rhythm.openStar(m.graphId)));
     return box;
+  }
+  // A ticket's dispatch line (work.dispatch): approved and waiting, handed, worked, in review, or waiting on a person.
+  function dispatchLine(w) {
+    const d = w.dispatch;
+    const time = (t) => (t ? new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
+    if (d.next === "person" && d.state !== "held") return "Waits behind its lead's question to you";
+    switch (d.state) {
+      case "waiting": return "Approved · waiting for a lead";
+      case "model": return "Approved · waiting for a model" + (d.waitingUntil ? " until " + time(d.waitingUntil) : "");
+      case "launching": case "handed": return "Handed to its lead";
+      case "held": return "Held: its lead waits for a person";
+      case "working": return d.branch ? "A worker has it on " + d.branch : "A worker has it";
+      case "review": return "In review · its lead verifies it";
+      case "tracking": return d.next === "person" ? "In review · waits for your check" : "Its lead follows it";
+      default: return "Approved";
+    }
   }
   function choose(nav, options, value, change) {
     nav.replaceChildren();

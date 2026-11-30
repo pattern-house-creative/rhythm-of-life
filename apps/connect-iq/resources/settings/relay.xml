@@ -1,0 +1,14 @@
+<resources>
+    <properties>
+        <property id="rhythmHost" type="string"></property>
+        <property id="rhythmKey" type="string"></property>
+    </properties>
+    <strings>
+        <string id="RelayHost">Private Rhythm HTTPS hostname (optional port)</string>
+        <string id="RelayKey">Read-only key for this watch app</string>
+    </strings>
+    <settings>
+        <setting propertyKey="@Properties.rhythmHost" title="@Strings.RelayHost"><settingConfig type="alphaNumeric" maxLength="253"/></setting>
+        <setting propertyKey="@Properties.rhythmKey" title="@Strings.RelayKey"><settingConfig type="password" maxLength="43"/></setting>
+    </settings>
+</resources>

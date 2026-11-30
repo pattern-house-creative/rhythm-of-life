@@ -21,7 +21,7 @@ public sealed class DeployFolder(string root)
     // `rhythm capture connect`'s capture_<name>_token.
     public IEnumerable<string> Tokens => Directory.Exists(Secrets)
         ? Directory.GetFiles(Secrets, "harness_*_token").Concat(Directory.GetFiles(Secrets, "plugin_*_token"))
-            .Concat(Directory.GetFiles(Secrets, "capture_*_token")).Order(StringComparer.Ordinal)
+            .Concat(Directory.GetFiles(Secrets, "capture_*_token")).Concat(Directory.GetFiles(Secrets, "reader_*_token")).Order(StringComparer.Ordinal)
         : [];
 
     // RHYTHM_DEPLOY_DIR, else the working directory (the cli service works in /work).
@@ -64,11 +64,15 @@ public static class Owners
         "backup_password" => new(Backup, Backup, Private),
         _ => new(Engine, Engine, Private),                    // engine_db and anything else the engine reads
     };
-    // secrets/adapters/<adapter>_<purpose>: the engine's, except an exposure container's own (adapter names have no '_').
+    // secrets/adapters/<adapter>_<purpose>: the engine's, except an exposure container's own (adapter names have no '_'),
+    // and an installed connector provider's host token (connector-<id>_host_token), which the engine sends and the
+    // provider's container reads with its group, as a plugin's token is read (docs/dev/connectors.md).
     public static Rule AdapterSecret(string file) => Path.GetFileName(file).Split('_')[0] switch
     {
         "cloudflare" => new(Cloudflared, Cloudflared, Private),
         "openai-tunnel" => new(OpenAiTunnel, OpenAiTunnel, Private),
+        var name when name.StartsWith("connector-", StringComparison.Ordinal) && file.EndsWith("_host_token", StringComparison.Ordinal)
+            => new(Engine, Plugin, Shared),
         _ => new(Engine, Engine, Private),
     };
     public static Rule AdapterFolder => new(Engine, Engine, PrivateFolder);

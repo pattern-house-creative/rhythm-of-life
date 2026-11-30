@@ -40,19 +40,22 @@ public sealed partial class MemoryStore
     public const int CascadeMax = 25, PropagateMax = 10;
 
     // When it was true, alone: a change of window writes no other field (a new fact is a memory of its own, then a
-    // supersede). Expected and the key as for any change.
-    public Task<MemoryWrite> SetValidity(Guid principal, Guid memory, MemoryWindow window, int? expected, MemoryCall call, CancellationToken ct)
+    // supersede). Expected and the key as for any change. One that leaves a ticket something still works on ended is
+    // refused in words that point to Delete (MemoryTicketTrash.cs).
+    public async Task<MemoryWrite> SetValidity(Guid principal, Guid memory, MemoryWindow window, int? expected, MemoryCall call, CancellationToken ct)
     {
         if (!window.Any) throw new MemoryRefused("invalid", "A change of when a memory was true names valid_from, valid_until or both");
         var change = new System.Text.Json.Nodes.JsonObject();
         if (window.FromGiven) change["valid_from"] = window.From?.ToUniversalTime().ToString("O");
         if (window.UntilGiven) change["valid_until"] = window.Until?.ToUniversalTime().ToString("O");
-        return Write("SELECT set_memory_validity(@principal,@id,@change::jsonb,@expected,@channel,@client,@key)::text", principal, call, [], ct,
-            ("id", NpgsqlDbType.Uuid, memory), ("change", NpgsqlDbType.Jsonb, change.ToJsonString()), ("expected", NpgsqlDbType.Integer, expected));
+        return (await WriteAnswer("SELECT set_memory_validity(@principal,@id,@change::jsonb,@expected,@channel,@client,@key)::text", principal, call, [],
+            (c, tx, written) => TicketEnded(c, tx, memory, call, written, ct), ct,
+            ("id", NpgsqlDbType.Uuid, memory), ("change", NpgsqlDbType.Jsonb, change.ToJsonString()), ("expected", NpgsqlDbType.Integer, expected))).Write;
     }
 
     // Memory replaces an earlier fact of its scope. Without a confirmation the plan, writing nothing; with the plan's own,
-    // applied. No idempotency key: a retry with the confirmation answers unchanged (replaced) once it has applied.
+    // applied. No idempotency key: a retry with the confirmation answers unchanged (replaced) once it has applied. A plan
+    // or a supersede that would replace a ticket something still works on is refused (MemoryTicketTrash.cs).
     public async Task<MemorySuperseded> Supersede(Guid principal, Guid memory, Guid replaces, string? confirmation, MemoryCall call, CancellationToken ct)
     {
         if (call.Key is not null) throw new MemoryRefused("invalid", "A supersede takes no idempotency key: its confirmation makes a retry safe");
@@ -80,9 +83,10 @@ public sealed partial class MemoryStore
             try { json = (string)(await cmd.ExecuteScalarAsync(ct))!; }
             catch (PostgresException e) when (Refusal(e) is { } refused) { throw refused; }
         }
-        await tx.CommitAsync(ct);
         using var doc = JsonDocument.Parse(json);
         var o = doc.RootElement;
+        await TicketReplaced(c, tx, replaces, o.GetProperty("action").GetString()!, call, ct);
+        await tx.CommitAsync(ct);
         DateTimeOffset? At(string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetDateTimeOffset() : null;
         string? Word(string name) => o.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         return new(o.GetProperty("action").GetString()!, o.GetProperty("id").GetGuid(), o.GetProperty("replaces").GetGuid(), At("at"), At("until"),

@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -52,13 +53,9 @@ function engineStar(provider: string, at: string) {
 async function engineRow() {
   const user = userEvent.setup();
   await screen.findByLabelText("Source observation timestamps");
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
-  const sources = await screen.findByRole("dialog", {
-    name: "Sources & settings",
-  });
-  return within(sources).getByText("Rhythm engine").closest("div")!;
+  await openSettings(user, "Sources");
+  const sources = await screen.findByRole("region", { name: "Sources settings" });
+  return within(sources).getByText("Rhythm engine").closest("details")!;
 }
 
 it("reads the Rhythm engine connected from its stars under the catalog provider an install kept", async () => {
@@ -80,7 +77,7 @@ it("reads the Rhythm engine connected from its stars under the catalog provider 
   );
   const row = await engineRow();
   expect(row).not.toHaveTextContent("NOT CONNECTED");
-  expect(row).toHaveTextContent("AVAILABLE · ACCESS AUTHORIZED");
+  expect(row).toHaveTextContent(/AVAILABLE.*Access authorized/s);
   expect(row).not.toHaveTextContent("Observation time unavailable");
 });
 
@@ -91,7 +88,7 @@ it("reads the Rhythm engine connected once it answered the map, when none of the
   render(<App />);
   const row = await engineRow();
   await waitFor(() =>
-    expect(row).toHaveTextContent("AVAILABLE · ACCESS AUTHORIZED"),
+    expect(row).toHaveTextContent(/AVAILABLE.*Access authorized/s),
   );
   expect(row).not.toHaveTextContent("NOT CONNECTED");
   expect(row).toHaveTextContent(/Retrieved: /);

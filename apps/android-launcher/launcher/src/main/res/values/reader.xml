@@ -1,0 +1,10 @@
+<resources>
+    <!-- Ui.night: the reader's window starts in its own colour, so opening it never flashes another one. -->
+    <color name="reader_night">#ff101a22</color>
+    <style name="DashboardReader" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/reader_night</item>
+        <item name="android:colorBackground">@color/reader_night</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

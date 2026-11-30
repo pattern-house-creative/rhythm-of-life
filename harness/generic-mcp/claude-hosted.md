@@ -13,7 +13,7 @@ is optional exposure infrastructure. Keep the app behind its own protection, pre
 Host header, add the hostname to engine.allowedHosts, and restart the engine after validating its
 configuration. Block every other path at the tunnel. Keep TLS certificate checks enabled.
 
-Give this client its own credential:
+Choose the credential for the account being connected. For a client approved to write, create a harness credential:
 
 ```sh
 ./rhythm token create claude-connector
@@ -23,6 +23,16 @@ The CLI writes the credential privately and registers its hash. Do not put it in
 logs, command arguments or screenshots. A token without a person binding has the household view.
 With memory scopes off, separate client credentials do not isolate household data.
 They provide separate revocation. A harness token permits reads and supported writes.
+
+For a second account, such as a work account, that should read the same records as your personal Claude, use a reader credential:
+
+```sh
+./rhythm token create work-reader --role reader --read-as personal
+```
+
+Enter the work credential from its protected file in the work account’s header setup below.
+The personal credential stays in its own account. See the [CLI guide](../../cli/README.md)
+for host-role setup and reader revocation.
 
 ## Add the connector
 

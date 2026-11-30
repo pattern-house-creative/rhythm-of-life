@@ -59,12 +59,29 @@ One page per adapter: what it does, what to set up first, its settings and limit
 - [dev/importing.md](dev/importing.md): how code from the private version comes in.
 - [dev/engine.md](dev/engine.md): the engine's services, roles, tools, scheduler and adapters.
 - [dev/adapters.md](dev/adapters.md): writing an adapter.
+- [dev/connectors.md](dev/connectors.md): the connector host: providers installed apart from the engine, connections,
+  actions recorded before they are sent, and health apart from data age ([the protocol](../contracts/connectors/README.md),
+  [the reference provider](../connectors/reference/README.md)).
 - [dev/migration-compat.md](dev/migration-compat.md): migration checksums and an existing install's overlay.
 - [dev/connection-ideas.md](dev/connection-ideas.md): ways the map could find more links, kept for later.
 - [dev/screens.md](dev/screens.md): live screens, the contract between the engine, the app and the docs.
+- [dev/sky-selection.md](dev/sky-selection.md): which stars the sky shows and names, rule by rule, and how to tell a
+  missing star from an unnamed or off-screen one. [dev/performance.md](dev/performance.md): the scripts that measure
+  the web app, its API and the Android launcher.
 - [dev/studio.md](dev/studio.md): Studio, an AI client drafting a dashboard live on one screen before it is saved.
+- [dev/agent-work.md](dev/agent-work.md): agent work, the hub: the words, the tables, the flows and the
+  commands. Then [dev/work-layer.md](dev/work-layer.md) (tickets, approvals, lanes, receipts and status by evidence),
+  [dev/dispatch.md](dev/dispatch.md) (Rhythm handing approved tickets to leads in T3), [dev/model-pool.md](dev/model-pool.md)
+  (the pool every launch and move picks from), [dev/agent-team.md](dev/agent-team.md) (the Agent Team and Projects
+  pages), [dev/agent-sessions.md](dev/agent-sessions.md) (T3 sessions and their controls) and
+  [../harness/hooks/work-hooks.md](../harness/hooks/work-hooks.md) (sessions you run outside T3).
 - [dev/design-system.md](dev/design-system.md): the app's design tokens (palette, type, space, focus, touch, motion), the
   frame Rhythm draws around a dashboard and what its author owns, and the launcher's matching names.
+- [dev/rhythm-sky-watch-face.md](dev/rhythm-sky-watch-face.md): the design of Rhythm Sky, a watch face for a round
+  64-colour Garmin screen (time, glucose with its trend and age, heart rate, battery), with an exact-size
+  [mockup](dev/rhythm-sky-watch-face-mockup.html) that checks its own layout. The
+  [Fenix 6X Pro guide](../apps/connect-iq/README.md) covers installation, updates, relay setup and
+  combined tests for Sky, Daily, Training and Glucose Now.
 - [dev/second-brain-parity/](dev/second-brain-parity/README.md): the design notes of the memory and search work: measurements, rules and verdicts.
 - [dev/memory.md](dev/memory.md): memory scopes, identity and ownership: who may read and change what once memories can
   be private, the `memory.scopes` switch, what each read path filters, and who owns each record.

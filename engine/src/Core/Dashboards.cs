@@ -19,12 +19,18 @@ public sealed partial record DashboardFeed(string Name, string Kind, string Star
     public string? Problem(int i)
     {
         if (Name is null || !FeedName().IsMatch(Name)) return $"feeds[{i}].name is a letter then up to 39 letters, digits or underscores";
-        if (Kind is not ("data" or "contents" or "links" or "log" or "memories" or "projects")) return $"feeds[{i}].kind must be data, contents, links, log, memories or projects";
+        if (Kind is not ("data" or "contents" or "links" or "log" or "memories" or "projects" or "sessions" or "team"))
+            return $"feeds[{i}].kind must be data, contents, links, log, memories, projects, sessions or team";
         // A memories feed reads memories by filter (MemoryMatch), not a star: where (none is every memory its reader
         // reads) and limit, how many of the newest it gives.
         if (Kind == "projects")
             return Star is null && Days is null && By is null && Metrics is null && Limit is null && Log is null
                 && Subject is null && Where is null && FullText is null ? null : $"feeds[{i}]: a projects feed takes only name and kind";
+        // A sessions feed reads the agent sessions Rhythm observes in its connected T3 environments (docs/dev/agent-sessions.md).
+        // A team feed reads Agent Team's own view: decisions, hand-offs, dispatch, Outside T3 and the timeline (docs/dev/agent-team.md).
+        if (Kind is "sessions" or "team")
+            return Star is null && Days is null && By is null && Metrics is null && Limit is null && Log is null
+                && Subject is null && Where is null && FullText is null ? null : $"feeds[{i}]: a {Kind} feed takes only name and kind";
         if (Kind == "memories")
         {
             if (Star is not null || Days is not null || By is not null || Metrics is not null || Log is not null || Subject is not null)
@@ -79,10 +85,16 @@ public sealed partial record DashboardFeed(string Name, string Kind, string Star
 // What a version may write, declared at save time like its feeds; the engine refuses anything not declared. log adds
 // entries to a log (numbers with a unit, check-offs, notes) for a subject; sheet sets cells within `Range` and/or
 // adds rows at the end of tab `AppendTo` of a Google Sheet star; doc replaces the text under heading `Section`, a cell
-// of table `Table` (0 is the first), or adds to the end (`Append`) of a Google Doc star.
+// of table `Table` (0 is the first), or adds to the end (`Append`) of a Google Doc star; action asks an installed
+// connector provider for its typed action `Action` on a star of its own (docs/dev/connectors.md).
 public sealed partial record DashboardWrite(string Name, string Kind, string? Log = null, string? Subject = null, string? Star = null,
-    string? Range = null, string? AppendTo = null, string? Section = null, int? Table = null, bool? Append = null)
+    string? Range = null, string? AppendTo = null, string? Section = null, int? Table = null, bool? Append = null, string? Action = null,
+    string? Verb = null)
 {
+    // Whether it names a star of its own: a log has none until it has numbers, and session and team writes act on T3 and
+    // Rhythm's own records. Every check of a draft's stars (save_dashboard, the studio) asks this, so a new starless kind
+    // is added once.
+    public bool NamesStar() => Kind is not ("log" or "session" or "team");
     // People from rhythm.yaml, then household; the first person is the default.
     public static IReadOnlyList<string> Subjects => RhythmConfig.Current.Subjects;
     public static string DefaultSubject => RhythmConfig.Current.FirstPerson;
@@ -90,13 +102,41 @@ public sealed partial record DashboardWrite(string Name, string Kind, string? Lo
     public string? Problem(int i)
     {
         if (Name is null || !WriteName().IsMatch(Name)) return $"writes[{i}].name is a letter then up to 39 letters, digits or underscores";
-        if (Kind is not ("log" or "sheet" or "doc")) return $"writes[{i}].kind must be log, sheet or doc";
+        if (Kind is not ("log" or "sheet" or "doc" or "action" or "session" or "team")) return $"writes[{i}].kind must be log, sheet, doc, action, session or team";
+        if (Action is not null && Kind != "action") return $"writes[{i}]: action is for action writes";
+        if (Verb is not null && Kind is not ("session" or "team")) return $"writes[{i}]: verb is for session and team writes";
+        // team: one of Agent Team's own writes (docs/dev/agent-team.md): answer a decision, pause or resume dispatch, a hand-off.
+        if (Kind == "team")
+        {
+            if (Verb is null || !Knowledge.Connectors.AgentTeam.Verbs.Contains(Verb))
+                return $"writes[{i}].verb is one of {string.Join(", ", Knowledge.Connectors.AgentTeam.Verbs)}";
+            if (Star is not null || Log is not null || Subject is not null || Range is not null || AppendTo is not null || Section is not null || Table is not null || Append is not null)
+                return $"writes[{i}]: a team write takes only verb";
+            return null;
+        }
+        // session: one verb a person may use on an agent session from this page (docs/dev/agent-sessions.md).
+        if (Kind == "session")
+        {
+            if (Verb is null || !Knowledge.Connectors.T3Runtime.Verbs.Contains(Verb))
+                return $"writes[{i}].verb is one of {string.Join(", ", Knowledge.Connectors.T3Runtime.Verbs)}";
+            if (Star is not null || Log is not null || Subject is not null || Range is not null || AppendTo is not null || Section is not null || Table is not null || Append is not null)
+                return $"writes[{i}]: a session write takes only verb";
+            return null;
+        }
         if (Kind == "log")
         {
             if (Log is null || !LogName().IsMatch(Log)) return $"writes[{i}].log names the log: a lowercase letter, then up to 39 lowercase letters, digits or hyphens";
             if (Subject is not null && !Subjects.Contains(Subject)) return $"writes[{i}].subject is {SubjectList}";
             if (Star is not null || Range is not null || AppendTo is not null || Section is not null || Table is not null || Append is not null)
                 return $"writes[{i}]: a log write takes only log and subject";
+            return null;
+        }
+        if (Kind == "action")
+        {
+            if (string.IsNullOrWhiteSpace(Star) || Star.Length > 1000) return $"writes[{i}].star is the graphId of a connector's star from explore_graph";
+            if (Action is null || !ActionName().IsMatch(Action)) return $"writes[{i}].action names the provider's action, such as card.rename";
+            if (Log is not null || Subject is not null || Range is not null || AppendTo is not null || Section is not null || Table is not null || Append is not null)
+                return $"writes[{i}]: an action write takes only star and action";
             return null;
         }
         if (string.IsNullOrWhiteSpace(Star) || Star.Length > 1000) return $"writes[{i}].star is the graphId of a Google {(Kind == "sheet" ? "Sheet" : "Doc")} from explore_graph";
@@ -121,6 +161,7 @@ public sealed partial record DashboardWrite(string Name, string Kind, string? Lo
     public DashboardWrite Normalized(string? subject = null) => Kind == "log" ? this with { Subject = Subject ?? subject ?? DefaultSubject } : this;
     [GeneratedRegex("^[a-z][A-Za-z0-9_]{0,39}$")] private static partial Regex WriteName();
     [GeneratedRegex("^[a-z][a-z0-9-]{0,39}$")] private static partial Regex LogName();
+    [GeneratedRegex("^[a-z][a-z0-9.-]{0,63}$")] private static partial Regex ActionName();
 }
 // A Sheets A1 range with a tab: 'My tab'!B2:D40, Budget!A1 or Budget!C:C. Rows and columns are 1-based; an open end is
 // int.MaxValue.
@@ -419,7 +460,7 @@ public sealed record DashboardDraft(string Title, string Description, string Htm
     // with memory.scopes on, whose scopes it lands in; unless a feed reads memories (kind memories), which reads by filter
     // for each reader as that reader reads them, and needs no star to say what the dashboard is about. Null when it holds.
     public static string? Unanchored(IReadOnlyList<DashboardFeed> feeds, IReadOnlyCollection<string> named) =>
-        named.Count > 0 || feeds.Any(f => f.Kind is "memories" or "projects") ? null
+        named.Count > 0 || feeds.Any(f => f.Kind is "memories" or "projects" or "sessions" or "team") ? null
             : "At least one feed or write names a star; add a feed for a star the dashboard is about";
     public static string? WritesProblem(IReadOnlyList<DashboardWrite>? writes)
     {
@@ -452,7 +493,7 @@ public sealed class DashboardStore(NpgsqlDataSource writer, Relationships.Relati
     // when it is a next version. With scopes on it lands in the narrowest scope of the stars it names and the logs it
     // reads and writes, a log that names no subject being the caller's own.
     public async Task<(Guid Id, int Version)> Save(Guid principal, Guid? dashboard, int? restore, DashboardDraft? draft,
-        IReadOnlyList<DashboardStar> stars, string note, CancellationToken ct, DashboardLayout? layout = null)
+        IReadOnlyList<DashboardStar> stars, string note, CancellationToken ct, DashboardLayout? layout = null, bool? test = null)
     {
         var subject = await scopes.LogSubject(principal, ct);
         var version = draft is null ? new JsonObject { ["note"] = note } : new JsonObject {
@@ -460,6 +501,7 @@ public sealed class DashboardStore(NpgsqlDataSource writer, Relationships.Relati
             ["feeds"] = JsonSerializer.SerializeToNode(draft.Feeds.Select(f => f.Normalized(subject)).ToArray(), DashboardDraft.Json),
             ["writes"] = JsonSerializer.SerializeToNode((draft.Writes ?? []).Select(w => w.Normalized(subject)).ToArray(), DashboardDraft.Json),
             ["stars"] = JsonSerializer.SerializeToNode(stars, DashboardDraft.Json) };
+        if (test.HasValue) version["test"] = test.Value;
         if (layout is not null) version["layout"] = JsonNode.Parse(layout.ToJson());
         // The stars it names: a restore's are the restored version's, as it was last arranged.
         IEnumerable<string> named = [.. stars.Select(s => s.GraphId), .. Focused(layout)];
@@ -571,8 +613,12 @@ public sealed class DashboardStore(NpgsqlDataSource writer, Relationships.Relati
         cmd.Parameters.Add(DerivedScopes.Parameter("s", await scopes.Stars(principal, ct)));
         return await cmd.ExecuteScalarAsync(ct) as string;
     }
-    // Deletes a dashboard, named by its current title as well as its id; its versions, writes and corner cards go too.
-    public Task<string> Delete(Guid principal, Guid dashboard, string title, CancellationToken ct) =>
+    public Task<string> SetTest(Guid principal, Guid dashboard, bool test, CancellationToken ct) =>
+        Call("SELECT set_dashboard_test(@p,@d,@test,@s)::text", principal, ct, ("d", dashboard), ("test", test));
+
+    // Omitting the title requests fixture-only deletion under the same row lock as the delete.
+    public Task<string> Delete(Guid principal, Guid dashboard, string? title, CancellationToken ct) =>
+        title is null ? Call("SELECT delete_dashboard(@p,@d,NULL,@s)::text", principal, ct, ("d", dashboard)) :
         Call("SELECT delete_dashboard(@p,@d,@t,@s)::text", principal, ct, ("d", dashboard), ("t", title));
     // The stars pinned to the sky, oldest first; pinning one answers them all. With scopes on a pin takes its star's
     // subject, so a person's pin of their private star is theirs.

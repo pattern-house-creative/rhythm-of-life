@@ -153,11 +153,39 @@ it("renders an automatic preview with current data and truthful provenance", asy
   expect(screen.getByRole("heading", { name: "Garden journal" })).toBeVisible();
   expect(document.querySelector(".preview-head .lucide-arrow-up-right")).not.toBeNull();
   expect(screen.getByRole("img")).toHaveAccessibleName(/Last 2 values/);
+  // The card asks for the preview read: each feed's shape and freshness, fewer rows.
   expect(session.dashboardData).toHaveBeenCalledWith(
     board.id,
     board.version,
     expect.any(AbortSignal),
+    true,
   );
+});
+it("draws the same card from a preview read: the newest rows are whole, and a cut count says so", () => {
+  // The preview keeps the newest rows of a long series and says how many there are.
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    metric: "temperature",
+    unit: "°C",
+    date: `2026-${String(5 + Math.floor(i / 28)).padStart(2, "0")}-${String((i % 28) + 1).padStart(2, "0")}`,
+    mean: 10 + (i % 9),
+  }));
+  const full = summary({ ...feed, rows });
+  const preview = summary({ ...feed, rows: rows.slice(-200), previewOf: 365 });
+  expect(preview).toEqual(full);
+  expect(preview).toMatchObject({ kind: "generated", partial: false });
+  // A log's count from a preview is marked as more, never as a total; cut short is still partial.
+  expect(
+    summary({
+      ...feed,
+      kind: "log",
+      log: "garden",
+      entries: [{ note: "Plant basil", date: "2026-11-13" }],
+      previewOf: 40,
+    }),
+  ).toMatchObject({ value: "1+ entries", partial: false });
+  expect(summary({ ...feed, rows, previewOf: 365, truncated: true })).toMatchObject({
+    partial: true,
+  });
 });
 it("keeps a ready card while covered, sleeps while hidden and refreshes when due on return", async () => {
   vi.useFakeTimers();
@@ -200,6 +228,7 @@ it("clears previous data on refresh failure and reads a newer version coherently
     board.id,
     3,
     expect.any(AbortSignal),
+    true,
   );
 });
 it("aborts an interrupted preview and rejects mismatched data versions", async () => {

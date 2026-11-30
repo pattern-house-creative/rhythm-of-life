@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "op": "connect",
+  "connection": {
+    "id": "00000000-0000-4000-8000-0000000000c4", "connector": "reference", "origin": "installed", "label": "Sam's board",
+    "subject": "sam", "account": "board-sam", "accountLabel": "Sam's board (DEMO)", "managedBy": "rhythm", "mode": "paused",
+    "credential": "present",
+    "health": { "state": "ok", "reason": null, "checkedAt": "2026-10-28T12:00:00Z" },
+    "data": { "syncedAt": null, "records": null, "newestAt": null, "failedAt": null, "reason": null },
+    "actions": { "open": 0, "recent": [] },
+    "createdAt": "2026-10-28T12:00:00Z", "updatedAt": "2026-10-28T12:00:00Z"
+  },
+  "disconnected": null
+}

@@ -1,4 +1,3 @@
-import { instance, personName } from "./instance";
 import {
   useCallback,
   useId,
@@ -8,7 +7,10 @@ import {
   useState,
 } from "react";
 import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronUp, RefreshCw } from "lucide-react";
+import { DashboardActions, type DashboardScreen } from "./DashboardActions";
+import { EditSheet } from "./DashboardEdits";
 import type { Dashboard, DashboardWriteRecord } from "./dashboards";
 import type { GraphSession } from "./liveGraph";
 import {
@@ -44,73 +46,6 @@ const day = (iso: string) =>
 const when = (iso: string) =>
   `${day(iso)}, ${new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 
-// What the declared writes let this dashboard do, in words, for the Allow edits switch: each
-// write as the operations the engine allows it (DashboardWrite in engine/src/Core/Dashboards.cs,
-// Adapters/Drive/DriveWrites.cs). A log write adds entries; a sheet write sets cells within its
-// range and adds rows to the end of a tab; a doc write replaces the text under one heading or in
-// a cell of one table, or adds to the end. A file's operations are named together, the file once,
-// in words no longer than the switch's description took before on a phone.
-const listed = (items: string[], last = "and") =>
-  items.length < 2
-    ? (items[0] ?? "")
-    : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`;
-interface FileChanges {
-  title: string;
-  cells: string[];
-  rows: string[];
-  replace: string[];
-  end: boolean;
-}
-function allowedChanges(d: Dashboard) {
-  // In the order declared; a file where its first write is.
-  const changes: (string | FileChanges)[] = [];
-  const files = new Map<string, FileChanges>();
-  for (const w of d.writes) {
-    if (w.kind === "log") {
-      changes.push(
-        `add to the ${w.log} log${w.subject && instance().people.length > 1 ? ` for ${personName(w.subject)}` : ""}`,
-      );
-      continue;
-    }
-    const key = `${w.kind}:${w.star ?? w.name}`;
-    let file = files.get(key);
-    if (!file) {
-      file = {
-        title: d.stars.find((s) => s.graphId === w.star)?.title ?? "a file",
-        cells: [],
-        rows: [],
-        replace: [],
-        end: false,
-      };
-      files.set(key, file);
-      changes.push(file);
-    }
-    if (w.kind === "sheet") {
-      // A declared range is a tab and its cells: 'My tab'!B2:D40 or Budget!B2:D40.
-      const range = w.range?.match(/^(?:'((?:[^']|'')+)'|([^!]+))!(.+)$/);
-      if (range)
-        file.cells.push(
-          `set cells ${range[3]} on the ${range[1]?.replace(/''/g, "'") ?? range[2]} tab`,
-        );
-      else if (w.range) file.cells.push(`set cells ${w.range}`);
-      if (w.appendTo) file.rows.push(`add rows to the ${w.appendTo} tab`);
-    } else if (w.section !== undefined)
-      file.replace.push(`under “${w.section}”`);
-    else if (w.table !== undefined)
-      file.replace.push(`in a cell of table ${w.table + 1}`);
-    else file.end = true;
-  }
-  return changes
-    .map((c) => {
-      if (typeof c === "string") return c;
-      if (c.cells.length || c.rows.length)
-        return `${listed([...c.cells, ...c.rows])} of ${c.title}`;
-      if (!c.replace.length) return `add to the end of ${c.title}`;
-      const replace = `replace the text ${listed(c.replace, "or")} in ${c.title}`;
-      return c.end ? `${replace}, and add to its end` : replace;
-    })
-    .join("; ");
-}
 type Notice =
   | { kind: "done" | "undone"; write: DashboardWriteRecord }
   | { kind: "failed"; reason: string };
@@ -128,6 +63,12 @@ export interface DashboardParts {
     },
   ) => ReactNode;
   starTitle?: (graphId: string) => string | undefined;
+}
+
+interface DashboardToolbar {
+  slot: HTMLElement | null;
+  screen?: DashboardScreen;
+  onReader?: () => void;
 }
 
 function ago(at: number, now: number) {
@@ -153,6 +94,8 @@ export default function DashboardView({
   bare = false,
   renderPart,
   starTitle,
+  toolbar,
+  fullHeader,
 }: {
   id: string;
   session: Pick<
@@ -161,6 +104,7 @@ export default function DashboardView({
     | "dashboardData"
     | "dashboardWrite"
     | "dashboardUndo"
+    | "dashboardSetTest"
     | "dashboardAllowEdits"
     | "dashboardLayout"
     | "dashboards"
@@ -172,6 +116,9 @@ export default function DashboardView({
   renderPart?: DashboardParts["renderPart"];
   // A star's title, for a map's focus in its label.
   starTitle?: DashboardParts["starTitle"];
+  // External header slots keep the actions beside the host navigation.
+  fullHeader?: HTMLElement | null;
+  toolbar?: DashboardToolbar;
 }) {
   const {
     dashboard,
@@ -195,9 +142,13 @@ export default function DashboardView({
   // On a phone the status line folds to one row; this unfolds the rest.
   const [more, setMore] = useState(false);
   const moreId = useId();
-  const editTargetsId = useId();
+  // A refused write can open the same disclosure as the gear.
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // Edits as they were set while this version is open (null: as saved), the
   // last change with its Undo, and whether either is on its way.
+  const [fixture, setFixture] = useState<{ id: string; test: boolean } | null>(
+    null,
+  );
   const [edits, setEdits] = useState<{ key: string; on: boolean } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [pending, setPending] = useState(false);
@@ -276,12 +227,15 @@ export default function DashboardView({
   ) => {
     if (!dashboard || !session.dashboardWrite)
       return reply({ ok: false, reason: "Changes aren't available here." });
-    if (!editsOn)
+    if (!editsOn) {
+      // Someone asked the page for a change: unfold the settings, so the switch is in reach.
+      if (dashboard.writes.length) setSettingsOpen(true);
       return reply({
         ok: false,
         reason:
-          "Edits are off for this dashboard. Turn on Allow edits below it to make changes.",
+          "Edits are off for this dashboard. Turn on Allow edits in Dashboard settings to make changes.",
       });
+    }
     if (writing.current)
       return reply({
         ok: false,
@@ -294,8 +248,16 @@ export default function DashboardView({
       .then(
         (answer) => {
           if (answer.ok) {
-            setNotice({ kind: "done", write: answer.write });
-            reply({ ok: true, summary: answer.write.summary });
+            // A session or team write has no Undo, and the page that asked draws its own
+            // outcome (Agent Team's toast); every other write shows here with its Undo.
+            if (answer.write.kind !== "session" && answer.write.kind !== "team")
+              setNotice({ kind: "done", write: answer.write });
+            // A session action has no inverse, so no Undo: the page hears how far its outcome is known.
+            reply(
+              answer.action
+                ? { ok: true, summary: answer.write.summary, action: answer.action }
+                : { ok: true, summary: answer.write.summary },
+            );
           } else reply(answer);
         },
         // No answer from the app's server (it timed out, or the connection or a front
@@ -357,17 +319,80 @@ export default function DashboardView({
     }
   };
 
-  if (dashboard === undefined)
+  const canMark =
+    !!session.dashboardSetTest && typeof dashboard?.test === "boolean";
+  const marked = fixture?.id === id ? fixture.test : dashboard?.test === true;
+  const mark = async () => {
+    if (!session.dashboardSetTest || !dashboard) return;
+    setPending(true);
+    try {
+      const test = await session.dashboardSetTest(dashboard.id, !marked);
+      setFixture({ id: dashboard.id, test });
+    } catch {
+      setNotice({
+        kind: "failed",
+        reason:
+          "The test fixture setting couldn't be changed. Reopen the dashboard to check it.",
+      });
+    } finally {
+      setPending(false);
+    }
+  };
+  const writable = !!dashboard?.writes.length;
+  const settings =
+    canMark || writable || toolbar?.screen || toolbar?.onReader ? (
+      <DashboardActions
+        id={id}
+        screen={toolbar?.screen}
+        onReader={toolbar?.onReader}
+        editsOn={writable && editsOn}
+        open={settingsOpen}
+        setOpen={setSettingsOpen}
+      >
+        {writable && dashboard && (
+          <EditSheet
+            dashboard={dashboard}
+            on={editsOn}
+            disabled={pending || !session.dashboardAllowEdits}
+            onAllow={(on) => void allow(on)}
+          />
+        )}
+        {canMark && (
+          <section className="dashboard-edit-sheet">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={marked}
+              className="dashboard-allow"
+              disabled={pending}
+              onClick={() => void mark()}
+            >
+              <span className="switch-track" aria-hidden="true">
+                <span className="switch-thumb" />
+              </span>
+              Test fixture
+            </button>
+            <p className="edit-scope">
+              Agents can delete a marked dashboard without asking.
+            </p>
+          </section>
+        )}
+      </DashboardActions>
+    ) : null;
+  const hostSettings = toolbar?.slot && createPortal(settings, toolbar.slot);
+  if (!dashboard || !arrangement)
     return (
-      <p className="dashboard-status" aria-busy="true">
-        Opening this dashboard…
-      </p>
-    );
-  if (dashboard === null || !arrangement)
-    return (
-      <p className="dashboard-status">
-        This dashboard is unavailable right now. Try again later.
-      </p>
+      <>
+        {hostSettings}
+        <p
+          className="dashboard-status"
+          aria-busy={dashboard === undefined || undefined}
+        >
+          {dashboard === undefined
+            ? "Opening this dashboard…"
+            : "This dashboard is unavailable right now. Try again later."}
+        </p>
+      </>
     );
   const feeds = current?.read ? Object.entries(current.read.feeds) : [];
   // When each feed's measurements were recorded, named, for the status line's details.
@@ -449,13 +474,11 @@ export default function DashboardView({
       />
     </>
   );
-  return (
-    <div className="dashboard-view">
-      {controls.ui}
-      {(bare || current?.refreshFailed) && (
-        // When the measurements were recorded, then when the data was read; full screen says
-        // it as a card does, the reader names each feed.
+  const top = (
+    <>
+      {(bare || current?.refreshFailed || (busy && current?.read)) && (
         <p className="dashboard-freshness" role="status">
+          {busy && current?.read && "Refreshing dashboard data. "}
           {current?.refreshFailed &&
             (current.read
               ? "Refresh failed. "
@@ -476,6 +499,18 @@ export default function DashboardView({
             ` · ${missing.length} of ${feeds.length} feeds unavailable`}
         </p>
       )}
+      {!toolbar && settings}
+    </>
+  );
+  return (
+    <div className="dashboard-view">
+      {controls.ui}
+      {hostSettings}
+      {fullHeader !== undefined
+        ? fullHeader && createPortal(top, fullHeader)
+        : (bare || current?.refreshFailed || (!toolbar && settings)) && (
+            <div className="dashboard-top">{top}</div>
+          )}
       {failed?.fellBack && failed.version !== dashboard.version && (
         <p className="dashboard-notice" role="status">
           Version {failed.version} didn’t draw (
@@ -523,13 +558,15 @@ export default function DashboardView({
             <>
               <Check size={14} aria-hidden="true" />
               {notice.write.summary}
-              <button
-                className="dashboard-undo"
-                disabled={pending || !session.dashboardUndo}
-                onClick={() => void undo(notice.write)}
-              >
-                Undo
-              </button>
+              {notice.write.kind !== "session" && notice.write.kind !== "team" && (
+                <button
+                  className="dashboard-undo"
+                  disabled={pending || !session.dashboardUndo}
+                  onClick={() => void undo(notice.write)}
+                >
+                  Undo
+                </button>
+              )}
             </>
           )}
         </p>
@@ -569,29 +606,6 @@ export default function DashboardView({
             </li>
           ))}
         </ul>
-      )}
-      {dashboard.writes.length > 0 && (
-        <div className="dashboard-edits">
-          <button
-            className="dashboard-allow"
-            role="switch"
-            aria-checked={editsOn}
-            aria-describedby={editTargetsId}
-            disabled={pending || !session.dashboardAllowEdits}
-            onClick={() => void allow(!editsOn)}
-          >
-            <span className="switch-track" aria-hidden="true">
-              <span className="switch-thumb" />
-            </span>
-            Allow edits
-          </button>
-          <p id={editTargetsId}>
-            {editsOn ? "It can " : "When on, it can "}
-            {allowedChanges(dashboard)}.
-            {editsOn &&
-              " Changes are kept in its history; the latest made here has Undo."}
-          </p>
-        </div>
       )}
       <div className={`dashboard-meta${more ? " open" : ""}`} hidden={bare}>
         <button

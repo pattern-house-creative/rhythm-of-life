@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import {
   act,
   render,
@@ -48,12 +49,8 @@ it("leaves sources the household doesn't use off the home screen, and lists them
     "data-empty",
     "recovery training",
   );
-  await user.click(
-    within(hint).getByRole("button", { name: "Sources & settings" }),
-  );
-  const sources = await screen.findByRole("dialog", {
-    name: "Sources & settings",
-  });
+  await openSettings(user, "Sources");
+  const sources = await screen.findByRole("region", { name: "Sources settings" });
   expect(within(sources).getAllByText("NOT CONNECTED").length).toBeGreaterThan(
     1,
   );

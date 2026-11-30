@@ -58,6 +58,8 @@ public sealed partial class HarnessTools
             if (control is not null)
             {
                 var c = manifest.Deserialize<DashboardControl[]>(DashboardDraft.Json)!.FirstOrDefault(c => c.Id == control);
+                // The value as its control takes it, whether the client sent it as a JSON value or as its text.
+                if (c is not null && value is { } sent) value = c.Typed(sent);
                 if (c is null || value is null || !c.Accepts(value.Value)) throw new McpException("The control or typed value is unavailable; discover controls first");
             }
             var args = new JsonObject { ["dashboard"] = dashboardId, ["version"] = version };

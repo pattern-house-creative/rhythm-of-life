@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { loadObservatory, requestGarminSync } from "./apiClient";
 import type { ObservatoryData } from "./model";
 import { glucoseSlot, unavailableHealth } from "../server/healthState";
 import { retryDelay } from "./retry";
+
+// Hiding is synchronous so private content is covered before React draws again.
+function cover() {
+  document.documentElement.classList.add("privacy-curtain");
+}
 
 type Part = "latest" | "history" | "garmin";
 const intervals = { latest: 60_000, history: 300_000, garmin: 900_000 };
@@ -21,7 +26,9 @@ const unread = (part: Part): ObservatoryData => {
     ),
   };
 };
-// Each source owns one flight and one timer. Nothing persists across hide/logout.
+// Each source owns one flight and one timer. Hidden, they pause and what was read stays behind the privacy curtain
+// until the first read after the page is shown again answers; lost access, going offline and logout
+// clear it all. Nothing is kept anywhere but in memory.
 export function useHealthRefresh(
   onClear: (failed: boolean) => void = ignoreClear,
 ) {
@@ -29,6 +36,11 @@ export function useHealthRefresh(
   const [error, setError] = useState(false),
     [refreshing, setRefreshing] = useState(false),
     [clock, setClock] = useState(() => Date.now());
+  const mayReveal = useRef(false);
+  useLayoutEffect(() => {
+    if (mayReveal.current && !document.hidden)
+      document.documentElement.classList.remove("privacy-curtain");
+  }, [data, error]);
   const action = useRef({ refresh: () => {}, stop: () => {} });
   useEffect(() => {
     const flights = new Map<Part, AbortController>(),
@@ -50,15 +62,17 @@ export function useHealthRefresh(
       suspended = document.hidden,
       denied = false,
       live = false,
+      checkingReturn = false,
       lastStart = -Infinity;
     const publish = () => {
-      if (stopped || suspended || denied || document.hidden) return;
+      if (stopped || suspended || denied || document.hidden || !parts.latest) return;
       const base = parts.latest ?? {
         ...unavailableHealth(),
         healthMode: "live" as const,
       };
       const history = parts.history,
         garmin = parts.garmin;
+      mayReveal.current = true;
       setData({
         ...base,
         ...(history
@@ -103,18 +117,23 @@ export function useHealthRefresh(
       setError(false);
       accessTries = 0;
     };
-    const clear = (failed = false) => {
+    // Every flight and timer stops; what was read stays.
+    const pause = () => {
       cancelSync();
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
       for (const flight of flights.values()) flight.abort();
       flights.clear();
+      setRefreshing(false);
+    };
+    const clear = (failed = false) => {
+      pause();
       delete parts.latest;
       delete parts.history;
       delete parts.garmin;
-      document.documentElement.classList.add("privacy-curtain");
+      cover();
+      mayReveal.current = !document.hidden;
       setData(null);
-      setRefreshing(false);
       setError(failed);
       onClear(failed);
     };
@@ -139,6 +158,7 @@ export function useHealthRefresh(
           part === "latest" ? undefined : part,
         );
         if (request.signal.aborted || stopped || suspended || denied) return;
+        if (part === "latest") checkingReturn = false;
         parts[part] = next;
         if (part === "latest" && next.healthMode === "live" && !live) {
           live = true;
@@ -147,6 +167,10 @@ export function useHealthRefresh(
         }
       } catch {
         if (request.signal.aborted || stopped || denied) return;
+        if (part === "latest" && checkingReturn) {
+          accessLost();
+          return;
+        }
         parts[part] = unread(part);
         // Source failure stays local. Deployment auth loss clears all private state.
         if (part === "latest" && !live) {
@@ -194,9 +218,18 @@ export function useHealthRefresh(
         if (sync === request) sync = undefined;
       }
     };
+    // A tab switch, a minimised window, the launcher's reader in the background or a page kept for Back: covered and
+    // paused, never cleared, so the app comes back where it was. Shown again, the sources are read at once and the
+    // curtain lifts once the first of them answers (App.tsx), so nothing shows before access is checked again.
     const hide = () => {
       suspended = true;
-      clear();
+      checkingReturn = true;
+      mayReveal.current = false;
+      delete parts.latest;
+      delete parts.history;
+      delete parts.garmin;
+      pause();
+      cover();
     };
     const resume = () => {
       if (document.hidden || stopped || !navigator.onLine) return;

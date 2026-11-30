@@ -1,14 +1,57 @@
 package io.github.pattern_house_creative.rhythm.launcher
 
 import java.net.URI
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 
 const val BUILTIN_GLUCOSE = "builtin:glucose"
 
-enum class TileKind { APP, DASHBOARD, PREVIEW, STAR }
-data class Tile(val kind: TileKind, val target: String) {
+enum class TileKind { APP, DASHBOARD, PREVIEW, STAR, FOLDER, STACK, WIDGET }
+data class Tile(
+    val kind: TileKind, val target: String,
+    val label: String = "", val members: List<String> = emptyList(), val position: Int = 0,
+    val rotate: Boolean = false, val width: Int = 2, val height: Int = 2, val actions: Boolean = false,
+    val actionMembers: Set<String> = emptySet(),
+    val rotationHour: Long? = null,
+    val smart: SmartRotation? = null,
+) {
+    val currentMember get() = members.getOrNull(position) ?: members.firstOrNull()
+    fun cycle(delta: Int, now: ZonedDateTime = ZonedDateTime.now()): Tile {
+        if (members.isEmpty()) return this
+        val next = Math.floorMod(position + delta, members.size)
+        return copy(position = next, rotationHour = if (rotate) hourStart(now) else null,
+            smart = smart?.select(members[next], now))
+    }
+
+    fun withSmartRotation(enabled: Boolean) = copy(smart = if (enabled) smart ?: SmartRotation() else null,
+        rotate = false, rotationHour = null)
+
+    fun forContext(now: ZonedDateTime): Tile = smart?.evaluate(this, now)?.first ?: atHour(now)
+
+    fun withRotation(enabled: Boolean, now: ZonedDateTime = ZonedDateTime.now()) =
+        copy(rotate = enabled, smart = null, rotationHour = if (enabled) hourStart(now) else null)
+
+    fun atHour(now: ZonedDateTime): Tile {
+        if (!rotate || members.isEmpty() || rotationHour == hourStart(now)) return this
+        // Older layouts have no hour marker. Keep their saved selection for the rest of this hour.
+        return copy(position = if (rotationHour == null) position else now.hour % members.size, rotationHour = hourStart(now))
+    }
+
     val key: String get() = "${if (kind == TileKind.PREVIEW) TileKind.DASHBOARD else kind}:$target"
-    val span: Int get() = if (kind == TileKind.PREVIEW) 2 else 1
+    val span: Int get() = when (kind) {
+        TileKind.PREVIEW, TileKind.STACK -> 2
+        TileKind.WIDGET -> width.coerceIn(1, 4)
+        else -> 1
+    }
+    val rows: Int get() = when (kind) {
+        TileKind.PREVIEW, TileKind.STACK -> 2
+        TileKind.WIDGET -> height.coerceIn(1, 6)
+        else -> 1
+    }
 }
+internal fun hourStart(now: ZonedDateTime): Long =
+    now.truncatedTo(ChronoUnit.HOURS).toInstant().toEpochMilli()
+
 const val HOME_LIMIT = 120
 
 /** What a Home page shows. Only grid pages exist today; the saved layout names each page's kind so a
@@ -67,8 +110,12 @@ data class HomeLayout(val tiles: List<Tile> = emptyList(), val dock: List<Tile> 
     }
 
     /** The first page that can take [tile] at its end without growing past [rows]; [pageCount] when none can. */
-    private fun pageWithRoom(tile: Tile, rows: Int): Int =
-        pageLists().indexOfFirst { rowsOf(it + tile) <= rows }.takeIf { it >= 0 } ?: pageCount
+    private fun pageWithRoom(tile: Tile, rows: Int, preferred: Int): Int {
+        val pages = pageLists()
+        for (index in preferred.coerceIn(0, pages.lastIndex)..pages.lastIndex)
+            if (rowsOf(pages[index] + tile) <= rows) return index
+        return pageCount
+    }
 
     // First connection adds real dashboards after the first row without moving or
     // removing existing pins. Empty/failed discovery never manufactures a preview.
@@ -80,12 +127,12 @@ data class HomeLayout(val tiles: List<Tile> = emptyList(), val dock: List<Tile> 
     }
     /** Shows a dashboard as a live preview: in place when it is pinned, otherwise after the first row of the
      * first page with room for it (with [rows] known), or of the first page. */
-    fun showPreview(id: String, rows: Int = 0): HomeLayout {
+    fun showPreview(id: String, rows: Int = 0, preferredPage: Int = 0): HomeLayout {
         val present = tiles.indexOfFirst { it.key == "DASHBOARD:$id" }
         if (present >= 0) return copy(tiles = tiles.mapIndexed { i, t -> if (i == present) t.copy(kind = TileKind.PREVIEW) else t })
         if (tiles.size >= HOME_LIMIT) return this
         val preview = Tile(TileKind.PREVIEW, id)
-        return insertPreviewRow(if (rows > 0) pageWithRoom(preview, rows) else 0, listOf(preview))
+        return insertPreviewRow(if (rows > 0) pageWithRoom(preview, rows, preferredPage) else 0, listOf(preview))
     }
     private fun insertPreviewRow(pageIndex: Int, previews: List<Tile>): HomeLayout {
         if (previews.isEmpty()) return this
@@ -111,12 +158,57 @@ data class HomeLayout(val tiles: List<Tile> = emptyList(), val dock: List<Tile> 
     }
     /** Pins [tile] at the end of the first page with room ([rows] known) or of the last page. A pin that is
      * already on Home keeps its place and takes the new kind. */
-    fun add(tile: Tile, rows: Int = 0): HomeLayout {
+    fun add(tile: Tile, rows: Int = 0, preferredPage: Int = 0): HomeLayout {
         if (tiles.any { it.key == tile.key }) return copy(tiles = tiles.map { if (it.key == tile.key) tile else it }).normalized()
         if (tiles.size >= HOME_LIMIT) return this
-        val target = if (rows > 0) pageWithRoom(tile, rows) else (pageCount - 1).coerceAtLeast(0)
+        val target = if (rows > 0) pageWithRoom(tile, rows, preferredPage) else (pageCount - 1).coerceAtLeast(0)
         return editPages { if (target >= size) add(mutableListOf(tile)) else this[target].add(tile) }.normalized()
     }
+    fun replace(old: Tile, next: Tile) = copy(tiles = tiles.map { if (it.key == old.key) next else it })
+
+    fun group(app: Tile, destination: Tile, folderId: String): HomeLayout {
+        if (app.kind != TileKind.APP || app.key == destination.key || pageOf(destination.key) < 0) return this
+        val folder = when (destination.kind) {
+            TileKind.APP -> Tile(TileKind.FOLDER, folderId, "Folder", listOf(destination.target, app.target))
+            TileKind.FOLDER -> {
+                if (app.target in destination.members || destination.members.size >= HOME_LIMIT) return this
+                destination.copy(members = destination.members + app.target)
+            }
+            else -> return this
+        }
+        return replace(destination, folder).removeHome(app.key)
+    }
+    /** A separated app keeps its exact profile target. A separated dashboard becomes a full preview.
+     * Existing pins keep their places. Reject the entire operation when the result cannot fit. */
+    fun separate(groupKey: String, member: String? = null): HomeLayout? {
+        val group = tiles.firstOrNull { it.key == groupKey } ?: return null
+        val kind = when (group.kind) {
+            TileKind.FOLDER -> TileKind.APP
+            TileKind.STACK -> TileKind.PREVIEW
+            else -> return null
+        }
+        if (member != null && member !in group.members) return null
+        val remaining = if (member == null) emptyList() else group.members - member
+        val kept = if (remaining.size > 1) group.copy(members = remaining, actionMembers = group.actionMembers.intersect(remaining.toSet()),
+            position = remaining.indexOf(group.currentMember).takeIf { it >= 0 } ?: group.position.coerceIn(remaining.indices)) else null
+        // When removing one of two, the surviving member inherits the group's slot.
+        val released = if (member == null) group.members else remaining.takeIf { it.size == 1 }.orEmpty() + member
+        val children = released.map { Tile(kind, it, actions = kind == TileKind.PREVIEW && it in group.actionMembers) }
+        val existing = tiles.associateBy(Tile::key)
+        val replacements = listOfNotNull(kept) + children.filter { it.key !in existing }
+        if (tiles.size - 1 + replacements.size > HOME_LIMIT) return null
+        val previewKeys = if (kind == TileKind.PREVIEW) children.mapTo(hashSetOf(), Tile::key) else emptySet()
+        return withPages(pageLists().map { page ->
+            page.flatMap { tile ->
+                when {
+                    tile.key == groupKey -> replacements
+                    tile.kind == TileKind.DASHBOARD && tile.key in previewKeys -> listOf(tile.copy(kind = TileKind.PREVIEW, actions = tile.target in group.actionMembers))
+                    else -> listOf(tile)
+                }
+            }
+        })
+    }
+
     fun remove(key: String) = editPages { forEach { page -> page.removeAll { it.key == key } } }.copy(dock = dock.filterNot { it.key == key })
     fun removeHome(key: String) = editPages { forEach { page -> page.removeAll { it.key == key } } }
     fun removeDock(key: String) = copy(dock = dock.filterNot { it.key == key })
@@ -205,7 +297,7 @@ data class HomeLayout(val tiles: List<Tile> = emptyList(), val dock: List<Tile> 
     }
     fun dock(tile: Tile) = insertDock(tile,dock.size)
     fun togglePreview(key: String) = copy(tiles = tiles.map {
-        if (it.key != key || it.kind == TileKind.APP || it.kind == TileKind.STAR) it
+        if (it.key != key || it.kind !in listOf(TileKind.DASHBOARD, TileKind.PREVIEW)) it
         else it.copy(kind = if (it.kind == TileKind.PREVIEW) TileKind.DASHBOARD else TileKind.PREVIEW)
     })
 }

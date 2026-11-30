@@ -11,7 +11,8 @@ import {
 } from "../src/modelStatus";
 import type { StatusAnswer } from "../src/modelStatus";
 import { EngineModels } from "../src/EngineModels";
-import { Details } from "../src/Details";
+import { Settings } from "../src/Settings";
+import { settingsProps } from "./settings";
 import { demoAdapter } from "../src/demo";
 import { setInstance, demoInstance } from "../src/instance";
 import { called, rpc, withEngine } from "./engine";
@@ -171,17 +172,8 @@ it("says when the models can't be read, and the demo shows none", async () => {
 
 it("shows the models only in a live install's Sources & settings", async () => {
   const data = await demoAdapter.load();
-  const props = {
-    view: "sources" as const,
-    data,
-    state: "ready" as const,
-    setState: vi.fn(),
-    paused: false,
-    setPaused: vi.fn(),
-    close: vi.fn(),
-    selectNode: vi.fn(),
-  };
-  const { unmount } = render(<Details {...props} />);
+  const props = settingsProps(data, "models");
+  const { unmount } = render(<Settings {...props} />);
   expect(screen.queryByRole("region", { name: "Models" })).toBeNull();
   unmount();
   // Live: the panel reads /api/status when it opens.
@@ -193,7 +185,7 @@ it("shows the models only in a live install's Sources & settings", async () => {
       });
     throw new Error("Unexpected request");
   });
-  render(<Details {...props} />);
+  render(<Settings {...props} />);
   const models = await screen.findByRole("region", { name: "Models" });
   expect(await within(models).findByText("MiniLM")).toBeInTheDocument();
 });

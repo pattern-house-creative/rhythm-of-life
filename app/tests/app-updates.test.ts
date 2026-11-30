@@ -99,25 +99,31 @@ it("otherwise waits for a quiet minute, and longer while a field or a dashboard 
   expect(c.reload).not.toHaveBeenCalled();
 });
 
-it("moves to a waiting version as soon as the app is out of view", () => {
+it("keeps a used dashboard mounted across two tab switches while a new version waits", () => {
   const a = app();
   a.tap();
   a.newVersion();
-  expect(a.reload).not.toHaveBeenCalled();
-  a.show("hidden");
+  for (let pass = 0; pass < 2; pass++) {
+    a.show("hidden");
+    vi.advanceTimersByTime(focusGraceMs * 2);
+    a.show("visible");
+    expect(a.reload).not.toHaveBeenCalled();
+  }
+  vi.advanceTimersByTime(quietMs);
   expect(a.reload).toHaveBeenCalledTimes(1);
 });
 
-it("doesn't move to a waiting version while a phone's file picker hides the app", () => {
+it("keeps a waiting version through a phone file picker and installs it once quiet", () => {
   const a = app();
   a.tap();
   a.newVersion();
   a.picking(true);
   a.show("hidden");
+  vi.advanceTimersByTime(quietMs * 2);
   expect(a.reload).not.toHaveBeenCalled();
   a.picking(false);
   a.show("visible");
-  a.show("hidden");
+  vi.advanceTimersByTime(quietMs);
   expect(a.reload).toHaveBeenCalledTimes(1);
 });
 

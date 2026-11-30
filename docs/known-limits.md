@@ -58,6 +58,28 @@ Only with `memory.tools: on`.
   verification. Automated adapter checks use fakes and deployment checks render the Compose files.
 - **The CareLink plugin is not published yet.** It is a separate, unofficial repository, and when it is out it can
   stop working whenever the vendor changes its service ([adapters/carelink.md](adapters/carelink.md)).
+- **Connector providers are the operator's to install and remove.** `./rhythm connector install` runs on the host;
+  there is no removal command yet (stop the provider's compose project by hand), a connection's own settings and project
+  mappings are stored but not editable in the app, and the keys people enter in Connections are not in the backup: a
+  restore onto a new machine asks for each again ([dev/connectors.md](dev/connectors.md)).
+- **T3 sessions refresh each minute and report less than T3's own app.** T3's MCP event stream is not used; T3 does not
+  report a session's reasoning effort over MCP (it shows as unknown); there is no resume for a stopped run (a message
+  starts a new turn); a launch uses the T3 project's own default model, modes and checkout; and the sign-in is pasted
+  back by hand, since T3 sends the browser to an address on this computer that nothing serves
+  ([dev/agent-sessions.md](dev/agent-sessions.md)).
+- **Dispatch is off until an operator turns it on.** The engine can hand approved tickets to a T3 lead and keep its
+  workers' claims alive once an operator configures it and runs `rhythm dispatch resume`
+  ([dev/dispatch.md](dev/dispatch.md#turning-it-on)). A withdrawn worker is stopped by its lead when the lead acts on
+  Rhythm's message.
+- **A usage limit is learned from a failed turn.** T3 reports no usage windows over MCP, so a target is known to be out
+  once a followed thread stops on it (from T3's own notice, else its error's mark and words), and only then moved around
+  ([dev/model-pool.md](dev/model-pool.md#limits)); a person can mark one out by hand on Agent Team's Models tab.
+- **A question's optional parts need an answer on Agent Team.** It answers part by part and does not use T3's
+  `required: false` or `initialAnswer`, so answer every part there or open the question in T3
+  ([dev/agent-team.md](dev/agent-team.md#questions-in-a-thread)).
+- **A session outside T3 is checked by you, and one without the work hook not at all.** Codex runs a work hook only after
+  you trust it; a session with no work hook leaves Rhythm only the claims and receipts it chose to make, and its work is
+  checked under Needs you only when its closing report says it is done ([../harness/hooks/work-hooks.md](../harness/hooks/work-hooks.md)).
 
 ## Not in this release
 

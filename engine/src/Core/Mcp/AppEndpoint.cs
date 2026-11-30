@@ -139,7 +139,7 @@ public static class AppEndpoint
                         Insights or Feedback => await Insight(context, caller.Id, tool, args, ct),
                         Upload => await AddDocument(uploads!, caller.Id, args, ct, Sessions(context)),
                         Viewer => await ViewerSession(Sessions(context)!, caller.Id, args, ct),
-                        Memories => await AppMemories.Call(context.RequestServices, caller.Id, args, ct),
+                        Memories => await AppMemories.Call(context.RequestServices, caller.Id, args, ct, adapters),
                         EngineStatus => (200, JsonRpc.Result(await context.RequestServices.GetRequiredService<ModelStatus>().App(ct),
                             "The engine's version and each model's state are in structuredContent.")),
                         LatestGlucose => (200, JsonRpc.Result(await health.Latest(caller.Id, Subject(args), ct), "The latest glucose reading is in structuredContent.")),
@@ -216,7 +216,7 @@ public static class AppEndpoint
             return (200, JsonRpc.Result(found, $"{found.recall!.results.Count} stars found by words and meaning; the graph and why are in structuredContent."));
         }
         var query = new GraphQuery(Text(args, "operation") ?? "overview", Text(args, "value"), Text(args, "cursor"));
-        var graph = await host.Read(principal, Ids(args, "knownNodeIds"), Ids(args, "knownEdgeIds"), ct, query);
+        var graph = await host.Read(principal, Ids(args, "knownNodeIds"), Ids(args, "knownEdgeIds"), ct, query, includeCatalog: true);
         // The graph travels once, in structuredContent; the text block only summarizes it.
         return (200, JsonRpc.Result(graph, $"{graph.nodes.Count} nodes and {graph.edges.Count} edges; the graph is in structuredContent."));
     }
@@ -227,7 +227,7 @@ public static class AppEndpoint
         var tools = new List<(string Name, object Tool)>
         {
             (Graph, new { name = Graph,
-                description = "Read the map: the scheduled refresh's snapshot of every star and link, with server-side overview, title search, neighbors, project (value: a project star's id; that project's star, the stars in it and what they link to) and get, paged by cursor; content is get plus one star's current text, and data is get plus one data star's recent daily measurements, both read on request and never stored. No discovery or writes."
+                description = "Read the map overview, neighbors, project members or one star. Search titles and overviews across current map stars and readable catalog memories, projects, work items, saved dashboards and archived documents, paged by cursor. Open a result with get or neighbors. Content reads one record's current text and data reads one data star's recent daily measurements. Outside the overview, a star the overview leaves out carries place {rank, of, holds}; a known id the overview leaves out, or a get that finds nothing, is named in absent with its gate. No discovery or writes."
                     + (recall ? " recall (a question as value, at most 800 characters) is the stars of what combined retrieval finds by words and meaning, best first, with why each is there and a receipt in recall." : ""),
                 inputSchema = new { type = "object", additionalProperties = false,
                     properties = new { knownNodeIds = IdSchema(), knownEdgeIds = IdSchema(),
@@ -244,12 +244,13 @@ public static class AppEndpoint
                     properties = new { id = new { type = "string", format = "uuid" }, value = new { type = "string", @enum = InsightStore.Feedback },
                         until = new { type = "string", format = "date-time" }, note = new { type = "string", minLength = 1, maxLength = 500 } } },
                 annotations = new { readOnlyHint = false, destructiveHint = false, openWorldHint = false } }),
-            (Dashboards, new { name = Dashboards, description = "Saved dashboards. With no arguments, every dashboard's latest version (title, stars, notes, writes, editsAllowed, corners, layout; no page), most recently changed first. With id, that dashboard's version (the latest unless version is given) with its page and feeds. Every version carries its layout ({parts: [{id, kind, x, y, w, h, focus?, dashboard?}]} on a 12 by 12 grid, or null for the page alone), layoutRevision, layoutNote and layoutSavedAt. With id and data true, what that version's feeds hold now, read on request and never stored, with the version's layout. With id, version, layout, base (the layoutRevision the change started from) and note, arranges the newest version in place: the same parts, moved, resized or refocused; answers {ok, layout, layoutRevision}, or {ok false, reason}, with the layout as it stands when it changed since base (apply the change to it and save again; never retried). With id, map (a map part's id), optional version and cursor, that part's focused sky as app_graph pages it, with matched, the count of every match. With id, version and write {name, change}, one of that version's declared writes, once someone has allowed edits; answers {ok, write} or {ok false, reason}. undo (a write's id) puts back what it replaced while nobody has changed it since. id, version and allowEdits turn edits on or off for exactly that version's writes. history true (and optional id) lists the newest writes. cards true lists the corners showing a dashboard's card; corner with dashboard (an id, or null for the stat card) sets one. pins true lists the stars pinned to the sky; pin (a graphId) with pinned true or false pins or unpins one, at most 24.",
+            (Dashboards, new { name = Dashboards, description = "Saved dashboards. With no arguments, every dashboard's latest version (title, stars, notes, writes, editsAllowed, corners, layout; no page), most recently changed first. With id, that dashboard's version (the latest unless version is given) with its page and feeds. Every version carries its layout ({parts: [{id, kind, x, y, w, h, focus?, dashboard?}]} on a 12 by 12 grid, or null for the page alone), layoutRevision, layoutNote and layoutSavedAt. With id and data true, what that version's feeds hold now, read on request and never stored, with the version's layout; with preview true as well, the same feeds at preview size (a launcher card's): each payload keeps its shape with fewer rows and memories and less text, previewOf saying how many there are. With id, version, layout, base (the layoutRevision the change started from) and note, arranges the newest version in place: the same parts, moved, resized or refocused; answers {ok, layout, layoutRevision}, or {ok false, reason}, with the layout as it stands when it changed since base (apply the change to it and save again; never retried). With id, map (a map part's id), optional version and cursor, that part's focused sky as app_graph pages it, with matched, the count of every match. With id, version and write {name, change}, one of that version's declared writes, once someone has allowed edits; answers {ok, write} or {ok false, reason}. undo (a write's id) puts back what it replaced while nobody has changed it since. id and test set or clear the dashboard’s disposable fixture mark. id, version and allowEdits turn edits on or off for exactly that version's writes. history true (and optional id) lists the newest writes. cards true lists the corners showing a dashboard's card; corner with dashboard (an id, or null for the stat card) sets one. pins true lists the stars pinned to the sky; pin (a graphId) with pinned true or false pins or unpins one, at most 24.",
                 inputSchema = new { type = "object", additionalProperties = false,
                     properties = new { id = new { type = "string", format = "uuid" }, version = new { type = "integer", minimum = 1, maximum = 10000 }, data = new { type = "boolean", @const = true },
+                        preview = new { type = "boolean", @const = true },
                         write = new { type = "object", additionalProperties = false, required = new[] { "name", "change" },
                             properties = new { name = new { type = "string", maxLength = 40 }, change = new { type = "object" } } },
-                        undo = new { type = "string", format = "uuid" }, allowEdits = new { type = "boolean" }, history = new { type = "boolean", @const = true },
+                        undo = new { type = "string", format = "uuid" }, allowEdits = new { type = "boolean" }, test = new { type = "boolean" }, history = new { type = "boolean", @const = true },
                         cards = new { type = "boolean", @const = true }, corner = new { type = "string", @enum = Corners },
                         pins = new { type = "boolean", @const = true }, pin = new { type = "string", minLength = 1, maxLength = 1000 }, pinned = new { type = "boolean" },
                         dashboard = new { type = new[] { "string", "null" }, format = "uuid" },
@@ -416,6 +417,8 @@ public static class AppEndpoint
                 return await MapRead(store, new DashboardMap(host, adapters), principal, Guid.Parse(args.GetProperty("id").GetString()!),
                     args.TryGetProperty("version", out var at) ? at.GetInt32() : null, part.GetString()!,
                     args.TryGetProperty("cursor", out var cursor) ? cursor.GetString() : null, ct);
+            if (args.TryGetProperty("test", out var test))
+                return Answer("The fixture mark is set.", Parsed(await store.SetTest(principal, Guid.Parse(args.GetProperty("id").GetString()!), test.GetBoolean(), ct)));
             if (args.TryGetProperty("allowEdits", out var allow))
                 return Answer("Edits are set.", Parsed(await store.AllowEdits(principal, Guid.Parse(args.GetProperty("id").GetString()!),
                     args.GetProperty("version").GetInt32(), allow.GetBoolean(), ct)));
@@ -452,7 +455,8 @@ public static class AppEndpoint
             {
                 var feeds = context.RequestServices.GetRequiredService<DashboardFeeds>();
                 if (await store.Feeds(principal, id, version, ct) is not { } saved) return (404, null);
-                var read = await feeds.Read(principal, saved.Feeds, false, ct);
+                // A launcher card asks for the preview: the same shapes, fewer rows (DashboardFeeds.Preview).
+                var read = await feeds.Read(principal, saved.Feeds, args.TryGetProperty("preview", out _), ct, id);
                 var shown = new JsonObject { ["id"] = id.ToString(), ["version"] = saved.Version };
                 foreach (var (name, value) in saved.Layout) shown[name] = value?.DeepClone();
                 read["dashboard"] = shown;
@@ -693,6 +697,8 @@ public static class AppEndpoint
                 && w.EnumerateObject().Count() == 2 && w.TryGetProperty("name", out var wn) && wn.ValueKind == JsonValueKind.String && wn.GetString()!.Length is > 0 and <= 40
                 && w.TryGetProperty("change", out var c) && c.ValueKind == JsonValueKind.Object;
         if (names.Contains("undo")) return Only("undo") && Id("undo");
+        if (names.Contains("test"))
+            return Only("id", "test") && Id("id") && args.GetProperty("test").ValueKind is JsonValueKind.True or JsonValueKind.False;
         if (names.Contains("allowEdits"))
             return Only("id", "version", "allowEdits") && Id("id") && Version() && args.GetProperty("allowEdits").ValueKind is JsonValueKind.True or JsonValueKind.False;
         if (names.Contains("history")) return Only("history", "id") && True("history") && (!names.Contains("id") || Id("id"));
@@ -714,7 +720,8 @@ public static class AppEndpoint
             return Only("id", "version", "map", "cursor") && Id("id") && (!names.Contains("version") || Version())
                 && args.GetProperty("map") is { ValueKind: JsonValueKind.String } map && DashboardPart.IdFits(map.GetString())
                 && (!names.Contains("cursor") || args.GetProperty("cursor") is { ValueKind: JsonValueKind.String } c && c.GetString()!.Length is > 0 and <= 20);
-        return Only("id", "version", "data") && Id("id") && (!names.Contains("version") || Version()) && (!names.Contains("data") || True("data"));
+        return Only("id", "version", "data", "preview") && Id("id") && (!names.Contains("version") || Version()) && (!names.Contains("data") || True("data"))
+            && (!names.Contains("preview") || names.Contains("data") && True("preview"));
     }
 
     // One of the screens' operations with exactly its arguments; send's command as control_screen checks it, and the

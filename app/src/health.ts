@@ -7,6 +7,8 @@ import type {
   Workout,
 } from "./model.js";
 import { glucoseSlot } from "../server/healthState.js";
+import { fullWhen, shortWhen } from "./timeLabel.js";
+import type { WhenInput } from "./timeLabel.js";
 
 // A source whose adapter is off: the engine does not offer its tools, so the facade leaves it
 // "disconnected" (contracts/README.md 1.4). A connected source that fails is "unavailable".
@@ -104,10 +106,32 @@ export function healthCaption(
   const status = healthStatus(item);
   return `${item.provenance.demo ? "DEMO · " : ""}${status === "available" ? (item.provenance.kind === "archive" ? "Archived observation" : "Recorded observation") : status === "stale" ? "Stale observation" : status === "missing" ? "No measurement" : "Source unavailable"} · ${observationLabel(item.provenance)}`;
 }
-export function observationLabel(value: HealthProvenance) {
-  return value.calendarDate
-    ? `${value.calendarDate} · ${value.timeZone ?? "source calendar"}${value.observedAt ? ` · ${stamp(value.observedAt)}` : " · exact time not supplied"}`
-    : stamp(value.observedAt);
+// When a reading was observed, as a card says it ("Today, 9:05 AM", or a daily figure's
+// "Today"), and in full for a panel's foot or a tooltip (timeLabel.ts).
+export const observedWhen = (value: HealthProvenance): WhenInput => ({
+  at: value.observedAt,
+  calendarDate: value.calendarDate,
+  timeZone: value.timeZone,
+});
+export function observationLabel(value: HealthProvenance, now = Date.now()) {
+  return shortWhen(observedWhen(value), now);
+}
+// The zone a source's day belongs to, from its own readings: a source's entry carries the
+// day alone. Undefined without one, and the install's zone stands in (timeLabel.ts).
+export function sourceDayZone(
+  data: Pick<ObservatoryData, "steps" | "recovery" | "workouts">,
+  source: Pick<SourceStatus, "id" | "calendarDate">,
+) {
+  if (!source.calendarDate) return undefined;
+  return [data.steps, data.recovery, ...data.workouts]
+    .map((r) => r.provenance)
+    .find(
+      (p) =>
+        p.sourceId === source.id && p.calendarDate === source.calendarDate,
+    )?.timeZone;
+}
+export function observationDetail(value: HealthProvenance) {
+  return fullWhen(observedWhen(value), "observed");
 }
 // Only statistics the device recorded for this activity; nothing is derived.
 export function workoutStats(w: Workout) {
@@ -119,12 +143,12 @@ export function workoutStats(w: Workout) {
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }
+// A time on the viewer's own clock, so its zone goes unsaid (timeLabel.ts).
 export function shortTime(iso: string | undefined) {
   return iso && Number.isFinite(Date.parse(iso))
     ? new Date(iso).toLocaleTimeString([], {
         hour: "numeric",
         minute: "2-digit",
-        timeZoneName: "short",
       })
     : "—";
 }

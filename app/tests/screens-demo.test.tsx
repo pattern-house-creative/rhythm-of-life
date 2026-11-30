@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
@@ -564,9 +565,7 @@ it("says so when no other screen is open, and renames this one in Details", asyn
     await within(opened).findByText("No other screen is open right now."),
   ).toBeInTheDocument();
   await user.keyboard("{Escape}{Escape}{Escape}");
-  await user.click(
-    await screen.findByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Home & this screen");
   const field = await screen.findByRole("textbox", {
     name: "This screen's name",
   });
@@ -775,9 +774,7 @@ it("falls back to the default Home when its dashboard was deleted, and says so",
       home: { dashboard: { id: gone }, missing: true },
     }),
   );
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Home & this screen");
   expect(
     await screen.findByText(
       "This screen's Home dashboard was deleted, so it shows the sky and tiles.",

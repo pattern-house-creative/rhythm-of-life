@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rhythm Sky mockup</title>
+<!-- The design of the Rhythm Sky watch face for a round 280 px, 64-colour memory-in-pixel watch
+     (docs/dev/rhythm-sky-watch-face.md). Every frame is drawn from the one layout below, at the watch's own pixel
+     size, and checked as it is drawn. Every reading here is invented: nothing on this page is live. -->
+<style>
+  @font-face {
+    font-family: "Rhythm Manrope";
+    font-weight: 200 800;
+    src: local("Manrope"),
+      url("../../app/node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2") format("woff2");
+  }
+  @font-face {
+    font-family: "Rhythm DM Sans";
+    font-weight: 100 1000;
+    src: local("DM Sans"),
+      url("../../app/node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2") format("woff2");
+  }
+  :root {
+    --ui-sky: #0b1015; --ui-surface: #17252e; --ui-line: #415560;
+    --ui-ink: #eef4f3; --ui-soft: #b8c8cc; --ui-faint: #9cafb5;
+    --ui-mint: #a4daca; --ui-mint-fill: #244039; --ui-mint-edge: #6a9589;
+    --ui-amber: #e6c487; --ui-alert: #e08a97; --ui-focus: #b5e7da;
+    --ui-font: "Rhythm DM Sans", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ui-sky); color: var(--ui-ink); font: 14px/1.45 var(--ui-font); }
+  header, main, section { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+  header { padding-top: 24px; }
+  h1 { font-size: 21px; font-weight: 650; margin: 0 0 4px; }
+  h2 { font-size: 18px; font-weight: 650; margin: 32px 0 8px; }
+  p { margin: 0 0 8px; color: var(--ui-soft); max-width: 78ch; }
+  .demo { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .08em; padding: 2px 7px;
+    border-radius: 6px; border: 1px solid var(--ui-amber); color: var(--ui-amber); vertical-align: 3px; margin-left: 8px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; margin: 12px 0 4px; }
+  .segmented { display: inline-flex; border: 1px solid var(--ui-line); border-radius: 999px; padding: 2px; }
+  .segmented button { font: inherit; font-size: 13px; color: var(--ui-soft); background: none; border: 1px solid transparent;
+    border-radius: 999px; padding: 6px 12px; min-height: 36px; cursor: pointer; }
+  .segmented button[aria-pressed="true"] { background: var(--ui-mint-fill); border-color: var(--ui-mint-edge); color: var(--ui-ink); }
+  button:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 3px; }
+  .summary { font-size: 13px; margin: 8px 0 0; }
+  .pass { color: var(--ui-mint); } .fail { color: var(--ui-alert); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell, 300px), 1fr)); gap: 24px 20px; padding-top: 20px; }
+  figure { margin: 0; }
+  .watch { width: calc(280px * var(--zoom, 1)); height: calc(280px * var(--zoom, 1)); border-radius: 50%;
+    box-shadow: 0 0 0 10px #1c2429, 0 0 0 11px #3a4a52; margin: 12px; background: #000; overflow: hidden; }
+  .watch svg { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+  figcaption { margin-top: 10px; font-size: 13px; color: var(--ui-soft); }
+  figcaption b { display: block; color: var(--ui-ink); font-weight: 600; font-size: 14px; }
+  figcaption .checks { font-size: 12px; margin-top: 4px; }
+  table { border-collapse: collapse; font-size: 13px; margin: 4px 0 8px; }
+  th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid rgb(89 118 126 / .31); vertical-align: top; }
+  th { color: var(--ui-faint); font-weight: 500; }
+  .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; border: 1px solid #3a4a52; }
+  code { font-size: 12.5px; }
+  footer { max-width: 1180px; margin: 32px auto 40px; padding: 0 16px; color: var(--ui-faint); font-size: 12px; }
+  @media (max-width: 420px) { .watch { margin: 12px auto; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Rhythm Sky watch face <span class="demo">DEMO</span></h1>
+  <p>The balanced face for a round 280 × 280 px, 64-colour memory-in-pixel watch, drawn at the watch's own pixel
+    size. <strong>Every reading on this page is invented for the mockup; nothing is live.</strong> The face is
+    informational and never replaces a CGM's or pump's own alarms. The rules are in
+    <a href="rhythm-sky-watch-face.md" style="color: var(--ui-mint)">rhythm-sky-watch-face.md</a>.</p>
+  <div class="controls">
+    <span>Size
+      <span class="segmented" role="group" aria-label="Size">
+        <button type="button" data-zoom="1" aria-pressed="true">1× exact pixels</button>
+        <button type="button" data-zoom="2" aria-pressed="false">2× for review</button>
+        <button type="button" data-zoom="wrist" aria-pressed="false">Wrist size (about 1.4 in)</button>
+      </span>
+    </span>
+    <span>Layout boxes
+      <span class="segmented" role="group" aria-label="Layout boxes">
+        <button type="button" data-overlay="off" aria-pressed="true">Off</button>
+        <button type="button" data-overlay="on" aria-pressed="false">On</button>
+      </span>
+    </span>
+  </div>
+  <p class="summary" id="summary" data-checks="pending">Checking the layout…</p>
+  <p class="summary" id="fonts"></p>
+</header>
+<main class="grid" id="frames"></main>
+<section>
+  <h2>Colours on the watch</h2>
+  <p>Only the panel's 64 colours (each channel 00, 55, AA or FF). Contrast is the WCAG ratio of the colour on black,
+    measured from its sRGB value; the real reflective panel is checked on the watch.</p>
+  <table id="palette"><thead><tr><th>Colour</th><th>Job</th><th>Contrast on black</th><th>Limit</th></tr></thead><tbody></tbody></table>
+  <h2>Type on the watch</h2>
+  <table id="type"><thead><tr><th>Style</th><th>Family and weight</th><th>Height in px</th><th>Font size the mockup used</th><th>Used for</th></tr></thead><tbody></tbody></table>
+</section>
+<footer>Fictional data. Fonts: Manrope and DM Sans (SIL Open Font License 1.1), loaded from the app's own packages when
+  the app's dependencies are installed (<code>npm --prefix app ci</code>); otherwise a system font stands in and the checks
+  measure that.</footer>
+<script>
+"use strict";
+// ---- The layout: every number the face's code needs. Coordinates are the watch's pixels, origin top left. ----
+const SIZE = 280, CX = 140, CY = 140;
+const SAFE_R = 136;            // all content inside this radius (the glass's edge and bezel take the last 4 px)
+const GAP_GROUP = 8;           // at least this between two groups
+const GAP_PART = 4;            // at least this between two parts of one group
+const STAR_CLEAR = 6;          // no star or sky line within this of any content
+const C = {                    // the 64-colour palette's picks
+  black: "#000000", ink: "#FFFFFF", soft: "#AAAAAA", amber: "#FFAA55",
+  veryLow: "#FF5555", low: "#FFAAAA", high: "#FFFF55", veryHigh: "#FFAA00", battLow: "#FF5555",
+  star: "#555555", starBright: "#5555AA", skyLine: "#005555",
+};
+const COLOUR_JOBS = [
+  ["ink", "Time, a fresh in-range reading, heart rate and battery numbers", "text"],
+  ["soft", "Date, unit, reading age, icons, a stale reading, the optional field", "text"],
+  ["amber", "STALE and NO SYNC, a stale reading's age, the phone glyph's slash", "text"],
+  ["high", "A fresh reading 181–250 mg/dL and its arrows", "large"],
+  ["veryHigh", "A fresh reading above 250 mg/dL and its arrows", "large"],
+  ["low", "A fresh reading 54–69 mg/dL and its arrows", "large"],
+  ["veryLow", "A fresh reading below 54 mg/dL and its arrows; battery fill at 15% or less", "large"],
+  ["star", "Dim stars", "art"],
+  ["starBright", "Bright stars", "art"],
+  ["skyLine", "Constellation lines", "art"],
+];
+const TYPE = {
+  T: { family: "Rhythm Manrope", weight: 700, h: 62, ref: "0123456789", use: "Time" },
+  G: { family: "Rhythm Manrope", weight: 700, h: 36, ref: "0123456789", use: "Glucose value with < and >" },
+  D: { family: "Rhythm Manrope", weight: 700, h: 20, ref: "0123456789", use: "Heart rate and battery numbers" },
+  L: { family: "Rhythm DM Sans", weight: 600, h: 12, ref: "HTEMN", use: "Date, unit, age, state words, %, optional field", track: 1 },
+};
+const LAYOUT = {
+  status: { x: CX, top: 20, w: 10, h: 16 },
+  date: { x: CX, base: 60 },
+  time: { x: CX, base: 138 },
+  glucose: { valueRight: 146, base: 190, arrowX: 152, arrowW: 20, metaX: 180, meta1Base: 166, meta2Base: 190 },
+  data: { base: 222, hrRight: 124, iconGap: 6, battX: 150, pctGap: 2 },
+  field: { x: CX, base: 248 },
+};
+// Trend chevrons, in a 20 × 36 box: each 18 wide and 8 tall, 11 apart, a 3 px pen.
+const ARROW = { w: 18, h: 8, step: 11, pen: 3, box: 36 };
+// Stars: [degrees clockwise from 12 o'clock, radius, b(right) or d(im)]. The figure joins the listed pairs.
+const STARS = [[8,128,"b"],[19,121,"d"],[31,131,"d"],[44,124,"d"],[52,133,"b"],[63,119,"d"],[77,129,"d"],[89,122,"d"],
+  [101,132,"d"],[114,125,"b"],[126,118,"d"],[139,130,"d"],[151,123,"d"],[166,133,"d"],[178,120,"d"],[193,128,"b"],
+  [207,121,"d"],[219,132,"d"],[232,125,"d"],[246,117,"d"],[259,130,"b"],[271,123,"d"],[284,133,"d"],[297,119,"d"],
+  [309,127,"d"],[322,134,"d"],[336,122,"b"],[348,130,"d"]];
+const FIGURE = [[23,24],[24,26],[26,27],[27,0],[24,25]];
+const ZONES = [ // glucose zones, mg/dL (the app's consensus bands)
+  { max: 53, colour: "veryLow" }, { max: 69, colour: "low" }, { max: 180, colour: "ink" },
+  { max: 250, colour: "high" }, { max: Infinity, colour: "veryHigh" },
+];
+const STALE_MIN = 20, BLANK_MIN = 60;
+
+// ---- The frames: invented samples, one per state. ----
+const FRAMES = [
+  { title: "In range, rising", note: "The everyday face: one arrow, 4 minutes old.",
+    time: "10:42", date: "TUE 24", g: { v: 128, dir: "up", n: 1, age: 4 }, hr: 62, batt: 78 },
+  { title: "Low, falling quickly", note: "Low readings take the low colour, arrows too. 12-hour time.",
+    time: "7:05", date: "WED 25", g: { v: 64, dir: "down", n: 2, age: 2 }, hr: 71, batt: 54 },
+  { title: "High, steady", note: "Steady shows no arrow, as on the pump and in the app.",
+    time: "21:17", date: "THU 26", g: { v: 212, dir: null, n: 0, age: 1 }, hr: 88, batt: 31 },
+  { title: "At the sensor's limit", note: "Below 40: the sensor's own limit, never an arrow. Battery low.",
+    time: "03:12", date: "FRI 27", g: { v: 40, cmp: "<", age: 0 }, hr: 58, batt: 12 },
+  { title: "Stale, 34 minutes", note: "Past 20 minutes: grey number, no arrow, STALE and its age in amber.",
+    time: "13:56", date: "SAT 28", g: { v: 141, dir: "up", n: 1, age: 34 }, hr: 66, batt: 66 },
+  { title: "Too old to show", note: "Past 60 minutes the number goes. The phone is not connected.",
+    time: "15:20", date: "SAT 28", g: { v: 141, age: 125 }, hr: 64, batt: 63, phoneOff: true },
+  { title: "No sync, reading still fresh", note: "The reading is 12 minutes old, but new ones are not arriving.",
+    time: "18:09", date: "SUN 29", g: { v: 156, dir: "up", n: 1, age: 12, noSync: true }, hr: 77, batt: 49, phoneOff: true },
+  { title: "No data", note: "No reading from Rhythm, and the watch is off the wrist.",
+    time: "08:30", date: "MON 30", g: { none: true }, hr: null, batt: 100 },
+  { title: "Options: glucose off, steps, still sky", note: "The glucose row is empty; nothing moves up to fill it.",
+    time: "23:59", date: "TUE 1", g: null, hr: 74, batt: 45, field: "8,214 STEPS", sky: "still" },
+  { title: "Widest case", note: "The widest strings at once, to prove the fit.",
+    time: "20:08", date: "WED 30", g: { v: 388, dir: "up", n: 3, age: 19, noSync: true }, hr: 188, batt: 100,
+    field: "99,999 STEPS", phoneOff: true },
+];
+
+// ---- Measuring. ----
+const canvas = document.createElement("canvas").getContext("2d");
+const fontSize = {};
+function fontOf(s) { return `${TYPE[s].weight} ${fontSize[s]}px "${TYPE[s].family}", system-ui, sans-serif`; }
+function sizeFonts() {
+  for (const [k, t] of Object.entries(TYPE)) {
+    canvas.font = `${t.weight} 100px "${t.family}", system-ui, sans-serif`;
+    canvas.letterSpacing = "0px";
+    const m = canvas.measureText(t.ref);
+    fontSize[k] = +(t.h / (m.actualBoundingBoxAscent / 100)).toFixed(2);
+  }
+}
+// No kerning and no ligatures, in the measuring and the drawing alike: the watch's bitmap fonts have neither, and
+// Manrope would otherwise join "---" into one long dash.
+canvas.textRendering = "optimizeSpeed";
+function measure(str, s) {
+  canvas.font = fontOf(s);
+  canvas.letterSpacing = `${TYPE[s].track || 0}px`;
+  const m = canvas.measureText(str);
+  return { left: m.actualBoundingBoxLeft, right: m.actualBoundingBoxRight, asc: m.actualBoundingBoxAscent,
+    desc: m.actualBoundingBoxDescent };
+}
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// ---- Drawing one frame: a list of parts, each with its box, then the stars around them. ----
+function draw(f) {
+  const parts = [];
+  const add = (group, id, box, svg) => parts.push({ group, id, box, svg });
+  // align: "centre" on x, "right" (ink's right edge at x) or "left" (ink's left edge at x).
+  const text = (group, id, str, s, x, base, colour, align = "centre") => {
+    const m = measure(str, s);
+    const ox = align === "centre" ? x - (m.right - m.left) / 2 : align === "right" ? x - m.right : x + m.left;
+    const box = { x0: ox - m.left, x1: ox + m.right, y0: base - m.asc, y1: base + m.desc };
+    return addText(group, id, box, str, s, ox, base, colour);
+  };
+  // A missing number is bars, not text: [count, width, height, gap], centred on the digits' middle, ink right at x.
+  const DASH = { G: [3, 14, 4, 6], D: [2, 8, 3, 4] };
+  const dashes = (group, id, s, right, base, colour) => {
+    const [n, w, h, gap] = DASH[s], width = n * w + (n - 1) * gap, x0 = right - width;
+    const y = Math.round(base - TYPE[s].h / 2 - h / 2);
+    let svg = "";
+    for (let i = 0; i < n; i++) svg += `<rect x="${x0 + i * (w + gap)}" y="${y}" width="${w}" height="${h}" fill="${C[colour]}"/>`;
+    const box = { x0, y0: y, x1: right, y1: y + h };
+    add(group, id, box, svg);
+    return box;
+  };
+  const addText = (group, id, box, str, s, ox, base, colour) => {
+    const t = TYPE[s];
+    add(group, id, box, `<text x="${ox.toFixed(2)}" y="${base}" fill="${C[colour]}" font-family="${t.family}, system-ui, sans-serif" font-weight="${t.weight}" font-size="${fontSize[s]}" letter-spacing="${t.track || 0}" text-rendering="optimizeSpeed" style="font-kerning: none; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0, 'kern' 0">${esc(str)}</text>`);
+    return box;
+  };
+
+  // Status: a phone glyph, only while the phone is not connected.
+  if (f.phoneOff) {
+    const { x, top, w, h } = LAYOUT.status, x0 = x - w / 2;
+    add("status", "phone", { x0: x0 - 2, y0: top - 1, x1: x0 + w + 2, y1: top + h + 1 },
+      `<rect x="${x0 + 1}" y="${top + 1}" width="${w - 2}" height="${h - 2}" rx="2" fill="none" stroke="${C.soft}" stroke-width="2"/>` +
+      `<rect x="${x0 + 3}" y="${top + h - 5}" width="${w - 6}" height="2" fill="${C.soft}"/>` +
+      `<line x1="${x0 - 1}" y1="${top + h}" x2="${x0 + w + 1}" y2="${top}" stroke="${C.amber}" stroke-width="2"/>`);
+  }
+  if (f.date !== null) text("date", "date", f.date, "L", LAYOUT.date.x, LAYOUT.date.base, "soft");
+  text("time", "time", f.time, "T", LAYOUT.time.x, LAYOUT.time.base, "ink");
+
+  // Glucose.
+  if (f.g) {
+    const g = f.g, Lg = LAYOUT.glucose;
+    let value = null, colour = "soft", arrows = 0, dir = null, meta1 = "mg/dL", meta1c = "soft", meta2 = "", meta2c = "soft";
+    if (g.none) { meta1 = "NO DATA"; }
+    else {
+      const age = g.age;
+      const ageText = age < 1 ? "now" : age < 60 ? `${age} min` : age < 1440 ? `${Math.floor(age / 60)} hr` : `${Math.floor(age / 1440)} day`;
+      if (age >= BLANK_MIN) { meta1 = "STALE"; meta1c = "amber"; meta2 = ageText; meta2c = "amber"; }
+      else if (age > STALE_MIN) { value = `${g.cmp || ""}${g.v}`; meta1 = "STALE"; meta1c = "amber"; meta2 = ageText; meta2c = "amber"; }
+      else {
+        value = `${g.cmp || ""}${g.v}`;
+        colour = ZONES.find((z) => g.v <= z.max).colour;
+        if (!g.cmp && g.dir) { arrows = g.n; dir = g.dir; }
+        meta2 = ageText;
+        if (g.noSync) { meta1 = "NO SYNC"; meta1c = "amber"; }
+      }
+    }
+    if (value === null) dashes("glucose", "value", "G", Lg.valueRight, Lg.base, "soft");
+    else text("glucose", "value", value, "G", Lg.valueRight, Lg.base, colour, "right");
+    if (arrows) {
+      const top = Lg.base - ARROW.box + (ARROW.box - (ARROW.h + ARROW.step * (arrows - 1))) / 2;
+      const x0 = Lg.arrowX + (Lg.arrowW - ARROW.w) / 2, x1 = x0 + ARROW.w, xm = x0 + ARROW.w / 2;
+      let svg = "";
+      for (let i = 0; i < arrows; i++) {
+        const y = top + i * ARROW.step;
+        svg += dir === "up"
+          ? `<polyline points="${x0},${y + ARROW.h} ${xm},${y} ${x1},${y + ARROW.h}"/>`
+          : `<polyline points="${x0},${y} ${xm},${y + ARROW.h} ${x1},${y}"/>`;
+      }
+      const span = ARROW.h + ARROW.step * (arrows - 1);
+      add("glucose", "arrow", { x0: x0 - 1.5, y0: top - 1.5, x1: x1 + 1.5, y1: top + span + 1.5 },
+        `<g fill="none" stroke="${C[colour]}" stroke-width="${ARROW.pen}" stroke-linecap="square" stroke-linejoin="miter">${svg}</g>`);
+    }
+    text("glucose", "meta1", meta1, "L", Lg.metaX, Lg.meta1Base, meta1c, "left");
+    if (meta2) text("glucose", "meta2", meta2, "L", Lg.metaX, Lg.meta2Base, meta2c, "left");
+  }
+
+  // Heart rate and battery.
+  const D = LAYOUT.data;
+  const hrBox = f.hr == null
+    ? dashes("hr", "hr", "D", D.hrRight, D.base, "soft")
+    : text("hr", "hr", String(f.hr), "D", D.hrRight, D.base, "ink", "right");
+  { // heart: two circles r 4.5 and a triangle, 18 × 16
+    const x = hrBox.x0 - D.iconGap - 18, y = D.base - 18;
+    add("hr", "heart", { x0: x, y0: y, x1: x + 18, y1: y + 16 },
+      `<g fill="${C.soft}"><circle cx="${x + 4.5}" cy="${y + 4.5}" r="4.5"/><circle cx="${x + 13.5}" cy="${y + 4.5}" r="4.5"/>` +
+      `<polygon points="${x},${y + 6} ${x + 18},${y + 6} ${x + 9},${y + 16}"/></g>`);
+  }
+  { // battery: 23 × 12 body, 2 px outline, 3 × 6 nub, fill 17 × 6 inside
+    const x = D.battX, y = D.base - 16, level = f.batt, fillW = Math.round(17 * level / 100);
+    const fill = level <= 15 ? C.battLow : C.soft;
+    add("batt", "battIcon", { x0: x, y0: y, x1: x + 26, y1: y + 12 },
+      `<rect x="${x + 1}" y="${y + 1}" width="21" height="10" fill="none" stroke="${C.soft}" stroke-width="2"/>` +
+      `<rect x="${x + 23}" y="${y + 3}" width="3" height="6" fill="${C.soft}"/>` +
+      (fillW ? `<rect x="${x + 3}" y="${y + 3}" width="${fillW}" height="6" fill="${fill}"/>` : ""));
+    const nb = text("batt", "battNum", String(level), "D", x + 26 + D.iconGap, D.base, "ink", "left");
+    const pb = text("batt", "pct", "%", "L", nb.x1 + D.pctGap, D.base, "soft", "left");
+    // The % sign belongs to its number: one part, its box the union of both.
+    const pct = parts.pop(), num = parts[parts.length - 1];
+    num.box = { x0: nb.x0, y0: Math.min(nb.y0, pb.y0), x1: pb.x1, y1: Math.max(nb.y1, pb.y1) };
+    num.svg += pct.svg;
+  }
+  if (f.field) text("field", "field", f.field, "L", LAYOUT.field.x, LAYOUT.field.base, "soft");
+
+  // The sky: turning 15° an hour counter-clockwise, like the northern sky; skipped near content.
+  const sky = f.sky || "turning";
+  const hour = parseInt(f.time, 10) % 24;
+  const turn = sky === "turning" ? -15 * hour : 0;
+  const near = (x, y, pad) => parts.some((p) => x >= p.box.x0 - pad && x <= p.box.x1 + pad && y >= p.box.y0 - pad && y <= p.box.y1 + pad);
+  const pts = STARS.map(([a, r, k]) => {
+    const rad = ((a + turn) * Math.PI) / 180;
+    const x = Math.round(CX + r * Math.sin(rad)), y = Math.round(CY - r * Math.cos(rad));
+    const half = k === "b" ? 1.5 : 1;
+    return { x, y, k, on: sky !== "off" && !near(x, y, STAR_CLEAR + half) };
+  });
+  let art = "", lines = 0, stars = 0;
+  if (sky !== "off") {
+    for (const [i, j] of FIGURE) {
+      const a = pts[i], b = pts[j];
+      if (!a.on || !b.on) continue;
+      let clear = true;
+      for (let t = 0; t <= 1; t += 0.02) if (near(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, STAR_CLEAR)) clear = false;
+      if (!clear) continue;
+      art += `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${C.skyLine}" stroke-width="1"/>`;
+      lines++;
+    }
+    for (const p of pts) {
+      if (!p.on) continue;
+      stars++;
+      art += p.k === "b"
+        ? `<path d="M${p.x - 1.5} ${p.y - 0.5}h3v1h-3zM${p.x - 0.5} ${p.y - 1.5}h1v3h-1z" fill="${C.starBright}"/>`
+        : `<rect x="${p.x - 1}" y="${p.y - 1}" width="2" height="2" fill="${C.star}"/>`;
+    }
+  }
+
+  // ---- Checks. ----
+  const fails = [];
+  for (const p of parts) {
+    const far = Math.max(...[[p.box.x0, p.box.y0], [p.box.x1, p.box.y0], [p.box.x0, p.box.y1], [p.box.x1, p.box.y1]]
+      .map(([x, y]) => Math.hypot(x - CX, y - CY)));
+    if (far > SAFE_R) fails.push(`${p.id} reaches ${far.toFixed(1)} px from centre (limit ${SAFE_R})`);
+  }
+  for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+    const a = parts[i].box, b = parts[j].box;
+    const gap = Math.max(b.x0 - a.x1, a.x0 - b.x1, b.y0 - a.y1, a.y0 - b.y1);
+    const need = parts[i].group === parts[j].group ? GAP_PART : GAP_GROUP;
+    if (gap < need) fails.push(`${parts[i].id} and ${parts[j].id} are ${gap.toFixed(1)} px apart (need ${need})`);
+  }
+  const overlay = parts.map((p) => `<rect x="${p.box.x0}" y="${p.box.y0}" width="${p.box.x1 - p.box.x0}" height="${p.box.y1 - p.box.y0}" fill="none" stroke="#FF00FF" stroke-width="0.5"/>`).join("") +
+    `<circle cx="${CX}" cy="${CY}" r="${SAFE_R}" fill="none" stroke="#00FFFF" stroke-width="0.5" stroke-dasharray="3 3"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SIZE} ${SIZE}" width="${SIZE}" height="${SIZE}" role="img" aria-label="${esc(f.title)}: sample watch face, not live">` +
+    `<rect width="${SIZE}" height="${SIZE}" fill="${C.black}"/>${art}${parts.map((p) => p.svg).join("")}<g class="overlay" style="display: var(--overlay, none)">${overlay}</g></svg>`;
+  return { svg, fails, stars, lines };
+}
+
+// ---- Every string each slot can show, not only the frames' samples, must stay inside the safe circle. ----
+function sweepChecks() {
+  const fails = [];
+  let count = 0;
+  const fit = (label, str, s, x, base, align) => {
+    const m = measure(str, s);
+    const ox = align === "centre" ? x - (m.right - m.left) / 2 : align === "right" ? x - m.right : x + m.left;
+    const x0 = ox - m.left, x1 = ox + m.right, y0 = base - m.asc, y1 = base + m.desc;
+    const far = Math.max(...[[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([px, py]) => Math.hypot(px - CX, py - CY)));
+    count++;
+    if (far > SAFE_R) fails.push(`${label} "${str}" reaches ${far.toFixed(1)} px`);
+    return { x0, x1 };
+  };
+  const pad = (n) => String(n).padStart(2, "0");
+  for (let h = 0; h < 24; h++) for (let m = 0; m < 60; m++) {
+    fit("time", `${pad(h)}:${pad(m)}`, "T", LAYOUT.time.x, LAYOUT.time.base, "centre");
+    fit("time", `${h % 12 || 12}:${pad(m)}`, "T", LAYOUT.time.x, LAYOUT.time.base, "centre");
+  }
+  const Lg = LAYOUT.glucose;
+  for (let v = 40; v <= 400; v++) fit("glucose", String(v), "G", Lg.valueRight, Lg.base, "right");
+  fit("glucose", "<40", "G", Lg.valueRight, Lg.base, "right");
+  fit("glucose", ">400", "G", Lg.valueRight, Lg.base, "right");
+  const ages = ["now", ...Array.from({ length: 59 }, (_, i) => `${i + 1} min`), ...Array.from({ length: 23 }, (_, i) => `${i + 1} hr`),
+    ...Array.from({ length: 99 }, (_, i) => `${i + 1} day`)];
+  for (const w of ["mg/dL", "STALE", "NO SYNC", "NO DATA", "DEMO"]) fit("state word", w, "L", Lg.metaX, Lg.meta1Base, "left");
+  for (const a of ages) fit("age", a, "L", Lg.metaX, Lg.meta2Base, "left");
+  const D = LAYOUT.data;
+  for (let v = 30; v <= 240; v++) {
+    const b = fit("heart rate", String(v), "D", D.hrRight, D.base, "right");
+    const far = Math.hypot(b.x0 - D.iconGap - 18 - CX, D.base - 18 - CY);
+    if (far > SAFE_R) fails.push(`heart beside "${v}" reaches ${far.toFixed(1)} px`);
+  }
+  for (let v = 0; v <= 100; v++) {
+    const b = fit("battery", String(v), "D", D.battX + 26 + D.iconGap, D.base, "left");
+    fit("battery %", "%", "L", b.x1 + D.pctGap, D.base, "left");
+  }
+  for (let d = 0; d <= 9; d++) for (const t of [`${d}`, `${d}${d}`, `${d}${d}${d}`, `${d},${d}${d}${d}`, `${d}${d},${d}${d}${d}`, `${d}${d}${d}K`])
+    fit("steps", `${t} STEPS`, "L", LAYOUT.field.x, LAYOUT.field.base, "centre");
+  for (const day of ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]) for (let n = 1; n <= 31; n++)
+    fit("date", `${day} ${n}`, "L", LAYOUT.date.x, LAYOUT.date.base, "centre");
+  return { fails, count };
+}
+
+// ---- Page-wide checks: the palette and the contrast. ----
+function lum(hex) {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
+const ratio = (hex) => (lum(hex) + 0.05) / (lum("#000000") + 0.05);
+const LIMITS = { text: [7, null], large: [4.5, null], art: [null, 3.5] };
+function paletteChecks() {
+  const fails = [];
+  for (const [name, hex] of Object.entries(C))
+    if (![1, 3, 5].every((i) => ["00", "55", "AA", "FF"].includes(hex.slice(i, i + 2).toUpperCase())))
+      fails.push(`${name} ${hex} is not one of the panel's 64 colours`);
+  const rows = COLOUR_JOBS.map(([name, job, kind]) => {
+    const r = ratio(C[name]), [min, max] = LIMITS[kind];
+    const ok = (min === null || r >= min) && (max === null || r <= max);
+    if (!ok) fails.push(`${name} contrast ${r.toFixed(2)} outside its limit`);
+    const limit = min !== null ? `at least ${min} : 1 (${kind === "large" ? "36 px digits" : "small text"})` : `at most ${max} : 1 (ambient art)`;
+    return `<tr><td><span class="sw" style="background:${C[name]}"></span><code>${C[name]}</code> ${name}</td><td>${job}</td><td class="${ok ? "pass" : "fail"}">${r.toFixed(2)} : 1</td><td>${limit}</td></tr>`;
+  });
+  document.querySelector("#palette tbody").innerHTML = rows.join("");
+  return fails;
+}
+
+function render() {
+  sizeFonts();
+  document.querySelector("#type tbody").innerHTML = Object.entries(TYPE).map(([k, t]) =>
+    `<tr><td>${k}</td><td>${t.family.replace("Rhythm ", "")} ${t.weight}</td><td>${t.h} (${k === "L" ? "cap height" : "digit height"})</td><td>${fontSize[k]} px</td><td>${t.use}</td></tr>`).join("");
+  const all = [];
+  const html = FRAMES.map((f, i) => {
+    const r = draw(f);
+    r.fails.forEach((m) => all.push(`${f.title}: ${m}`));
+    const status = r.fails.length
+      ? `<span class="fail">${r.fails.length} check${r.fails.length > 1 ? "s" : ""} failed: ${esc(r.fails.join("; "))}</span>`
+      : `<span class="pass">Fits, nothing crowds, ${r.stars} stars and ${r.lines} sky lines clear of the content</span>`;
+    return `<figure id="frame-${i + 1}"><div class="watch">${r.svg}</div><figcaption><b>${i + 1}. ${esc(f.title)}</b>${esc(f.note)} <em>Sample, not live.</em><div class="checks">${status}</div></figcaption></figure>`;
+  }).join("");
+  document.getElementById("frames").innerHTML = html;
+  // ?frame=6,8 shows only those frames; every frame is still checked.
+  const only = new URLSearchParams(location.search).get("frame");
+  if (only) {
+    const keep = new Set(only.split(",").map((n) => `frame-${n.trim()}`));
+    document.querySelectorAll("#frames figure").forEach((f) => { if (!keep.has(f.id)) f.hidden = true; });
+  }
+  paletteChecks().forEach((m) => all.push(`Palette: ${m}`));
+  const sweep = sweepChecks();
+  sweep.fails.slice(0, 20).forEach((m) => all.push(`Sweep: ${m}`));
+  if (sweep.fails.length > 20) all.push(`Sweep: ${sweep.fails.length - 20} more`);
+  const s = document.getElementById("summary");
+  s.dataset.checks = all.length ? "fail" : "pass";
+  s.innerHTML = all.length
+    ? `<span class="fail">${all.length} layout check${all.length > 1 ? "s" : ""} failed.</span> ${esc(all.join(" · "))}`
+    : `<span class="pass">All checks pass</span> for ${FRAMES.length} frames: everything inside ${SAFE_R} px of the centre, ${GAP_GROUP} px between groups, ${GAP_PART} px between parts, stars ${STAR_CLEAR} px clear, 64-colour palette, contrast within limits. Every one of the ${sweep.count.toLocaleString("en")} strings the slots can show (each time in 12 and 24 hours, glucose 40 to 400, every age, heart rate 30 to 240, battery 0 to 100, steps, dates) fits inside the circle.`;
+}
+
+function setZoom(z) {
+  const zoom = z === "wrist" ? (1.4 * 96) / 280 : +z;
+  document.documentElement.style.setProperty("--zoom", zoom);
+  document.documentElement.style.setProperty("--cell", `${Math.max(300, 280 * zoom + 24)}px`);
+}
+// ?zoom=1|2|wrist and ?overlay=on|off choose the view, so a link opens it as shown.
+for (const [key, value] of new URLSearchParams(location.search)) {
+  const b = document.querySelector(`button[data-${key}="${CSS.escape(value)}"]`);
+  if (b) setTimeout(() => b.click());
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  if (b.dataset.zoom) setZoom(b.dataset.zoom);
+  if (b.dataset.overlay) document.documentElement.style.setProperty("--overlay", b.dataset.overlay === "on" ? "inline" : "none");
+});
+
+Promise.allSettled([
+  document.fonts.load(`700 40px "Rhythm Manrope"`),
+  document.fonts.load(`600 20px "Rhythm DM Sans"`),
+]).then(() => {
+  const real = document.fonts.check(`700 40px "Rhythm Manrope"`) && document.fonts.check(`600 20px "Rhythm DM Sans"`);
+  const loaded = [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/"/g, ""));
+  const ok = loaded.includes("Rhythm Manrope") && loaded.includes("Rhythm DM Sans");
+  const note = document.getElementById("fonts");
+  note.dataset.fonts = ok && real ? "real" : "fallback";
+  note.textContent = ok ? "Drawn in Manrope and DM Sans." : "Manrope or DM Sans was not found, so a system font stands in; install the app's dependencies to see the real type.";
+  render();
+});
+</script>
+</body>
+</html>

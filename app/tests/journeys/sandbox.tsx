@@ -147,6 +147,14 @@ export function at(size: Size) {
   );
 }
 
+// Closing the page to come back as a new visit. The app keeps a person's place on a reload, in the
+// history entry (src/places.ts), so a journey that opens the app again from Home starts on a clean
+// entry, as tests/setup.ts gives each test.
+export function leave(view: { unmount: () => void }) {
+  view.unmount();
+  window.history.replaceState(null, "", "/");
+}
+
 // Home, as the app draws it for this install.
 export async function home() {
   const user = userEvent.setup();

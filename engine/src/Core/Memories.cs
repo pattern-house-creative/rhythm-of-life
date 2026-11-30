@@ -208,6 +208,8 @@ public sealed record MemoryPage(IReadOnlyList<MemoryRecord> Items, MemoryCursor?
 // returned within 30 minutes marks it followed (RecallLog.Followed); without one, as by default, nothing is marked.
 public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? followed = null)
 {
+    internal NpgsqlDataSource Source => source;
+
     // Links on save (SB-P4-03, migration 062): the memory tools' and the app's store has one with memory.tools on, the
     // live model loaded and adapters.embeddings.sources listing memories (MemoryLinkInference.For). Every other store
     // (a test's, the terminal's) has none, and its writes write exactly what they wrote before.
@@ -314,10 +316,12 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
         return await Followed(principal, await Linked(principal, write, Words(write), call, ct), ct);
     }
 
-    // canonical, draft or deprecated (D-030), by name.
-    public Task<MemoryWrite> SetStatus(Guid principal, Guid memory, string status, int? expected, MemoryCall call, CancellationToken ct) =>
-        Write("SELECT set_memory_status(@principal,@id,@status,@expected,@channel,@client,@key)::text", principal, call, [], ct,
-            ("id", NpgsqlDbType.Uuid, memory), ("status", NpgsqlDbType.Text, status), ("expected", NpgsqlDbType.Integer, expected));
+    // canonical, draft or deprecated (D-030), by name. Deprecated (marked wrong) takes a ticket out of dispatch's sight, so
+    // one something still works on is refused in words that point to Delete (MemoryTicketTrash.cs).
+    public async Task<MemoryWrite> SetStatus(Guid principal, Guid memory, string status, int? expected, MemoryCall call, CancellationToken ct) =>
+        (await WriteAnswer("SELECT set_memory_status(@principal,@id,@status,@expected,@channel,@client,@key)::text", principal, call, [],
+            status == "deprecated" ? (c, tx, written) => TicketMarkedWrong(c, tx, memory, call, written, ct) : null, ct,
+            ("id", NpgsqlDbType.Uuid, memory), ("status", NpgsqlDbType.Text, status), ("expected", NpgsqlDbType.Integer, expected))).Write;
 
     // A person lifts a memory's hold (D-039): from the app (channel app) or the terminal (cli, a login bound to a
     // person), never an AI client's channel (mcp: forbidden). With scopes on only those who may change the memory may
@@ -463,8 +467,13 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
 
     // A write, with the database's whole answer beside it, for a writer whose answer says more than a write's does (a
     // digest's, MemoryDigests.cs).
+    Task<(MemoryWrite Write, JsonElement Answer)> WriteAnswer(string sql, Guid principal, MemoryCall call, IReadOnlyList<string> dropped,
+        CancellationToken ct, params (string Name, NpgsqlDbType Type, object? Value)[] args) => WriteAnswer(sql, principal, call, dropped, null, ct, args);
+
+    // With check: a step after the write, in its transaction, given the write's answer; it refuses by throwing, which takes the
+    // write back.
     async Task<(MemoryWrite Write, JsonElement Answer)> WriteAnswer(string sql, Guid principal, MemoryCall call, IReadOnlyList<string> dropped,
-        CancellationToken ct, params (string Name, NpgsqlDbType Type, object? Value)[] args)
+        Func<NpgsqlConnection, NpgsqlTransaction, JsonElement, Task>? check, CancellationToken ct, params (string Name, NpgsqlDbType Type, object? Value)[] args)
     {
         // The write and the read of its hold in one transaction, so the reply says what this write left: the hold the
         // database's screening put on it now (migration 036 notes it for the transaction), or one it had before. The
@@ -485,6 +494,7 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
         }
         using var doc = JsonDocument.Parse(json);
         var o = doc.RootElement;
+        if (check is not null) await check(c, tx, o);
         var id = o.GetProperty("id").GetGuid();
         MemoryHold? hold = null;
         await using (var held = Database.Command(c, tx, $"""
@@ -527,7 +537,7 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
     // past the constraint on the row, by an update, an append or an undo, and a due date or the task tag, which the row's
     // other two constraints refuse it, by a snooze or an update. P0001, a bare RAISE EXCEPTION, is never the engine's own at
     // run time (its functions each name a SQLSTATE; only a migration's one-off checks raise bare): it is a check this
-    // installation added, such as a trigger guarding T3 pickup claims, refusing the change on purpose. Its transaction rolls
+    // installation added, such as dispatch's claim check, refusing the change on purpose. Its transaction rolls
     // back, so it answers refused in the check's own words, which say what to do next, never unavailable, which reads as an
     // outage to retry. A database that does not answer is still no refusal: unavailable.
     internal static MemoryRefused? Refusal(PostgresException e) => e.SqlState switch
@@ -536,7 +546,7 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
         "P0002" => new("unknown", "Unknown memory"),
         "42501" => new("forbidden", e.MessageText),
         "22023" when e.Hint is "nothing_to_undo" or "no_version" or "not_visible" or "moved" or "scopes_off" or "held" or "no_author"
-            or "retracted" or "protected" or "not_due" or "unknown_project" or "limit" or "not_offered" or "settled" or "needs_person" or "claimed" or "work_summary_required" =>
+            or "retracted" or "protected" or "not_due" or "unknown_project" or "limit" or "not_offered" or "settled" or "needs_person" or "claimed" or "work_summary_required" or "evidence" or "pinned" =>
             new(e.Hint, e.MessageText),
         "22023" when e.Hint is { } hint && hint.StartsWith("pruned:", StringComparison.Ordinal) && int.TryParse(hint[7..], out var kept) =>
             new("pruned", e.MessageText, kept),

@@ -254,14 +254,31 @@ screen with the default settings.
   `grid-area` follows the map (place `changed` is grid area `context`). The default map changes nothing on screen.
 - **Work items on the sky.** With the engine's `memory.work` on, a memory that is a work item is a star drawn as a
   small box (a dot in it while the work is open, a tick once done, a bar when cancelled; finished work is quieter), named
-  as a work item to a screen reader. Sources & settings has "Work items on the sky", on by default and kept per screen in
+  as a work item to a screen reader. Settings has "Work items on the sky", on by default and kept per screen in
   `localStorage` (`rhythm-of-life.work-items`), followed by the browser's other tabs (`watchSettings`); it is offered
   only while the map has a work item, or while they are hidden on that screen. Like the automatic links it is display
   only and never reaches the engine: off, no sky of that screen (Home's, a dashboard's map part, the explorer's) draws a
   work item's star or a link to one (`graphView.ts` `withoutWork`), so a hidden star takes no room either; the chosen
   star and pinned ones are still drawn, the explorer's lists and a star's panel still read them, and the Memories view
   lists every one. Nothing is deleted or changed.
-- **Lines on the sky.** Sources & settings has "Automatic links on the sky" (first "Similar links on the sky"), on by
+- **Search beyond the sky.** The explorer's search lights the matching stars the sky holds at once, as it always did
+  (the bounded overview, plus what the screen reached since). A moment after the words stop changing (0.3 s, 1–200
+  characters) it also asks the engine's own search (`app_graph` `search`, every star the reader is served,
+  the title itself first) and lists, under "Not on the sky now", the matches the sky doesn't hold, each with where the
+  engine's overview ranks it when it says ("ranked 412 of 699"; `place`, docs/dev/sky-selection.md P4), and every saved
+  dashboard whose title or description matches that the sky shows nowhere (only while the sky has no stars yet, since
+  every dashboard joins a sky with stars), under the search's own source and type filters, a page at a time ("Look for
+  more"). Nothing is drawn until one is opened:
+  a star then comes onto the sky with its neighbours if the engine still serves it, a dashboard opens in
+  the reader beside its star, and either stays on the map until Home, as a command's does; the sky's own switches
+  ("Work items on the sky", "Automatic links on the sky") stay as they were. The engine applies its read rules to
+  each search as to every map read (held, trashed, retracted and unshared memories are no one's match). A search it
+  couldn't answer says so, and the stars on the sky that match still show. The search includes native memories,
+  work items, projects and authorized saved documents outside the latest refresh. It also searches readable dashboards
+  older than the 100 in the recent list. Selecting an older dashboard opens its current page and feeds by ID.
+  Pinning and screen placement need a mapped star. A `search` command still reports the
+  matches on the screen's map.
+- **Lines on the sky.** Settings has "Automatic links on the sky" (first "Similar links on the sky"), on by
   default and kept per screen in `localStorage` (`rhythm-of-life.similar-links`, the first name's key, so an "off" chosen
   then holds); the browser's other tabs follow it (`watchSettings`). Unlike the layout and tiles it is display only and
   never reaches the engine. Off, a sky draws no dashed line: similar, topic, plugin and Second Brain links and every other
@@ -296,7 +313,7 @@ above stays as it is, except where this section says otherwise.
 
 | `action` | Arguments | What the screen does | Lasts |
 |---|---|---|---|
-| `full_screen` | `dashboard` (uuid), optional | Shows a dashboard filling the whole display: no sky, tiles or panels, only the dashboard's page (its sealed frame unchanged) and a small exit control that appears when the pointer moves or the screen is touched; Escape also exits. Without `dashboard`, the dashboard open on that screen; with none open it reports `failed`, "No dashboard is open" | until `home`, the next command, or someone exits |
+| `full_screen` | `dashboard` (uuid), optional | Shows a dashboard filling the whole display: no sky, tiles or panels, only the dashboard's page (its sealed frame unchanged) and an exit icon beside freshness; Escape also exits. Without `dashboard`, the dashboard open on that screen; with none open it reports `failed`, "No dashboard is open" | until `home`, the next command, or someone exits |
 | `set_home` | `dashboard` (uuid), or absent/null | Makes that dashboard this screen's Home: whenever the screen goes Home (the `home` command, the idle return, the close button) it shows that dashboard full screen. Absent or null restores the default Home (the sky and tiles) | kept on this screen until restored |
 
 - **Settings** become `{layout, tiles, home}`, where `home` is `null` (the default Home) or `{dashboard}`; kept like layout
@@ -316,12 +333,17 @@ above stays as it is, except where this section says otherwise.
 - **Engine.** Both actions join the checked list, `control_screen`'s enum and `app_screens send`. A named dashboard must
   exist. `full_screen` without `dashboard` is stored as `{}`; null is refused, as for `open_dashboard`. `set_home`
   without one, or with null, is stored as `{dashboard: null}`, as `corner_card` clears.
-- **App.** The dashboard reader and the dashboard panel get "Full screen" and "Set as Home here" (inline, no popup); the
-  panel's earlier "Full screen", which opened the explorer's reader, is now "Open in the explorer". The Details panel,
+- **App.** The dashboard reader and panel have a Full screen icon beside a gear labeled Dashboard settings.
+  The gear offers Set as Home here (or shows the current Home) and, in the panel, Open in the explorer. The Details panel,
   next to the layout picker, always says what this screen's Home is and offers "Restore default Home". Undo covers both
   commands. The full-screen view follows the app's phone and desktop rules, and keeps its data fresh as the dashboard
   does today. A screen takes `full_screen` and `set_home` only for its saved dashboards (read again once, as for
   `corner_card`), and reports `failed` otherwise.
+- **Dashboard settings** (`DashboardActions.tsx`, `DashboardEdits.tsx`, `dashboardEditScope.ts`). On a writable dashboard,
+  the gear opens the **Allow edits** switch, its scope summary and the folded **View permissions** list. The gear marks
+  enabled edits with a mint dot and an accessible label. The anchored menu scrolls for long permission lists.
+  An attempted write while edits are off opens the settings. Desktop full screen keeps its viewing-only controls.
+  The Android dashboard reader places the gear beside freshness and uses the launcher's Back and Home.
 - **Full screen** sits over whatever is open. Exiting (its button, Escape, Back; for the Home dashboard's, not Back)
   returns to what is under it: the Home dashboard when it replaced that, else the view or the sky beneath. Undo brings
   back both. `open_star`, `open_dashboard`, `search` and `home` replace
@@ -329,13 +351,9 @@ above stays as it is, except where this section says otherwise.
   full screen of another dashboard alone. Full-screen dashboards and corner cards show when their data was last
   read, when measurement feeds were recorded (or their source day), and any failed refresh, saying whether the
   last data read is still shown; the reader's status line names each feed's recorded time. Native health
-  tiles show the observation alongside the value at narrow widths too. Sources & settings opens Changed
-  lately on phones, including the stale-source warning. On touchscreens the exit button has its own row above the dashboard,
-  and on a narrow screen with a mouse it takes that row while it shows, so it never covers the freshness line.
-  The first tap goes directly to the page or card, even after the screen has been idle. On pointer-only screens
-  the page's frame stays sealed. While the exit control is hidden, a clear layer takes the first movement or scroll
-  and shows the control. A click into the page counts too, and while the page keeps focus the control stays, the layer away, for a
-  minute after the last sign. The browser's Fullscreen API is not used: a command has no user gesture to start it. A
+  tiles show the observation alongside the value at narrow widths too. Settings opens Changed
+  lately on phones, including the stale-source warning. The web exit icon shares the freshness row and stays directly available.
+  The first tap or scroll reaches the dashboard after idle. The browser's Fullscreen API is not used: a command has no user gesture to start it. A
   full screen that can't open (its code didn't load, or it broke while drawing) gives way to what is under it by
   itself, with no alert to dismiss, and is not tried again by itself until the app reloads: going Home skips a Home
   dashboard that couldn't open, as it does a deleted one, and the Details panel says so. A command or a tap may still
@@ -601,7 +619,7 @@ Home grid has each of them exactly once. At Home the smallest sizes are `map` 4 
   (10.3). Without a grid, it gives its room away as today.
 - **`layout`** puts that preset back exactly as today and **drops the grid** (Undo brings the grid back). Choosing the
   layout already shown drops it too, so choosing a layout is always the way back to the designed Home. Choosing one in
-  Sources & settings does the same: while there is a grid it shows the command's note ("Switched to the … layout")
+  Settings does the same: while there is a grid it shows the command's note ("Switched to the … layout")
   with Undo, and without one it is chosen exactly as today.
 - **`move_tile`** works as before: it swaps `tiles`, and with a grid it also swaps the two corners' rectangles, sizes
   included (a grid that comes back to the designed Home goes, as above). It stays the way to swap two corners (10.6).
@@ -903,11 +921,15 @@ Twelve parts stay well inside the 4,000 characters `showing` may take.
   reading order, folding, and the moves, resizes and focus changes of 10.6, as pure functions with tests. The engine's
   `DashboardLayout` checks the same rules. One grid component draws Home with a grid and every dashboard with a layout,
   in each of the dashboard's hosts: the explorer's reader, the dashboard panel and full screen (a Home dashboard
-  included). The dashboard's own line (title, version picker, refresh, Allow edits, freshness and write Undo) stays
-  where it is today, below the page, and the grid takes the page's place above it; each part's own states stay in its
+  included). The dashboard's own line (title, version picker, refresh, freshness and write Undo) stays where it is
+  today, below the page, and the grid takes the page's place above it; its Edit settings stay at the top (8); each
+  part's own states stay in its
   cell. A corner card stays the page's card alone.
 - **The page part's frame stays exactly as strict.** It keeps the same two sealed frames, the same policies and the
-  same bridge: data in; `ready`, `idle`, `error`, `openStar` and declared writes out. No message reaches layouts, parts
+  same bridge: data in; `ready`, `idle`, `error`, `openStar`, `openLink` (a session link the page's sessions feed gave;
+  [agent-sessions.md](agent-sessions.md)) and declared writes out. `openStar` leads to a star on this screen's map;
+  when it names a saved dashboard's star it opens that dashboard full screen, whether or not that star is on the map
+  (`markLeadsTo`), so one page can point at another, as Agent Team's Approve points at the Projects board. No message reaches layouts, parts
   or screens, so a page can never move a part, change a focus or control a screen. Everything that arranges parts is
   the app's own and drawn outside the frame. Arranging listens only to pointer events (with pointer capture) and key
   events that start on the app's own grips and corners; the grid registers no `dragstart`, `dragover` or `drop`
@@ -955,9 +977,7 @@ Twelve parts stay well inside the 4,000 characters `showing` may take.
   member it doesn't know (a later piece's), it draws what it knows, leaves that cell empty, shows no grips, and reports
   `failed`, "This screen can't arrange this dashboard yet", for commands on that dashboard. A layout it arranges goes
   back with every part and member exactly as read, apart from the change.
-- **Full screen** with a layout draws the grid over the whole display. The exit control works as section 8 says; its
-  clear layer covers only the frames (page and card parts), since native parts hear the pointer themselves. Grips work
-  the same, and Escape while a part is held puts it back without leaving full screen.
+- **Full screen** with a layout draws the grid over the whole display. The exit icon works as section 8 describes. Grips work the same, and Escape while a part is held puts it back without leaving full screen.
 - **Saving.** A dashboard change goes through `app_dashboards` `{id, version, layout, base, note}` (in the facade,
   `POST /api/dashboards` `{action: "layout", ...}` with an exact key allowlist), never retried (10.7). A Home change
   goes into the screen's settings. The feed read every 2 minutes brings other screens' changes; a newer layout than the
@@ -1064,12 +1084,26 @@ on as well. It is what a project board is built on.
   the list says it: the list shows a replaced or ended memory, so the feed does too), `createdAt`, `updatedAt`, `due`
   (`{at, local, kind}`) or null, `preview` (its first 300 characters by default, or its whole text with `fullText: true`) and `truncated`,
   and `work`: null for an ordinary memory and with `memory.work` off, else `{type, state, priority, assignee, claim,
-  blocked, blockedBy, dependencies}`, where
+  blocked, blockedBy, dependencies, dispatch, close, status, note, grill}`, where
   `claim` is `{label, claimedAt, expiresAt}`, who holds it and until when, never the claim's id, and `blockedBy` the
   unfinished items it waits on (080's `memory_work_waiting`), first by priority, at most 20, each `{id, graphId, type,
   state, priority}` with no words. `blocked` is true when the item is open and waits on any. `dependencies` (migration
   084) is `{total, done, cancelled}`: every work item it depends on, whatever its state, and how many of those are
-  finished each way, so a milestone that depends on each piece of a step says how many are done. `dashboard_data`'s
+  finished each way, so a milestone that depends on each piece of a step says how many are done. `close` (migration
+  111) is, for an item in Review, `{ok, reason, revision, since}`: whether the owner may close it from a page with the
+  team write `close`, the words it is refused with when not, the revision a Close names, and when it entered Review this
+  time ([agent-team.md](agent-team.md#yours-to-close)); null in any other state. `status` (migration 112) is, for every work item,
+  `{ok, reason, revision, ends, warning, pieces}`: whether the reader may set its status or delete it from a page with
+  the team write `status` and the words it is refused with when not, the revision it names, and what a change would end
+  now, in Rhythm's words ([agent-team.md](agent-team.md#projects)). `note` (migration 113) is, for every work item,
+  `{ok, reason, tells, revision}`: whether the reader may add a note to it from a page with the team write `note` and
+  the words it is refused with when not (the status menu's), whom a note on it tells, in the card's words, and the
+  revision the write names. A fault reading `status` or `note` leaves only that member null.
+  `grill` (migration 114) is, for an item in Backlog or Ready while Grill is set up on the install, `{ok, reason,
+  session}`: whether the team write `grill` starts a T3 session on it now, the words it is refused with when not, and a
+  grill of it starting or running ([agent-team.md](agent-team.md#grill-it)); null otherwise. For a reader other than
+  the app's login it is never ok, and its reason is the write's refusal ("A person starts a grill session from the
+  app."), as for `status` and `note`. `dashboard_data`'s
   preview keeps the newest 20, with `previewOf`; a feed past the dashboard's 3 MB is unavailable ("ask for fewer
   memories (limit) or narrow the filters").
 - **Off.** With `memory.tools` off, `save_dashboard`, `dashboard_data` and Studio refuse a memories feed, and a saved
@@ -1100,14 +1134,16 @@ on as well. It is what a project board is built on.
     so the sky draws it in that project's cluster, its panel lists the projects it "reads", and each project's panel
     offers it one tap away, as a star's panel offers the dashboards that read it.
   - **A star of its own.** With none of them on the map (a board over every project, like a Projects board, or one
-    whose projects have no star now), it is a star with no links, labelled with its title and drawn as dashboards
+    whose projects have no star now), and so too for a dashboard none of whose named stars is on the map (the overview
+    left them out: docs/dev/sky-selection.md P3), it is a star with no links, labelled with its title and drawn as dashboards
     are (the panel glyph, the DASHBOARD tag, named at rest wherever it fits). The sky places it as it places every star with no links
     and no cluster mates (`createGraph`): on the quieter outer ring, its place there ordered by a hash of its id
     among the ring's other stars, so it stays put while they do and never crowds the clusters; only its colour and
     name are a dashboard's, not the ring's grey. It waits for the map to have a star, so it never shows alone while the sky loads.
-  - **Always drawn.** A sky draws at most 300 stars, and a star with no links ranks low, so a dashboard's star with no
-    link is kept in every sky's window as a pinned star is (`graphWindow`), without a pin's ring; a dashboard beside
-    its stars is ranked as before. Being a star on the sky, it opens as any dashboard star does, and the explorer's
+  - **Always drawn.** A sky draws at most 300 of the engine's stars, and every dashboard star in a place of its own
+    beside them (`ambientWindow`), so a dashboard joining a full sky pushes no served star off. A star with no links
+    ranks low, so a dashboard's star with no link is kept in every sky's window as a pinned star is (`graphWindow`),
+    without a pin's ring; a dashboard beside its stars is ranked as before. Being a star on the sky, it opens as any dashboard star does, and the explorer's
     search finds it by its title.
 
   Nothing is added to Home but the star, and a dashboard that names stars is placed as before. The dashboard guide
@@ -1117,3 +1153,28 @@ on as well. It is what a project board is built on.
 ## 11. Studio
 
 [Studio](studio.md) adds persisted full-screen drafts and host-owned typed selections. `open_studio`, `dashboard_controls` and `dashboard_action` are internal commands sent by the new tools through the same screen queue and acknowledged by the active browser. They are not arbitrary new `control_screen` actions. Studio follows the tab already holding `rhythm-of-life.screen:<id>`, so background tabs do not compete to validate drafts. The app facade multiplexes `app_studio` through `POST /api/screens?studio=1`, preserving the existing origin, authentication and viewer boundary and the hosted function count. Existing screen actions and saved dashboards keep their behaviour.
+
+### Disposable test dashboards
+
+A harness can set `test: true` when creating a dashboard with `save_dashboard`. The mark is visible in `list_dashboards` and persists across versions and restores. A person with permission to change the dashboard can switch **Test fixture** on or off in Dashboard settings. Existing dashboards start unmarked.
+
+For a marked fixture, `delete_dashboard` accepts the dashboard ID alone. For other dashboards, ask the person in chat using its current title and pass that exact title after confirmation. An explicit mismatched title is always refused. A successful deletion records the dashboard ID, title, mark, actor and time. Log entries survive deletion.
+
+
+## Settings and Dashboards
+
+The top-bar gear opens `#/settings`. Each section has an address. Sources shows diagnostics, observation and
+retrieval times and sync controls. Connections manages accounts and T3. Home & this screen groups layout, Home
+and its previews. Display groups motion and sky visibility. This device offers installation. Models and Connections
+appear on live installations. The source strip opens Sources directly.
+
+Dashboards at `#/dashboards` searches saved titles, descriptions and projects. Open a result at
+`#/dashboards/<uuid>`. Browser Back returns to the list. The URL and scroll offset can survive a reload.
+Free-text searches and unsaved fields stay in memory. Hiding pauses private reads behind the privacy curtain.
+On return the shell checks access and refreshes data in place. Offline or lost access clears private data.
+The native reader can reopen the same target after process death with its existing
+`launcher.html#rhythm-launcher=dashboard:<uuid>` address. A live WebView retains the dashboard frame.
+
+For a T3 return, tab storage holds only the attempt id, row and deadline. The app strips the callback query
+before bootstrap and the engine checks the registered return address, state, issuer and PKCE. See
+[Agent sessions](agent-sessions.md) for approval and the manual fallback.

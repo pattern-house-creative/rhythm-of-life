@@ -22,14 +22,17 @@ On Windows PowerShell use `.\rhythm.ps1 init` and `.\rhythm.ps1 up`; every comma
 | Command | Runs | Does |
 |---|---|---|
 | `init` | in the engine image | the questions of a new install (below), then `rhythm.yaml`, `.env` and every secret |
-| `starter workspace` / `starter project <slug>` / `starter groceries` | in the engine image | install the shared dashboards and starter capsules, add a project capsule, or add the optional native grocery list. See the [starter guide](../harness/starter-workspace.md). |
+| `starter workspace` / `starter project <slug>` / `starter groceries` / `starter agents <dashboard id>` / `starter projects <dashboard id>` | in the engine image | install the shared dashboards and starter capsules, add a project capsule, add the optional native grocery list, or install the newest Agent Team (version 16) or Projects (version 5) page over an existing dashboard (a new version, same id and title). A page changed since the starter installed it is refused, changing nothing, unless `--replace`. See the [starter guide](../harness/starter-workspace.md). |
 | `up` | host | `preflight`, `docker compose up -d --wait`, then `ready`: prints the app URL, the MCP URL and the **path** of the harness token file, never a token. The first `up` makes a harness token named `assistant` |
 | `down [-v]` | host | stops the stack. `-v` also deletes its volumes: the database and the archive, for good. It names the project it removes first, and is refused in a checkout that names none (no `.env`, or no `COMPOSE_PROJECT_NAME` in it or in the environment), where Compose would take the default project, `rhythm`, whichever install that is |
 | `logs [-f] [<service>]` | host | the services' logs |
 | `connect [<adapter>]` | in the engine image | with no name, lists the adapters this build describes; with one, asks its settings and secrets and turns it on (below) |
 | `disconnect <adapter>` | in the engine image | turns it off; its secret files stay |
+| `connector install <folder>` | host, then the engine image | installs or upgrades a connector provider packaged apart from the engine: its manifest checked, its host token made once, its own compose project started on the stack's internal network, then its descriptor checked and recorded ([below](#connector)). The engine is not rebuilt or restarted |
+| `connector list` | in the engine image | every connector (installed providers, account adapters, plugins) and connection, with health apart from data age |
+| `dispatch status`, `dispatch configure --connection <id> [--board <id>] [--writes a,b] [--brief-file <f> \| --no-brief] [--page-settings on\|off]`, `dispatch pause\|resume\|off`, `dispatch orchestrator <thread>\|none`, `dispatch rules [<project> ...]`, `dispatch queue <project>`, `dispatch appoint`, `dispatch end`, `dispatch bind`, `dispatch inbox`, `dispatch ack`, `dispatch pool ...`, `dispatch limits`, `dispatch limit ...`, `dispatch moves`, `dispatch move` | in the engine image | the operator's side of dispatch to T3: each T3's settings, its mode, its orchestrator, each project's rules, the model pool and its limits, and what waits for a person. `--page-settings on` (alone, while dispatch runs, with `--connection` only when more than one T3 dispatches) lets Agent Team and Projects change the pool, a project's ship rule and its lead pin. See [docs/dev/dispatch.md](../docs/dev/dispatch.md#the-operators-commands) and [docs/dev/model-pool.md](../docs/dev/model-pool.md#the-operators-commands). |
 | `doctor` | in the engine image | checks settings, secret files and modes, secret-shaped values, enabled adapters' secrets and, when the stack is up, the engine, MCP, the app and the memory scope reports ([below](#doctor)). Exit 1 when something failed |
-| `token create <name>` | in the engine image | a harness token in `secrets/harness_<name>_token` (`--person <id>`: it speaks for that person, [below](#tokens-and-people); `--out <file>` elsewhere; `--role ingest --plugin <name>` for a plugin, in `secrets/plugin_<name>_token`) |
+| `token create <name>` | in the engine image | a harness token in `secrets/harness_<name>_token` (`--person <id>`: it speaks for that person, [below](#tokens-and-people); `--out <file>` elsewhere; `--role ingest --plugin <name>` for a plugin, in `secrets/plugin_<name>_token`; `--role work-hook` for a computer's work hooks, in `secrets/work-hook_<name>_token`, `--person <id>` to read as that person, [harness/hooks/work-hooks.md](../harness/hooks/work-hooks.md)) |
 | `token list`, `token revoke <name>`, `token revoke --all` | in the engine image | the enabled tokens and whom each speaks for; disable one, or every token at once after a leak |
 | `capture connect <name> [--person <id>] [--out <file>]`, `capture list`, `capture disconnect <name>` | in the engine image | with `memory.capture` on beside `memory.tools`: a token for `POST /capture`, the connections, and removing one, its mirrors moved to the trash ([below](#capture-connections)) |
 | `person list`, `person suspend <id>`, `person unsuspend <id>` | in the engine image | the people the install knows; suspend one, which disables their tokens at once, or lift it |
@@ -156,6 +159,35 @@ Secrets are never accepted as arguments; piped input works for scripts. An adapt
 a token of its own (the OpenAI tunnel) needs that token first, `token create <name>`, which is then owned by that
 container's user; `connect` says so and changes nothing until it exists.
 
+## connector
+
+A connector provider is a program installed apart from the engine, in its own container, that the engine calls for one
+kind of outside account ([docs/dev/connectors.md](../docs/dev/connectors.md); the contract is
+[contracts/connectors/README.md](../contracts/connectors/README.md)). From the repository root, with the stack up:
+
+```sh
+./rhythm connector install connectors/reference      # the reference provider; any folder with a connector.json
+```
+
+runs these steps, and stops at the first that fails:
+
+1. `connector manifest`, in the engine image, reads the folder's `connector.json` (`id`, `name`, `version`, `protocol`,
+   `service`, `port`, `compose`) and refuses one this install cannot take (a protocol it does not speak, an id a
+   built-in adapter has).
+2. `connector token <id>` makes `secrets/adapters/connector-<id>_host_token` once (owner 1654, group 1000, mode 0640):
+   the engine sends it, the provider's container reads it. An upgrade keeps it.
+3. On the host, `docker compose -p rhythm-connector-<id> -f <folder>/<compose> up -d --build --wait`, with
+   `CONNECTOR_VERSION`, `RHYTHM_CONNECTOR_HOST_TOKEN_FILE` and `RHYTHM_INTERNAL_NETWORK` (`<project>_internal`) set.
+4. `connector register <id> --service <name> --port <n> --version <v>`, in the engine image, reads the provider's
+   descriptor over the internal network and refuses it, changing nothing, when its protocol, id or version does not
+   match, when a provider id is already someone else's, or, on an upgrade, when it drops a provider, a resource type or
+   an action that connections use. It records the definition (installed, upgraded or reinstalled) and the running
+   engine's build, and prints both.
+
+Then connect accounts in the app: Sources & settings, Connections. To upgrade, raise `version` in the provider's
+`connector.json` and run the same command; connections keep their ids, accounts, keys and cursors. `connector list`
+prints what is installed and every connection's health and data age.
+
 ## doctor
 
 Read only. From the checkout it checks the full installation. Inside the running engine
@@ -173,7 +205,7 @@ It checks:
   random-looking string;
 - every enabled adapter's required secrets, and its profile in `COMPOSE_PROFILES`;
 - that local addresses in `engine.publicMcpUrl` and `app.publicUrl` use the ports `.env` publishes;
-- when the stack is up: the engine's `/health`, with the engine's version and schema and a line per model (its state
+- when the stack is up: the engine's `/health`, with the engine's version, build and schema and a line per model (its state
   and, for the embeddings model, its index: passages and rows left), MCP answering 401 without a token, and the app's
   `/api/health` ([../docs/models.md](../docs/models.md));
 - then, from the database, the memory scope reports ([../docs/dev/memory.md](../docs/dev/memory.md) section 6.4): the
@@ -182,7 +214,11 @@ It checks:
   scopes off a preview of switching them on: what each token would stop reading, as counts per person and provider,
   never a title, and by id and title each Family dashboard whose log would take it off the household view at the
   switch. The preview runs the switch in a transaction it rolls back, so nothing changes. A viewer session the door
-  refuses (past its 30 days, or any while `app.viewers` is off) is named or counted, and left out of the preview.
+  refuses (past its 30 days, or any while `app.viewers` is off) is named or counted, and left out of the preview;
+- then the connections ([connector](#connector)): each installed provider's host token (missing fails) and protocol,
+  and each connection's mode, health and data age, kept apart. A key that no longer opens its account, a provider that
+  refuses this host or speaks another protocol fails while the connection is on; a provider that did not answer, an
+  unchecked connection or an ingest-only plugin is a note.
 
 Notes (`note`) never fail the check. One also names an adapter that keeps a person's own records under the household
 (the Second Brain personal workspace with `owner: household`); others name a model that is not in the state its
@@ -201,8 +237,11 @@ optional.
 - `token create` and `capture connect` accept `--expires-at yyyy-MM-ddTHH:mm:ssZ`, a future UTC time.
   Without that option the token has no explicit expiry. The `id=` from `token list` identifies it in the
   engine's authenticated-call log. Last use is unknown until the next successful authentication after upgrade.
+- To let a second client read with another credential's record visibility, run `./rhythm token create work-reader --role reader --read-as personal` on the host (here `personal` is that credential's name). The reader gets its own protected token file for the existing `/mcp` URL. Supply it through the intended client's credential setup. The other token file is never needed. `./rhythm token list` shows the reader and its source. `./rhythm token revoke work-reader` ends its access independently. Replacing the source credential requires issuing a new reader binding.
+- For a client approved to read one active shared collection, use `./rhythm token create <client-name> --role reader --project <collection-uuid>`.
+- If the MCP hostname has an `engine.hostRoles` rule, add `reader` to its allowed roles when enabling that connection.
 - `--person <id>` binds the token to one person in `people`, for good: to move a client to another person, revoke
-  its token and make a new one. A token made without it has the **household view**. With memory scopes off, every
+  its token and make a new one. A harness token made without it has the **household view**. With memory scopes off, every
   install's setting today, a binding changes nothing anyone reads; it records who wrote what, the token is refused
   while its person is suspended or no longer in `people` (below), and binding tokens before scopes are switched on is
   the safe order ([../docs/dev/memory.md](../docs/dev/memory.md) section 3).

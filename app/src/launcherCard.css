@@ -19,6 +19,18 @@ body,
 }
 /* The same title, freshness style and colours as the app's dashboard frame,
    at the launcher card's size. */
+.launcher-interactive {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 6px 8px;
+  font-size: var(--ui-text-meta);
+}
+.launcher-interactive .preview-head { display: flex; align-items: center; gap: 4px; }
+.launcher-interactive h1 { margin: 0; font-size: var(--ui-text-small); flex: 1; }
+.launcher-control-view { height: 48px; pointer-events: none; }
+.launcher-check button, .launcher-interactive select { min-height: 40px; }
+.launcher-check [role="status"] { display: block; }
 .launcher-summary {
   box-sizing: border-box;
   height: 100%;

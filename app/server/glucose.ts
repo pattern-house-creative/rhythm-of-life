@@ -17,7 +17,8 @@ export function mapLiveGlucose(
   rows: unknown,
   subject: string,
   now = new Date().toISOString(),
-): HealthMetric {
+  includeSensorLimit = false,
+): HealthMetric & { limit?: "<" | ">" } {
   const empty = unavailableHealth(now).current;
   if (!subject || !Array.isArray(rows) || rows.length > 500) return empty;
   if (!rows.length) return { ...empty, status: "missing" };
@@ -59,14 +60,25 @@ export function mapLiveGlucose(
     )
   )
     return empty;
-  // Bounds are not exact measurements; the latest reading is shown only when exact.
-  if (/comparison=[<>]/.test(latest.quality))
+  // Only a caller that displays the qualifier can accept an explicit sensor bound.
+  const markers = latest.quality
+    .split(";")
+    .filter((part: string) => part.includes("comparison="));
+  const limit =
+    markers.length === 1 &&
+    (markers[0] === "comparison=<" && latest.value === 40
+      ? "<"
+      : markers[0] === "comparison=>" && latest.value === 400
+        ? ">"
+        : null);
+  if (markers.length && !(includeSensorLimit && limit))
     return {
       ...empty,
       status: "missing",
       reason: "Latest observation is a bound, not an exact reading",
     };
-  const metric: HealthMetric = {
+  const metric: HealthMetric & { limit?: "<" | ">" } = {
+    ...(limit ? { limit } : {}),
     ...empty,
     value: latest.value,
     status: "available",

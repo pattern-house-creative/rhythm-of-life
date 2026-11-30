@@ -10,6 +10,7 @@ import type { GraphPage } from "./knowledge";
 import { boundGraph, emptyGraph } from "./liveGraph";
 import type { GraphSession } from "./liveGraph";
 import { retryDelay } from "./retry";
+import { isDashboardId } from "./dashboards";
 
 const noStars: readonly string[] = [];
 // The map as it was last read, kept through a refresh that failed: not confirmed since.
@@ -21,6 +22,45 @@ const unconfirmed = (page: GraphPage): GraphPage => ({
       : { ...n, resource: { ...n.resource, availability: "stale" as const } },
   ),
 });
+
+// A page shown again reads the map again only once its last good read is older than this, or
+// when the last read failed or there is none (offline or lost access cleared it); coming back
+// online and the 15-minute refresh read it as they did.
+export const returnRefreshMs = 120_000;
+export function readAgainOnReturn(
+  last: { at: number; failed: boolean },
+  now: number,
+) {
+  return last.failed || !(now - last.at <= returnRefreshMs);
+}
+
+// The pinned stars a page lacks (the map's overview left them out, or an older engine keeps no place for them), read
+// by id with their links, as a kept star is, so a pin is always on the sky (docs/dev/sky-selection.md, P3): one page
+// of what was read, or null when none is missing. A pinned dashboard is no map star (the app draws every dashboard
+// itself: dashboards.ts withDashboards), so none is read. A pin that can't be read now stays off until the next refresh.
+export async function readPinned(
+  session: Pick<GraphSession, "retrieve">,
+  page: Pick<GraphPage, "nodes">,
+  pins: readonly string[],
+  signal?: AbortSignal,
+): Promise<GraphPage | null> {
+  const held = new Set(page.nodes.map((n) => n.id));
+  const missing = [...new Set(pins)]
+    .filter((id) => !held.has(id) && !isDashboardId(id))
+    .slice(0, 24);
+  if (!missing.length) return null;
+  const found = await Promise.all(
+    missing.map((id) =>
+      session.retrieve("neighbors", id, undefined, signal).catch(() => null),
+    ),
+  );
+  const read = found.filter(
+    (f): f is NonNullable<typeof f> => !!f && !signal?.aborted,
+  );
+  return read.length
+    ? read.reduce<GraphPage>((a, b) => mergePage(a, b), emptyGraph())
+    : null;
+}
 
 // `kept` is a star asked for by id (one a screen was told to show) that stays on the map, past
 // refreshes that bring back only the overview, until it is let go. `lit` are stars brought onto
@@ -55,6 +95,14 @@ export function useKnowledge(
     keptRef.current = kept;
     litRef.current = lit;
   }, [page, pins, kept, lit]);
+  // When the map was last read well, and whether a read failed since, for a return.
+  const settled = useRef({ at: -Infinity, failed: false });
+  useEffect(() => {
+    settled.current = {
+      at: lastRefresh ? Date.parse(lastRefresh) : -Infinity,
+      failed: error !== null,
+    };
+  }, [lastRefresh, error]);
   const refresh = useCallback(async () => {
     if (
       !session ||
@@ -72,7 +120,7 @@ export function useKnowledge(
     setError(null);
     // Optional saved pins are read alongside, in a flight of their own: a slow read
     // holds back neither the map nor Refresh, Discover or a search, and they apply
-    // whenever they arrive. Only clearing the map (hidden, offline, signed out) drops them.
+    // whenever they arrive. Only clearing the map (offline, signed out) drops them.
     if (session.pins && !pinsFlight.current) {
       const pinsRead = new AbortController();
       pinsFlight.current = pinsRead;
@@ -83,6 +131,21 @@ export function useKnowledge(
           pinsRef.current = saved;
           setPins(saved);
           setPage((current) => boundGraph(current, saved));
+          // A refresh still out reads them itself once its map is in; with none, against the map as it stands.
+          if (!flight.current && pageRef.current.nodes.length)
+            void readPinned(
+              session,
+              pageRef.current,
+              saved,
+              pinsRead.signal,
+            ).then(
+              (found) =>
+                found &&
+                !pinsRead.signal.aborted &&
+                setPage((current) =>
+                  boundGraph(mergePage(current, found), saved),
+                ),
+            );
         },
         () => {
           if (pinsFlight.current === pinsRead) pinsFlight.current = null;
@@ -100,6 +163,13 @@ export function useKnowledge(
           .catch(() => null);
         if (found) result = mergePage(result, found);
       }
+      const pinned = await readPinned(
+        session,
+        result,
+        pinsRef.current,
+        controller.signal,
+      );
+      if (pinned) result = mergePage(result, pinned);
       if (!controller.signal.aborted) {
         setPage(
           boundGraph(result, [
@@ -115,7 +185,7 @@ export function useKnowledge(
     } catch {
       // A refresh that failed (the app's server or the engine restarting, say) leaves the map as
       // it was last read, marked stale, and is tried again soon (retry.ts). Lost access clears it
-      // (accessLost below), as hiding the page and going offline do.
+      // (accessLost below), as going offline does; hiding the page only pauses it.
       if (!controller.signal.aborted) {
         pageRef.current = unconfirmed(pageRef.current);
         setPage(pageRef.current);
@@ -142,23 +212,30 @@ export function useKnowledge(
     denied.current = false;
     again.current = () => void refresh().catch(() => {});
     void refresh().catch(() => {});
-    const clear = () => {
+    // Hidden, the reads stop and the map stays, behind the privacy curtain; it is read again when the
+    // page is shown, once it is two minutes old (readAgainOnReturn). Offline and lost access clear it.
+    const pause = () => {
       flight.current?.abort();
       flight.current = null;
       pinsFlight.current?.abort();
       pinsFlight.current = null;
       clearTimeout(retry.current);
       failures.current = 0;
+      setBusy(false);
+      lastStart.current = -Infinity;
+    };
+    const clear = () => {
+      pause();
+      settled.current = { at: -Infinity, failed: false };
       pageRef.current = emptyGraph();
       setPage(pageRef.current);
       setPins([]);
       pinsRef.current = [];
-      setBusy(false);
       setLastRefresh(null);
       setError(null);
-      lastStart.current = -Infinity;
     };
-    const resume = () => {
+    // Back online: read again, at most once a second.
+    const reconnect = () => {
       if (
         !document.hidden &&
         navigator.onLine &&
@@ -166,7 +243,11 @@ export function useKnowledge(
       )
         void refresh().catch(() => {});
     };
-    const visibility = () => (document.hidden ? clear() : resume());
+    // Shown again: read only once the map is old (readAgainOnReturn).
+    const resume = () => {
+      if (readAgainOnReturn(settled.current, Date.now())) reconnect();
+    };
+    const visibility = () => (document.hidden ? pause() : resume());
     const accessLost = () => {
       denied.current = true;
       clear();
@@ -174,10 +255,10 @@ export function useKnowledge(
     const interval = setInterval(() => void refresh().catch(() => {}), 900_000);
     document.addEventListener("visibilitychange", visibility);
     const events = {
-      pagehide: clear,
+      pagehide: pause,
       pageshow: resume,
       offline: clear,
-      online: resume,
+      online: reconnect,
       "observatory-access-lost": accessLost,
     };
     for (const [event, handler] of Object.entries(events))

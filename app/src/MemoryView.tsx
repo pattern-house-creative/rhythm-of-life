@@ -13,7 +13,6 @@ import {
   statusNames,
   utf8Bytes,
   visibleText,
-  workWords,
 } from "./memories";
 import type {
   Memory,
@@ -29,6 +28,8 @@ import type {
   MemoryUnlinked,
   StaleMemory,
   MemoryHistory,
+  TicketControls,
+  TicketWritten,
   MemoryProjectRef,
   MemoryQueues,
   MemoryReads,
@@ -56,6 +57,7 @@ import { MemoryConflicts, MemoryCopies } from "./MemoryQueues";
 import { MemorySettingsView } from "./MemorySettingsView";
 import { MemoryStandingList } from "./MemoryStanding";
 import { MemoryTimeline } from "./MemoryTimeline";
+import { TicketForget, TicketNote, TicketWork } from "./MemoryTicket";
 import { leaveStrip, useMemoryFocus, walkStrip } from "./memoryFocus";
 import type { Place } from "./memoryFocus";
 import {
@@ -101,7 +103,9 @@ import "./MemoryView.css";
 // goes through the engine as the app (app_memories, a person's channel); nothing is kept in the browser beyond what is on screen. Since
 // run 22: the list's words and kind (MemoryList.tsx), a memory's kind, importance and how long it holds changed from its reader, the
 // standing instructions (MemoryStanding.tsx), and several in a review queue at once (here for what may be out of date,
-// MemoryInsightReview.tsx for insights and pairs, each through op resolve_all).
+// MemoryInsightReview.tsx for insights and pairs, each through op resolve_all). A work item opened here has its Projects card's
+// controls (MemoryTicket.tsx): the status menu on its "Work item:" line, Close and Grill it where the card shows them, Add a note in
+// place of Add an update, and Forget… as the menu's Delete, each the card's own write (docs/dev/agent-team.md, A ticket in Memories).
 
 // The memory a native memory's star stands for (provider and account memory, its id the memory's; MemoryStars.Key in
 // the engine), or null for any other star.
@@ -407,6 +411,9 @@ export default function MemoryView({
   } | null>(null);
   const [open, setOpen] = useState<string | null>(start);
   const [memory, setMemory] = useState<Memory | null>(null);
+  // An open work item's card controls (app_memories op ticket), read with it; null for any other memory, and while they don't come.
+  const [ticket, setTicket] = useState<TicketControls | null>(null);
+  const ticketStamp = useRef(0);
   const [step, setStep] = useState<Step>(null);
   const [text, setText] = useState("");
   const [history, setHistory] = useState<MemoryHistory | null>(null);
@@ -635,7 +642,53 @@ export default function MemoryView({
     }
     setMemory(reply.memory);
     if (said) setNotice({ text: said });
+    if (reply.memory.work) await readTicket(id);
+    else setTicket(null);
     if (history) await readHistory(id);
+  }
+
+  // A work item's card controls, read quietly: an engine that doesn't give them leaves its "Work item:" line as it was.
+  async function readTicket(id: string) {
+    const asked = ++ticketStamp.current;
+    const reply = await quiet<MemoryReads["ticket"]>({ op: "ticket", id });
+    if (asked === ticketStamp.current) setTicket(reply?.ticket ?? null);
+  }
+
+  // A ticket's write, the card's own: its words of what it did and ended, or the card's refusal, then the ticket read again.
+  // To the trash, the view goes back to the list, with the way to the trash.
+  async function ticketWrite(
+    request: Record<string, unknown>,
+  ): Promise<TicketWritten | null> {
+    const reply = await client.call<TicketWritten>(request);
+    if (!reply.available) {
+      setOff(true);
+      return null;
+    }
+    const id = String(request.id);
+    if (!reply.ok) {
+      setNotice({ text: reply.reason, failed: true });
+      if (open === id) await read(id);
+      return null;
+    }
+    if (reply.op === "ticket_delete") {
+      setStep(null);
+      setOpen(null);
+      setNotice({
+        text: reply.summary,
+        action: {
+          label: "Open the trash",
+          run: () => {
+            setNotice(null);
+            setTab("trash");
+          },
+        },
+      });
+      return reply;
+    }
+    setStep(null);
+    setNotice({ text: reply.summary });
+    if (open === id) await read(id);
+    return reply;
   }
 
   async function readHistory(id: string) {
@@ -713,6 +766,7 @@ export default function MemoryView({
   }, [tab, open]);
   useEffect(() => {
     setMemory(null);
+    setTicket(null);
     setHistory(null);
     setVersion(null);
     setStep(null);
@@ -875,7 +929,12 @@ export default function MemoryView({
       id: m.id,
       expected: m.revision,
     });
-    if (!reply) return;
+    // A ticket's plain forget is refused once something works on it again (One way to trash a ticket): its controls are
+    // read again, so its Forget… is Delete's from now on.
+    if (!reply) {
+      if (m.work) await readTicket(m.id);
+      return;
+    }
     const nonce = reply.written.trash?.nonce;
     setStep(null);
     setOpen(null);
@@ -1472,6 +1531,11 @@ export default function MemoryView({
     );
 
   const m = memory;
+  // The open work item's card controls, only while they are the open memory's own.
+  const t = m && ticket?.id === m.id ? ticket : null;
+  // Forget… is the plain forget on an ordinary memory, and on a ticket Delete refuses (held, marked wrong or ended) with
+  // nothing left to end (op ticket's forget); on any other ticket it is Delete (TicketForget).
+  const plainForget = Boolean(m && (!m.work || (t?.forget && !t.status?.ok)));
   return (
     <section
       ref={viewRoot}
@@ -2108,11 +2172,22 @@ export default function MemoryView({
               </p>
             )}
             {m.work && (
-              <p className="memory-meta">
-                Work item: {workWords(m.work)}
-                {m.work.assignee && ` · ${workWho({ ...m.work, claim: null })}`}
-              </p>
+              <TicketWork
+                key={m.id}
+                memory={m}
+                work={m.work}
+                controls={t}
+                who={m.work.assignee ? workWho({ ...m.work, claim: null }) : ""}
+                send={ticketWrite}
+              />
             )}
+            {m.work &&
+              t?.note &&
+              !t.note.ok &&
+              t.note.reason &&
+              t.note.reason !== t.status?.reason && (
+                <p className="memory-hint">{t.note.reason}</p>
+              )}
             {m.work?.claim && (
               <div className="memory-truth memory-claim" role="note">
                 <p>
@@ -2148,7 +2223,15 @@ export default function MemoryView({
                   : ""}
               </p>
             )}
-            {step === "append" && (
+            {step === "append" && m.work && t?.note?.ok && (
+              <TicketNote
+                memory={m}
+                controls={t}
+                send={ticketWrite}
+                onCancel={() => setStep(null)}
+              />
+            )}
+            {step === "append" && !m.work && (
               <form
                 className="memory-edit"
                 onSubmit={async (e) => {
@@ -2348,7 +2431,16 @@ export default function MemoryView({
                 </div>
               </form>
             )}
-            {step === "forget" && (
+            {step === "forget" && !plainForget && (
+              <TicketForget
+                memory={m}
+                work={m.work!}
+                controls={t}
+                send={ticketWrite}
+                onKeep={() => setStep(null)}
+              />
+            )}
+            {step === "forget" && plainForget && (
               <span
                 className="memory-confirm"
                 role="group"
@@ -2411,14 +2503,16 @@ export default function MemoryView({
                 >
                   Edit
                 </button>
-                <button
-                  onClick={() => {
-                    setText("");
-                    setStep("append");
-                  }}
-                >
-                  Add an update
-                </button>
+                {(!m.work || t?.note?.ok) && (
+                  <button
+                    onClick={() => {
+                      setText("");
+                      setStep("append");
+                    }}
+                  >
+                    {m.work ? "Add a note" : "Add an update"}
+                  </button>
+                )}
                 {isProjectIdea(m) && (
                   <button
                     onClick={() => {
@@ -2440,7 +2534,7 @@ export default function MemoryView({
                   </button>
                 )}
                 <label className="memory-status-pick">
-                  <span>Status</span>
+                  <span>{m.work ? "Memory status" : "Status"}</span>
                   <select
                     value={m.status}
                     onChange={(e) =>

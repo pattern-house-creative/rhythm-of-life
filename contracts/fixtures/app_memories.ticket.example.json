@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "ticket": {
+    "id": "6d3c2a10-0000-4000-8000-00000000a119",
+    "revision": 4,
+    "state": "ready",
+    "status": {
+      "ok": true,
+      "reason": null,
+      "revision": 4,
+      "ends": ["lead"],
+      "warning": "A lead is working on this ticket: changing it ends that work and tells the lead.",
+      "pieces": null
+    },
+    "close": null,
+    "note": {
+      "ok": true,
+      "reason": null,
+      "tells": "Its lead is told to read it again at its next wake.",
+      "revision": 4
+    },
+    "grill": {
+      "ok": false,
+      "reason": "This ticket is approved for dispatch: Undo its Good to go to grill it first.",
+      "session": null
+    },
+    "grillSetUp": {
+      "ok": true,
+      "reason": null
+    },
+    "forget": false
+  }
+}

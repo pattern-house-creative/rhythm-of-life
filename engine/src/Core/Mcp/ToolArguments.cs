@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -12,15 +13,19 @@ namespace Knowledge.Mcp;
 // argument's value may be anything a person typed. A memory tool (SB-P3-09; share, SB-P3-10, too) answers the problem
 // as its other refusals, {ok: false, code: invalid, error} (contracts/README.md 2.1); every other tool as one line of
 // text. A call whose arguments fit then meets its token's write limit, with engine.writeLimit on (WriteLimit), which only a
-// tool not marked read only counts.
+// tool not marked read only counts. An argument that takes an object and came as that object's JSON text is read as the
+// object first (ToolArguments.ReadObjectText).
 public sealed class CheckedTool(McpServerTool tool) : DelegatingMcpServerTool(tool)
 {
-    public override ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default) =>
-        ToolArguments.Problem(ProtocolTool, request.Params?.Arguments) is { } problem
+    public override ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken = default)
+    {
+        ToolArguments.ReadObjectText(ProtocolTool, request.Params?.Arguments);
+        return ToolArguments.Problem(ProtocolTool, request.Params?.Arguments) is { } problem
             ? ValueTask.FromResult(MemoryTools.Answers(ProtocolTool.Name) ? MemoryTools.Invalid(problem)
                 : new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = problem }] })
             : WriteLimit.Refused(ProtocolTool, request.Services) is { } limited ? ValueTask.FromResult(limited)
             : base.InvokeAsync(request, cancellationToken);
+    }
 }
 
 public static partial class ToolArguments
@@ -71,6 +76,46 @@ public static partial class ToolArguments
                     if (properties.TryGetProperty(member.Name, out var s) && Mismatch(s, member.Value, Path(member.Name)) is { } wrong) return wrong;
         }
         return null;
+    }
+
+    // An argument whose schema takes an object (and no string), sent as that object's JSON text, becomes the object. A
+    // client that holds an older tool list, or was given no type for the argument, sends an object so: Claude Code sends
+    // an untyped argument as text. Only text that parses to a JSON object is changed; anything else stays for the check
+    // to name.
+    public static void ReadObjectText(Tool tool, IDictionary<string, JsonElement>? arguments)
+    {
+        if (arguments is null || arguments.IsReadOnly || !tool.InputSchema.TryGetProperty("properties", out var properties)
+            || properties.ValueKind != JsonValueKind.Object) return;
+        foreach (var property in properties.EnumerateObject())
+        {
+            if (property.Value.ValueKind != JsonValueKind.Object || !arguments.TryGetValue(property.Name, out var sent)
+                || ObjectText(sent) is not { } read) continue;
+            var types = Types(property.Value);
+            if (types.Contains("object") && !types.Contains("string")) arguments[property.Name] = read;
+        }
+    }
+
+    // The JSON object a string holds, or null: for an argument or a recorded tool input that should have been an object.
+    public static JsonElement? ObjectText(JsonElement sent)
+    {
+        if (sent.ValueKind != JsonValueKind.String || sent.GetString() is not { Length: <= 64_000 } text
+            || !text.AsSpan().TrimStart().StartsWith("{")) return null;
+        try
+        {
+            using var parsed = JsonDocument.Parse(text);
+            return parsed.RootElement.ValueKind == JsonValueKind.Object ? parsed.RootElement.Clone() : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    // A tool's schema with one argument listed as a JSON object. The SDK lists an opaque JsonElement parameter as "any
+    // value" (true), which tells a client nothing about what to send.
+    public static JsonElement WithObjectArgument(JsonElement schema, string name, string description)
+    {
+        var node = JsonNode.Parse(schema.GetRawText())!.AsObject();
+        if (node["properties"] is JsonObject properties && properties.ContainsKey(name))
+            properties[name] = new JsonObject { ["type"] = "object", ["description"] = description };
+        return JsonSerializer.SerializeToElement(node);
     }
 
     static List<string> Types(JsonElement schema) =>

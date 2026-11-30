@@ -132,7 +132,7 @@ export default defineConfig({
         navigateFallback: "/index.html",
         navigateFallbackDenylist: [
           /^\/api(?:\/|$)/,
-          /^\/launcher(?:-card)?\.html$/,
+          /^\/launcher(?:-card)?\.html(?:\?|$)/,
         ],
         runtimeCaching: [],
         cleanupOutdatedCaches: true,

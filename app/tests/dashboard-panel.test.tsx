@@ -1,7 +1,7 @@
+import { openSettings } from "./settings";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   act,
-  fireEvent,
   render,
   screen,
   waitFor,
@@ -12,7 +12,6 @@ import App from "../src/App";
 import DashboardView from "../src/DashboardView";
 import { dashboardCache } from "../src/dashboardCache";
 import { createDemoDashboards } from "../src/demoDashboards";
-import { awakeMs, framedMs } from "../src/FullScreen";
 
 // The explorer, the settings panel and the dashboard view are code-split; load them once with their own budget.
 beforeAll(async () => {
@@ -30,7 +29,7 @@ afterEach(() => {
 const boards = createDemoDashboards();
 const [summary] = boards.list();
 
-it("keeps the last version and data read in memory until the tab is hidden", () => {
+it("keeps the last version and data read in memory while the tab is hidden, until it goes offline or loses access", () => {
   const dashboard = boards.get(summary.id)!;
   const data = boards.data(summary.id)!;
   dashboardCache.keepVersion(dashboard);
@@ -38,9 +37,15 @@ it("keeps the last version and data read in memory until the tab is hidden", () 
   expect(dashboardCache.version(summary.id)).toBe(dashboard);
   expect(dashboardCache.version(summary.id, 2)).toBe(dashboard);
   expect(dashboardCache.data(summary.id, 2)).toBe(data);
+  // Hidden (a tab switch) or kept for Back: kept, behind the privacy curtain, so the dashboard reopens as it was.
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
   document.dispatchEvent(new Event("visibilitychange"));
+  window.dispatchEvent(new Event("pagehide"));
   hidden.mockRestore();
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(dashboardCache.version(summary.id)).toBe(dashboard);
+  expect(dashboardCache.data(summary.id, 2)).toBe(data);
+  window.dispatchEvent(new Event("offline"));
   expect(dashboardCache.version(summary.id)).toBeUndefined();
   expect(dashboardCache.data(summary.id, 2)).toBeUndefined();
   dashboardCache.keepData(data);
@@ -82,14 +87,12 @@ it("grows a corner's dashboard card into a panel like a stat card, with a way to
   render(<App />);
   await screen.findByRole("region", { name: "Knowledge constellation" });
   // Choose the sample dashboard for the Recovery corner.
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Home & this screen");
   await user.selectOptions(
     await screen.findByRole("combobox", { name: "Recovery corner" }),
     "Sample training week",
   );
-  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("link", { name: / home$/i }));
   // Tapping the card opens its dashboard in a panel, not the explorer.
   await user.click(
     await screen.findByRole("button", {
@@ -108,7 +111,19 @@ it("grows a corner's dashboard card into a panel like a stat card, with a way to
   expect(
     screen.queryByRole("region", { name: "Knowledge explorer" }),
   ).toBeNull();
+  const gear = within(panel).getByRole("button", { name: "Dashboard settings" });
+  expect(within(panel).queryByRole("button", { name: "Open in the explorer" })).toBeNull();
+  gear.focus();
+  await user.keyboard("{Enter}");
+  expect(within(panel).getByRole("switch", { name: "Allow edits" })).toHaveFocus();
+  await user.keyboard("{Escape}");
+  expect(gear).toHaveFocus();
+  expect(gear).toHaveAttribute("aria-expanded", "false");
+  await user.click(gear);
+  await user.click(within(panel).getByRole("heading", { name: "Sample training week" }));
+  expect(gear).toHaveAttribute("aria-expanded", "false");
   // It opens in the explorer's reader too, beside its stars.
+  await user.click(within(panel).getByRole("button", { name: "Dashboard settings" }));
   await user.click(
     within(panel).getByRole("button", { name: /Open in the explorer/ }),
   );
@@ -164,79 +179,23 @@ it("fills the display with a panel's dashboard until someone exits, back to the 
   expect(opened.closest("[inert]")).toBeNull();
 }, 40_000);
 
-it("shows the exit control when someone moves or touches, and hides it again", async () => {
+it("keeps exit one action away and the first tap available to the full-screen page", async () => {
   const { user, panel: opened } = await panel();
-  await user.click(within(opened).getByRole("button", { name: /Full screen/ }));
-  const shown = await screen.findByRole("region", {
-    name: "Sample training week, full screen",
-  });
-  vi.useFakeTimers();
-  act(() => {
-    vi.advanceTimersByTime(awakeMs + 50);
-  });
-  // Hidden, a clear layer over the page takes the first movement.
-  expect(shown).not.toHaveClass("awake");
-  const wake = shown.querySelector(".full-screen-wake")!;
-  expect(wake).not.toBeNull();
-  fireEvent.pointerMove(wake);
-  expect(shown).toHaveClass("awake");
-  // Shown, the page can be used.
+  const expand = within(opened).getByRole("button", { name: "Full screen" });
+  await user.click(expand);
+  const shown = await screen.findByRole("region", { name: "Sample training week, full screen" });
+  await within(shown).findByTitle("Sample training week dashboard");
   expect(shown.querySelector(".full-screen-wake")).toBeNull();
-  act(() => {
-    vi.advanceTimersByTime(awakeMs + 50);
-  });
-  expect(shown).not.toHaveClass("awake");
-  // A touch, or a tap into the page (focus leaves the app for its frame), shows it too.
-  fireEvent.touchStart(shown.querySelector(".full-screen-wake")!);
-  expect(shown).toHaveClass("awake");
-  act(() => {
-    vi.advanceTimersByTime(awakeMs + 50);
-  });
-  fireEvent.blur(window);
-  expect(shown).toHaveClass("awake");
-  fireEvent.click(
-    within(shown).getByRole("button", { name: "Exit full screen" }),
-  );
-  expect(full()).toBeNull();
-}, 40_000);
-
-it("lets a scroll show the exit control, and keeps it while the page itself has focus", async () => {
-  const { user, panel: opened } = await panel();
-  await user.click(within(opened).getByRole("button", { name: /Full screen/ }));
-  const shown = await screen.findByRole("region", {
-    name: "Sample training week, full screen",
-  });
-  const frame = await within(shown).findByTitle(
-    "Sample training week dashboard",
-  );
-  vi.useFakeTimers();
-  act(() => {
-    vi.advanceTimersByTime(awakeMs + 50);
-  });
-  fireEvent.wheel(shown.querySelector(".full-screen-wake")!);
-  expect(shown).toHaveClass("awake");
-  // A tap into the page moves focus into its frame, and the app hears nothing more from
-  // there: the layer keeps away, so it never takes the next tap, and the control stays.
-  act(() => {
-    frame.focus();
-    fireEvent.blur(window);
-  });
-  expect(document.activeElement).toBe(frame);
-  act(() => {
-    vi.advanceTimersByTime(awakeMs + 50);
-  });
-  expect(shown).toHaveClass("awake");
-  expect(shown.querySelector(".full-screen-wake")).toBeNull();
-  act(() => {
-    vi.advanceTimersByTime(framedMs);
-  });
-  expect(shown).not.toHaveClass("awake");
-}, 40_000);
+  await user.click(within(shown).getByRole("button", { name: "Exit full screen" }));
+  await waitFor(() => expect(full()).toBeNull());
+  expect(expand).toHaveFocus();
+});
 
 it("steps back with Back from a full screen to the panel under it, then Home", async () => {
   // An entry for the panel and one for the full screen over it, each opened by a tap.
   const push = vi.spyOn(history, "pushState");
   const { user, panel: opened } = await panel();
+  await user.click(within(opened).getByRole("button", { name: "Dashboard settings" }));
   await user.click(
     within(opened).getByRole("button", { name: /Set as Home here/ }),
   );
@@ -266,9 +225,11 @@ it("steps back with Back from a full screen to the panel under it, then Home", a
 
 it("makes a panel's dashboard this screen's Home, shown whenever it goes Home", async () => {
   const { user, panel: opened } = await panel();
+  await user.click(within(opened).getByRole("button", { name: "Dashboard settings" }));
   await user.click(
     within(opened).getByRole("button", { name: /Set as Home here/ }),
   );
+  await user.click(within(opened).getByRole("button", { name: "Dashboard settings" }));
   expect(within(opened).getByText("This screen's Home")).toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem("rhythm-of-life.home")!)).toEqual({
     dashboard: summary.id,
@@ -282,9 +243,7 @@ it("makes a panel's dashboard this screen's Home, shown whenever it goes Home", 
   ).toBeInTheDocument();
   // Exiting shows the sky; Details says what Home is and restores the default.
   await user.click(screen.getByRole("button", { name: "Exit full screen" }));
-  await user.click(
-    await screen.findByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Home & this screen");
   expect(
     await screen.findByText(
       "This screen's Home is Sample training week, full screen: it shows each time this screen goes Home.",
@@ -294,10 +253,10 @@ it("makes a panel's dashboard this screen's Home, shown whenever it goes Home", 
     screen.getByRole("button", { name: "Restore default Home" }),
   );
   expect(localStorage.getItem("rhythm-of-life.home")).toBeNull();
-  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("link", { name: / home$/i }));
   await waitFor(() =>
     expect(
-      screen.queryByRole("dialog", { name: "Sources & settings" }),
+      screen.queryByRole("region", { name: "Home & this screen settings" }),
     ).toBeNull(),
   );
   expect(full()).toBeNull();
@@ -305,13 +264,16 @@ it("makes a panel's dashboard this screen's Home, shown whenever it goes Home", 
 
 it("offers full screen and Home in the reader too", async () => {
   const { user, panel: opened } = await panel();
+  await user.click(within(opened).getByRole("button", { name: "Dashboard settings" }));
   await user.click(
     within(opened).getByRole("button", { name: /Open in the explorer/ }),
   );
   const reader = await screen.findByRole("region", { name: "Source reader" });
+  await user.click(within(reader).getByRole("button", { name: "Dashboard settings" }));
   await user.click(
     within(reader).getByRole("button", { name: /Set as Home here/ }),
   );
+  await user.click(within(reader).getByRole("button", { name: "Dashboard settings" }));
   expect(within(reader).getByText("This screen's Home")).toBeInTheDocument();
   await user.click(within(reader).getByRole("button", { name: /Full screen/ }));
   await screen.findByRole("region", {
@@ -323,4 +285,9 @@ it("offers full screen and Home in the reader too", async () => {
   expect(
     screen.getByRole("region", { name: "Source reader" }),
   ).toBeInTheDocument();
+  const gear = within(reader).getByRole("button", { name: "Dashboard settings" });
+  await user.click(gear);
+  await user.keyboard("{Escape}");
+  expect(gear).toHaveFocus();
+  expect(reader).toBeInTheDocument();
 }, 40_000);

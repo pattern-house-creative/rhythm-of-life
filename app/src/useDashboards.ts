@@ -6,7 +6,8 @@ import { retryDelay } from "./retry";
 
 // The saved dashboards and the corners showing their cards, read when the app
 // opens, every 15 minutes and when it comes back into view, held in memory
-// only and cleared when the tab is hidden, goes offline or loses access. A
+// only, kept behind the privacy curtain while the tab is hidden
+// and cleared when it goes offline or loses access. A
 // read that fails (the app's server restarting, say) leaves what was read
 // last, the corners' cards included, and is tried again soon (retry.ts);
 // `complete` says whether the list is the engine's whole answer (read, and
@@ -71,11 +72,16 @@ export function useDashboards(session: GraphSession | null) {
     // Read the session's dashboards when it starts; the read itself is async.
     // eslint-disable-next-line react/set-state-in-effect
     void reload();
-    const clear = () => {
+    // Hidden, the read stops and the list stays, behind the privacy curtain; it is read again when the
+    // page is shown. Offline and lost access clear it.
+    const pause = () => {
       flight.current?.controller.abort();
       flight.current = null;
       clearTimeout(retry.current);
       failures.current = 0;
+    };
+    const clear = () => {
+      pause();
       setList([]);
       setCards({});
       setComplete(false);
@@ -83,7 +89,7 @@ export function useDashboards(session: GraphSession | null) {
     const resume = () => {
       if (!document.hidden && navigator.onLine) void reload();
     };
-    const visibility = () => (document.hidden ? clear() : resume());
+    const visibility = () => (document.hidden ? pause() : resume());
     const accessLost = () => {
       denied.current = true;
       clear();
@@ -91,7 +97,7 @@ export function useDashboards(session: GraphSession | null) {
     const interval = setInterval(() => void reload(), 900_000);
     document.addEventListener("visibilitychange", visibility);
     const events = {
-      pagehide: clear,
+      pagehide: pause,
       pageshow: resume,
       offline: clear,
       online: resume,

@@ -1055,14 +1055,11 @@
   min-height: var(--ui-target);
   white-space: nowrap;
 }
-/* A dashboard's own actions: full screen, and this screen's Home. */
+/* The dashboard reader keeps its title and both actions on one line. */
 .reader-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
-}
-.reader-bar .dashboard-home {
-  color: var(--ui-faint);
+  gap: 0;
 }
 .explorer-reader .source-preview {
   flex: 1 1 auto;
@@ -1477,6 +1474,14 @@
 }
 .recall-results .item-rows li {
   flex-wrap: wrap;
+}
+/* What a search found that the sky does not hold now (Explorer.tsx, elsewhere), after the
+   matches on the sky. */
+.beyond-results {
+  margin: 14px 0;
+}
+.beyond-results .row-main:disabled {
+  opacity: 0.6;
 }
 .recall-results .row-relation {
   flex: 0 1 auto;

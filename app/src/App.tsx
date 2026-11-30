@@ -12,7 +12,13 @@ import {
 import type { ReactNode, RefObject } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { ChevronRight, Settings2, RefreshCw, WifiOff } from "lucide-react";
-import { isDemo, previewHealth, stamp, statusLabel } from "./health";
+import {
+  isDemo,
+  previewHealth,
+  sourceDayZone,
+  statusLabel,
+} from "./health";
+import { When } from "./When";
 import { createApiSession } from "./apiClient";
 import { reloadFromNetwork } from "./appUpdates";
 import { catalogProvider, instance } from "./instance";
@@ -26,6 +32,7 @@ import {
   dashboardOf,
   dashboardStarId,
   isDashboardStar,
+  markLeadsTo,
   withDashboards,
 } from "./dashboards";
 import type { Corner } from "./dashboards";
@@ -90,12 +97,27 @@ import { nativeParts } from "./parts/nativeParts";
 import { garminOn, glucoseOn, insightsShown } from "./parts/partData";
 import { RecoveryPart } from "./parts/RecoveryPart";
 import { TrainingPart } from "./parts/TrainingPart";
-const Details = lazy(() =>
+import { rememberScroll, screenAtEntry, outOf, placeHash, placeLayers, placesAtAddress, placeOf } from "./places";
+import type { Place, Section } from "./places";
+import { fetchedAhead } from "./fetchedAhead";
+
+// The explorer's and details' code is fetched ahead (the effect after
+// `overview`) and then handed to React.lazy at once (fetchedAhead.ts).
+const detailsCode = fetchedAhead(() =>
   import("./Details").then((m) => ({ default: m.Details })),
 );
-const Explorer = lazy(() => import("./Explorer"));
+const explorerCode = fetchedAhead(() => import("./Explorer"));
+const Details = lazy(detailsCode.now);
+const Explorer = lazy(explorerCode.now);
+const Settings = lazy(() =>
+  import("./Settings").then((m) => ({ default: m.Settings })),
+);
+const DashboardBrowser = lazy(() =>
+  import("./DashboardBrowser").then((m) => ({ default: m.DashboardBrowser })),
+);
 const DashboardCard = lazy(() => import("./DashboardCard"));
 import "./App.css";
+import "./Settings.css";
 export type View =
   | "ambient"
   | "explore"
@@ -104,8 +126,7 @@ export type View =
   | "training"
   | "changed"
   | "insight"
-  | "dashboard"
-  | "sources";
+  | "dashboard";
 // With no input for this long, an open view eases back to the ambient sky.
 export const idleReturnMs = 120_000;
 const noStars: readonly string[] = [];
@@ -139,7 +160,7 @@ function Clock() {
     </time>
   );
 }
-// A Home part's group label: "Map", or the corner's name as Sources & settings says it.
+// A Home part's group label: "Map", or the corner's name as Settings says it.
 const homeLabel = (part: GridPart) =>
   part.id === "map" ? "Map" : `${partLabel({ parts: [part] }, part.id)} corner`;
 // A Home part dropped where it can't go says why in the screen's note.
@@ -190,35 +211,50 @@ function HomeArranging({
     />
   );
 }
-export default function App({ launcher = false }: { launcher?: boolean }) {
-  const [launcherEntry, setLauncherEntry] = useState(() =>
-    launcherTarget(location.hash),
+export default function App({ launcher = false, entry }: {
+  launcher?: boolean;
+  entry?: ReturnType<typeof launcherTarget>;
+}) {
+  const [launcherEntry] = useState(() =>
+    entry === undefined ? launcherTarget(location.hash) : entry,
   );
   const [launcherPending, setLauncherPending] = useState(!!launcherEntry);
   const [launcherError, setLauncherError] = useState(false);
   const [launcherRetry, setLauncherRetry] = useState(0);
   const ambientScroll = useRef(0);
-  const [view, setView] = useState<View>("ambient"),
+  const [restored] = useState(() => launcher || launcherEntry ? null : screenAtEntry());
+  const [view, setView] = useState<View>(restored?.view ?? "ambient"),
     [selected, setSelected] = useState<string | null>(null);
+  // Settings or Dashboards, when the person went there (places.ts): from the address the app opened at, so a reload or
+  // a tab the browser discarded opens the same place.
+  const [routeTrail, setRouteTrail] = useState(placesAtAddress);
+  const place = routeTrail.at(-1) ?? null;
   const [state, setState] = useState<DemoState>("ready"),
     [paused, setPaused] = useState(false);
-  const browserOriginal = useRef<string | null>(null);
   const {
     data: rawData,
     refreshing,
     refresh,
   } = useHealthRefresh(
+    // Lost access, going offline or a stop clears everything private, and where the person was goes with it. Hiding
+    // the page never does: it only covers it, so a tab switch, a minimised window, the launcher's reader
+    // in the background or a file opened in the Android browser comes back exactly as it was left.
     useCallback((failed: boolean) => {
-      // Back from the Android browser reopens the file after a fresh access check.
-      // Only its identifier survives hiding the reader.
-      const openReader = browserOriginal.current;
-      browserOriginal.current = null;
-      if (!failed && document.hidden && openReader) {
-        setLauncherEntry({ kind: "star", id: openReader });
-        setLauncherPending(true);
-      }
       setView("ambient");
       setSelected(null);
+      setRouteTrail([]);
+      setFull(null);
+      setCardPanel(null);
+      setReader(null);
+      setInsightId(null);
+      setKeptStar(null);
+      setKeptDashboard(null);
+      setKeptLit(noStars);
+      setTrail(null);
+      setRequest(null);
+      setPanelFrom(null);
+      setHeld(false);
+      explorerState.current = { selected: null, reader: null, query: "" };
       setState(failed ? "error" : "ready");
     }, []),
   );
@@ -289,7 +325,6 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   }>({ selected: null, reader: null, query: "" });
   const onExplorerState = useCallback(
     (s: typeof explorerState.current) => {
-      if (s.reader !== browserOriginal.current) browserOriginal.current = null;
       explorerState.current = s;
     },
     [],
@@ -363,7 +398,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   // or one shown until someone exits, Home or the next command (overHome when
   // it replaced the Home dashboard, which exiting it shows again).
   const [full, setFull] = useState<FullView | null>(() =>
-    home ? { id: home.dashboard, home: true } : null,
+    restored?.full ? { id: restored.full, home: false } : home && !place && view === "ambient" ? { id: home.dashboard, home: true } : null,
   );
   // When a person last touched this screen (a pointer, a key or a touch, never
   // a command), so an assistant can tell which screen someone is at. It goes
@@ -382,10 +417,10 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   const [cardPanel, setCardPanel] = useState<{
     id: string;
     corner?: Corner;
-  } | null>(null);
+  } | null>(restored?.card ? { id: restored.card } : null);
   // The insight open in its panel and where the panel grew from, and the
   // trail an insight lit in the explorer.
-  const [insightId, setInsightId] = useState<string | null>(null),
+  const [insightId, setInsightId] = useState<string | null>(restored?.insight ?? null),
     [insightFrom, setInsightFrom] = useState("tile-changed");
   // Where a health panel grows from when a dashboard's part opened it (null: Home's tile).
   const [panelFrom, setPanelFrom] = useState<string | null>(null);
@@ -402,15 +437,12 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   useEffect(() => {
     if (!hasData) return;
     const t = setTimeout(() => {
-      void import("./Details");
-      void import("./Explorer");
+      void detailsCode.fetch().catch(() => {});
+      void explorerCode.fetch().catch(() => {});
+      void import("./Settings");
     }, 1500);
     return () => clearTimeout(t);
   }, [hasData]);
-  useLayoutEffect(() => {
-    // The old view is already cleared before revealing either fresh data or the access screen.
-    document.documentElement.classList.remove("privacy-curtain");
-  }, [data, state]);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     window.addEventListener("online", update);
@@ -420,11 +452,12 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
       window.removeEventListener("offline", update);
     };
   }, []);
-  // The app keeps a history entry for an open view and one for a dashboard
-  // full screen over the sky or a view, so a phone's back gesture (or the
-  // browser's Back) steps back through them instead of leaving the app. A Home
-  // dashboard full screen is Home itself and keeps none, as the sky does.
-  const entries = useRef(0);
+  // The app keeps a history entry for each layer over Home, so a phone's back gesture (or the browser's Back) steps
+  // back through them instead of leaving the app: Settings or Dashboards, a section of Settings or a dashboard open
+  // there (each at its own address, places.ts), an open view, and a dashboard full screen over the sky, a view or a
+  // place. A Home dashboard full screen is Home itself and keeps none, as the sky does. `pushed` is the address each
+  // entry the app pushed carries, the lowest first.
+  const pushed = useRef<string[]>([]);
   // The sky and tiles, with nothing open.
   const toSky = useCallback(() => {
     setView("ambient");
@@ -436,6 +469,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     setKeptDashboard(null);
     setKeptLit(noStars);
     setFull(null);
+    setRouteTrail([]);
   }, []);
   // A Home dashboard that was deleted gives way to the default Home (and the
   // screen says so): only the engine's whole list can tell, so a failed read,
@@ -506,20 +540,32 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     returnFocus.current = document.activeElement as HTMLElement | null;
   };
   const layered = view !== "ambient";
+  // Anywhere but Home: a view, Settings or Dashboards.
+  const away = layered || place !== null;
   // A full screen with an entry of its own: any but the Home dashboard's.
   const fullOver = full !== null && !full.home;
+  // The address of each layer's entry, the lowest first: a place's own path for each of its layers, then a view and a
+  // full screen over it at the same address.
+  const layers = routeTrail.map(placeHash);
+  const top = layers.at(-1) ?? "";
+  if (layered) layers.push(top);
+  if (fullOver) layers.push(top);
   const fullOpen = useRef(false),
     fullEntry = useRef(false),
     viewOpen = useRef(false),
+    placeNow = useRef(place),
+    wanted = useRef(layers),
     homeNow = useRef(homeId);
   useLayoutEffect(() => {
     fullOpen.current = full !== null;
     fullEntry.current = fullOver;
     viewOpen.current = layered;
+    placeNow.current = place;
+    wanted.current = layers;
     homeNow.current = homeId;
   });
   useEffect(() => {
-    if (layered) return;
+    if (away) return;
     // Back on the sky, focus returns to what opened the view (a star, a tile
     // or the keyboard entry) instead of the top of the page. A panel still
     // closing holds it until it has gone, so focus there counts as lost too.
@@ -531,47 +577,125 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
       (focused === document.body || focused?.closest(".detail-backdrop"))
     )
       target.focus({ preventScroll: true });
-  }, [layered]);
+  }, [away]);
+  // A view over a place closes back to the place; anywhere else, to Home.
+  const closeView = useCallback(() => {
+    if (!placeNow.current) return close();
+    setView("ambient");
+    setSelected(null);
+    setTrail(null);
+    setRequest(null);
+  }, [close]);
   // The entries follow what is shown once it is drawn, so a view that gives way
   // to another (a star after a full screen, Undo's full screen after a star)
-  // keeps its entry, and what closes takes its own off again. Each such step
-  // back comes back as a popstate, perhaps after the next command opened a
-  // view, so it is counted and never taken for the person's Back.
-  const depth = (layered ? 1 : 0) + (fullOver ? 1 : 0);
-  const ownBacks = useRef(0);
-  useEffect(() => {
-    for (; entries.current < depth; entries.current++)
-      history.pushState({ ...history.state, rhythmLayer: true }, "");
-    if (entries.current === depth) return;
-    const steps = entries.current - depth;
-    entries.current = depth;
-    ownBacks.current++;
-    if (steps === 1) history.back();
-    else history.go(-steps);
-  });
-  useEffect(() => {
-    // Back leaves a full screen for what is under it, as Escape does, and any
-    // other view for Home; another step back is not the app's.
-    const back = () => {
-      if (ownBacks.current > 0) {
-        ownBacks.current--;
+  // keeps its entry, and what closes takes its own off again: a layer whose
+  // address changed in place (another section of Settings) has its entry's
+  // address replaced, layers the person left are stepped back over, and new
+  // ones pushed once that step back has finished. Each such step back comes
+  // back as a popstate, perhaps after the next command opened a view, so it is
+  // counted and never taken for the person's Back.
+  const backing = useRef(0);
+  const exitingFull = useRef(false);
+  const settled = useRef(false);
+  const reconcile = useCallback(() => {
+    const path = location.pathname + location.search;
+    // Opened at a place's address: the entry it opened on is Home, and the place's layers go over it.
+    if (!settled.current) {
+      settled.current = true;
+      const initial = placeOf(location.hash);
+      if (history.state?.rhythmLayer && history.state.rhythmPlace === location.hash) {
+        pushed.current = [...wanted.current];
+      } else if (initial) history.replaceState(history.state, "", path);
+    }
+    if (backing.current > 0) return;
+    const want = wanted.current,
+      have = pushed.current;
+    let same = 0;
+    while (
+      same < have.length &&
+      same < want.length &&
+      have[same] === want[same]
+    )
+      same++;
+    if (same < have.length) {
+      if (same === have.length - 1 && want.length >= have.length) {
+        history.replaceState({ ...history.state, scroll: 0, rhythmPlace: want[same], rhythmTrail: want.slice(0, same + 1).filter((hash, i) => hash && hash !== want[i - 1]) }, "", path + want[same]);
+        have[same] = want[same];
+        same++;
+      } else {
+        const steps = have.length - same;
+        have.length = same;
+        backing.current++;
+        if (steps === 1) history.back();
+        else history.go(-steps);
         return;
       }
-      if (entries.current === 0) return;
-      entries.current--;
+    }
+    for (; same < want.length; same++) {
+      history.pushState(
+        { rhythmLayer: true, rhythmPlace: want[same], rhythmTrail: want.slice(0, same + 1).filter((hash, i) => hash && hash !== want[i - 1]) },
+        "",
+        path + want[same],
+      );
+      have.push(want[same]);
+    }
+  }, []);
+  // Finish the browser traversal before revealing the previous layer. A new dashboard
+  // can then open immediately without cancelling an outstanding Back with pushState.
+  const exitFull = useCallback(() => {
+    if (!fullEntry.current || !pushed.current.length) {
+      leaveFull();
+    } else if (!exitingFull.current) {
+      exitingFull.current = true;
+      history.back();
+    }
+  }, [leaveFull]);
+  useEffect(reconcile);
+  useEffect(() => {
+    if (launcher || !hasData || backing.current || !history.state?.rhythmLayer) return;
+    const screen = { view, card: view === "dashboard" ? cardPanel?.id : undefined,
+      insight: view === "insight" ? insightId : undefined, full: fullOver ? full?.id : undefined };
+    if (JSON.stringify(history.state.rhythmScreen) !== JSON.stringify(screen))
+      history.replaceState({ ...history.state, rhythmScreen: screen }, "");
+  }, [view, cardPanel, insightId, full, fullOver, launcher, hasData, place]);
+  useEffect(() => {
+    // Back leaves a full screen for what is under it, as Escape does, a view for
+    // the place under it or Home, a section of Settings or a dashboard open in
+    // Dashboards for its list, and Settings or Dashboards for Home; another step
+    // back is not the app's.
+    const back = () => {
+      exitingFull.current = false;
+      if (backing.current > 0) {
+        backing.current--;
+        reconcile();
+        return;
+      }
+      const address = placeOf(location.hash);
+      if (address && !fullEntry.current && !viewOpen.current) {
+        const restored = placesAtAddress();
+        pushed.current = restored.map(placeHash);
+        setRouteTrail(restored);
+        return;
+      }
+      if (pushed.current.length === 0) return;
+      pushed.current.pop();
+      const at = placeNow.current;
       if (fullEntry.current) leaveFull();
+      else if (viewOpen.current) closeView();
+      else if (at) setRouteTrail(placesAtAddress());
       else close();
     };
-    // Escape leaves a full screen for what is under it, and any other view for Home; while a
-    // part is held it only puts the part back (PartsGrid.tsx).
+    // Escape leaves a full screen for what is under it, a view for the place under it or Home, and Settings or
+    // Dashboards for Home; while a part is held it only puts the part back (PartsGrid.tsx).
     const key = (e: KeyboardEvent) => {
       if (
         e.key !== "Escape" ||
         document.documentElement.hasAttribute("data-arranging")
       )
         return;
-      if (fullOpen.current) leaveFull();
-      else if (viewOpen.current) close();
+      if (fullOpen.current) exitFull();
+      else if (viewOpen.current) closeView();
+      else if (placeNow.current) setRouteTrail(trail => trail.slice(0, -1));
     };
     window.addEventListener("popstate", back);
     window.addEventListener("keydown", key);
@@ -579,11 +703,11 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
       window.removeEventListener("popstate", back);
       window.removeEventListener("keydown", key);
     };
-  }, [close, leaveFull]);
+  }, [close, closeView, exitFull, leaveFull, reconcile]);
   // An open view left alone drifts back to the ambient sky, unless someone is
   // typing, reading a source inside an embedded viewer, or waiting for what
   // they asked for (a document being added marks itself data-keep-open). Anyone who reads
-  // slowly or with a screen reader can turn this off in Sources & settings.
+  // slowly or with a screen reader can turn this off in Settings.
   const [idleReturn, setIdleReturn] = useState(true);
   const [layout, setLayoutState] = useState<Layout>(savedLayout);
   // The rhythm band and the tall column apply on wide screens only (App.css).
@@ -592,14 +716,14 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     setLayoutState(next);
     saveLayout(next);
   };
-  // Whether the skies draw the dashed links (Sources & settings), kept for this screen beside
+  // Whether the skies draw the dashed links (Settings), kept for this screen beside
   // the layout. Display only: off, a chosen star still shows all of its own (Constellation.tsx).
   const [automaticLinks, setAutomaticState] = useState(savedAutomaticLinks);
   const setAutomaticLinks = (on: boolean) => {
     setAutomaticState(on);
     saveAutomaticLinks(on);
   };
-  // Whether the skies draw work items' stars (Sources & settings), kept for this screen the same
+  // Whether the skies draw work items' stars (Settings), kept for this screen the same
   // way. Display only: off, a chosen or pinned one still shows, and nothing is deleted.
   const [workItems, setWorkState] = useState(savedWorkItems);
   // The switch is offered while the map has a work item, and for the rest of a visit that began
@@ -623,15 +747,15 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
       setTilesState(savedTiles() ?? defaultTiles);
       setGridState(savedGrid());
       setHomeState(next);
-      if (!viewOpen.current)
+      if (!viewOpen.current && !placeNow.current)
         setFull((f) => followHome(f, homeNow.current, next));
     });
   }, [graphDemo]);
   // The sky shown in place of a Home dashboard (someone left it) drifts back
   // to it the same way; a full screen stays until someone exits.
-  const awayFromHome = !layered && homeShown !== null && !full;
+  const awayFromHome = !away && homeShown !== null && !full;
   useEffect(() => {
-    if ((!layered && !awayFromHome) || full || !idleReturn) return;
+    if ((!away && !awayFromHome) || place || full || !idleReturn) return;
     if (held) {
       // Only someone's own input lets it drift again (not focus or scrolling
       // the app moves itself), and the idle minutes start from there.
@@ -670,17 +794,24 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     ];
     const options = { capture: true, passive: true };
     for (const e of events) window.addEventListener(e, arm, options);
+    // Coming back to the page counts as using it: the idle minutes start again from there, so someone who returns
+    // from another tab (T3's approval page, say) is not sent to the sky moments later.
+    const shown = () => {
+      if (!document.hidden) arm();
+    };
+    document.addEventListener("visibilitychange", shown);
     arm();
     return () => {
       clearTimeout(timer);
       for (const e of events) window.removeEventListener(e, arm, options);
+      document.removeEventListener("visibilitychange", shown);
     };
-  }, [layered, awayFromHome, full, idleReturn, close, held]);
-  const locked = view !== "ambient" || full !== null;
+  }, [away, awayFromHome, place, full, idleReturn, close, held]);
+  const locked = away || full !== null;
   useLayoutEffect(() => {
     if (!locked) return;
     // A full screen over the sky keeps the sky's scroll as it is now.
-    const y = viewOpen.current ? ambientScroll.current : window.scrollY;
+    const y = viewOpen.current || placeNow.current ? ambientScroll.current : window.scrollY;
     const previous = {
       position: document.body.style.position,
       top: document.body.style.top,
@@ -775,7 +906,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
       </main>
     );
   const selectNode = (id: string) => {
-    if (view === "ambient") leave();
+    if (!away) leave();
     setFull(null);
     setSelected(id);
     setTrail(null);
@@ -794,7 +925,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   // Where each tile sits: the screen's own map where layouts show, the
   // default elsewhere. The default map changes nothing on screen.
   const placed = wide ? tiles : defaultTiles;
-  const placeOf = (tile: Tile) =>
+  const tileArea = (tile: Tile) =>
     placed[tile] === tile ? undefined : { gridArea: area(placed[tile]) };
   // A tile's zone: its place's grid area, the place, and the look Home's layout
   // gives that place where layouts show (App.css), the tall column's (the main
@@ -802,7 +933,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   // place in the rhythm band). A tile moved to another place takes that place's
   // look, never the one of the place it left.
   const zoneOf = (tile: Tile) => ({
-    style: placeOf(tile),
+    style: tileArea(tile),
     "data-place": placed[tile],
     "data-look":
       !wide || layout === "corners"
@@ -913,10 +1044,9 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     view === "training" ||
     view === "changed" ||
     view === "insight" ||
-    view === "dashboard" ||
-    view === "sources";
+    view === "dashboard";
   const open = (next: View) => {
-    if (view === "ambient") leave();
+    if (!away) leave();
     setFull(null);
     setView(next);
     setSelected(null);
@@ -924,6 +1054,28 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     setRequest(null);
     setPanelFrom(null);
   };
+  // Settings, one of its sections, Dashboards or a dashboard there (places.ts), in place of what was open; null is
+  // Home. A view or full screen open over the place gives way to it.
+  const go = (next: Place | null) => {
+    if (!next) return close();
+    if (!away) leave();
+    setFull(null);
+    setView("ambient");
+    setSelected(null);
+    setTrail(null);
+    setRequest(null);
+    setPanelFrom(null);
+    setRouteTrail(trail => {
+      if (!trail.length) return placeLayers(next);
+      const existing = trail.findIndex(p => placeHash(p) === placeHash(next));
+      if (existing >= 0) return trail.slice(0, existing + 1);
+      const parent = outOf(next);
+      const needsParent = parent && !trail.some(p => placeHash(p) === placeHash(parent));
+      return [...trail, ...(needsParent ? [parent] : []), next];
+    });
+  };
+  const toSettings = (section: Section | null = null) =>
+    go({ kind: "settings", section });
   // The day's insight takes the context corner (and a card on phones); with
   // none current, the newest earlier one and the engine's last run.
   const shownInsights = insightsShown(insights, blocked);
@@ -939,7 +1091,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   };
   // Its trail: the explorer opens with the insight's stars lit and framed.
   const showTrail = (insight: DailyInsight) => {
-    if (view === "ambient") leave();
+    if (!away) leave();
     setFull(null);
     setSelected(null);
     setRequest(null);
@@ -976,7 +1128,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     explorerState.current = { selected: id, reader: null, query: "" };
   };
   const showSearch = (query: string) => {
-    if (view === "ambient") leave();
+    if (!away) leave();
     setFull(null);
     setSelected(null);
     setTrail(null);
@@ -1063,7 +1215,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   // explorer, or for a focus that is only a query, that search; the whole sky
   // for a part with no focus.
   const exploreLit = (lit: ExploreLit | null) => {
-    if (view === "ambient") leave();
+    if (!away) leave();
     setFull(null);
     setSelected(null);
     setTrail(null);
@@ -1144,7 +1296,8 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
           setInsightFrom(from);
           open("insight");
         },
-        openSources: () => open("sources"),
+        openSources: () => toSettings("sources"),
+        openHomeSettings: () => toSettings("home"),
         openStar: (id) => void openPartStar(id),
         openDashboard: openBoard,
         explore: exploreLit,
@@ -1160,7 +1313,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     const next = dashboard ? { dashboard } : null;
     setHomeState(next);
     saveHome(next);
-    if (view === "ambient" && (!full || full.home))
+    if (view === "ambient" && !place && (!full || full.home))
       setFull(dashboard ? { id: dashboard, home: true } : null);
   };
   const screenActions: ScreenActions = {
@@ -1279,6 +1432,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   // What this screen can do with a dashboard in the reader or a panel.
   const dashboardScreen = {
     fullScreen,
+    saved: (id: string) => dashboards.list.some((d) => d.id === id),
     home: homeId,
     setHome: (id: string) => setHome(id),
   };
@@ -1346,7 +1500,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     <MapPart
       sky={homeSky}
       blocked={blocked}
-      paused={paused || modal || view === "explore" || full !== null}
+      paused={paused || modal || view === "explore" || place !== null || full !== null}
       own={false}
       selected={selected}
       healthFocus={view === "glucose"}
@@ -1360,7 +1514,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
   const homeResurfaced = (
     <ResurfaceCard
       client={session?.memories}
-      resting={paused || modal || view === "explore" || full !== null}
+      resting={paused || modal || view === "explore" || place !== null || full !== null}
     />
   );
   const cornerCard = (corner: Corner) => {
@@ -1421,7 +1575,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
           <div className="main-hint">
             <MainHint
               dashboards={dashboards.list.length > 0}
-              onSources={() => open("sources")}
+              onSources={() => toSettings("home")}
             />
           </div>
         </div>
@@ -1439,7 +1593,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
             paused={paused}
             shown={shownInsights}
             onStar={selectNode}
-            onSources={() => open("sources")}
+            onSources={() => toSettings("sources")}
             onPanel={() => open("changed")}
             onInsight={(insight) => openInsight(insight, "corner")}
           />
@@ -1473,6 +1627,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
     <MotionConfig reducedMotion="user">
       <div
         className={`app ${paused ? "motion-paused" : ""} view-${view}`}
+        data-place={place?.kind}
         data-layout={layout}
       >
         <div className="atmosphere" aria-hidden="true" />
@@ -1514,16 +1669,16 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
               <Clock />
               <button
                 className="icon-button settings"
-                aria-label="Sources and settings"
-                title="Sources and settings"
-                onClick={() => open("sources")}
+                aria-label="Settings"
+                title="Settings"
+                onClick={() => toSettings()}
               >
                 <Settings2 size={17} />
               </button>
             </div>
           </header>
           <div className="source-strip">
-            <button onClick={() => open("sources")}>
+            <button onClick={() => toSettings("sources")}>
               {online ? <i /> : <WifiOff size={12} aria-label="Offline" />}
               {!online
                 ? "Offline · access needs to be checked again"
@@ -1540,17 +1695,18 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
                   : "Source observation timestamps"
               }
             >
-              {/* Only sources in use; Sources & settings lists the rest. */}
+              {/* Only sources in use; Settings lists the rest. */}
               {sources
                 .filter((s) => s.status !== "disconnected")
                 .map((s) => (
                   <span key={s.id}>
                     {s.name}{" "}
-                    <time dateTime={s.sampleAt ?? undefined}>
-                      {s.calendarDate
-                        ? `Source day ${s.calendarDate}`
-                        : stamp(s.sampleAt)}
-                    </time>
+                    <When
+                      verb="observed"
+                      at={s.sampleAt}
+                      calendarDate={s.calendarDate}
+                      timeZone={sourceDayZone(data, s)}
+                    />
                     <span>{statusLabel(s).toUpperCase()}</span>
                   </span>
                 ))}
@@ -1560,8 +1716,104 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
             </span>
           </div>
           <main>
+            {/* Settings or Dashboards: a place of its own over the sky, which stays mounted under a view opened from
+                it (the explorer, a panel, a full screen), so closing that comes back to it as it was. */}
+            {place && (
+              <div
+                className="place-view"
+                onScroll={(event) => rememberScroll(event.currentTarget)}
+                inert={view === "explore"}
+                aria-hidden={view === "explore" || undefined}
+              >
+                <FeatureBoundary close={close}>
+                  <Suspense
+                    fallback={
+                      <div role="status" className="sr-only">
+                        Opening {place.kind === "settings" ? "Settings" : "Dashboards"}…
+                      </div>
+                    }
+                  >
+                    {place.kind === "settings" ? (
+                      <Settings
+                        section={place.section}
+                        go={go}
+                        data={{ ...data, sources }}
+                        state={state}
+                        setState={setState}
+                        paused={paused}
+                        setPaused={setPaused}
+                        idleReturn={idleReturn}
+                        setIdleReturn={setIdleReturn}
+                        automaticLinks={automaticLinks}
+                        setAutomaticLinks={setAutomaticLinks}
+                        workItems={workItems}
+                        // Offered only while the map has a work item, or while they are hidden on this screen.
+                        setWorkItems={
+                          workOffered ||
+                          !workItems ||
+                          skyPage.nodes.some((n) => workOf(n))
+                            ? setWorkItems
+                            : undefined
+                        }
+                        layout={layout}
+                        setLayout={chooseLayout}
+                        arranged={grid !== null}
+                        home={{
+                          dashboard: homeId
+                            ? {
+                                title: titleOf(homeId) ?? null,
+                                missing: homeMissing,
+                                failed: homeFailed,
+                              }
+                            : null,
+                          onRestore: () => setHome(null),
+                        }}
+                        screenName={
+                          session?.screenListen
+                            ? { name: screen.name, onRename: renameScreen }
+                            : undefined
+                        }
+                        cards={
+                          session?.setDashboardCard
+                            ? {
+                                dashboards: dashboards.list,
+                                chosen: dashboards.cards,
+                                onChoose: dashboards.setCard,
+                              }
+                            : undefined
+                        }
+                        dashboardCount={dashboards.list.length}
+                        onChanged={() => open("changed")}
+                      />
+                    ) : (
+                      session && (
+                        <DashboardBrowser
+                          open={place.dashboard}
+                          go={go}
+                          list={dashboards.list}
+                          complete={dashboards.complete}
+                          session={session}
+                          nodes={skyPage.nodes}
+                          cards={dashboards.cards}
+                          screen={dashboardScreen}
+                          parts={partsIn(full !== null)}
+                          onOpenStar={(id) => {
+                            if (node(id)) selectNode(id);
+                          }}
+                          onReader={(id) =>
+                            node(dashboardStarId(id))
+                              ? openDashboard(id)
+                              : undefined
+                          }
+                        />
+                      )
+                    )}
+                  </Suspense>
+                </FeatureBoundary>
+              </div>
+            )}
             {view === "explore" && (
-              <FeatureBoundary close={close}>
+              <FeatureBoundary close={closeView}>
                 <Suspense
                   fallback={
                     <div role="status" className="sr-only">
@@ -1572,10 +1824,9 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
                   <Explorer
                     nativeReader={launcher}
                     knowledge={sky}
-                    onOpenOriginal={(id) => { browserOriginal.current = id; }}
                     selected={selected}
                     onSelect={setSelected}
-                    close={close}
+                    close={closeView}
                     paused={paused || full !== null}
                     state={state}
                     onOpenPanel={open}
@@ -1590,6 +1841,11 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
                     behind={full !== null}
                     automaticLinks={automaticLinks}
                     workItems={workItems}
+                    // A search finds every saved dashboard, and what it found
+                    // off the sky stays there once opened, until Home.
+                    dashboards={dashboards.list}
+                    keepStar={setKeptStar}
+                    keepDashboard={setKeptDashboard}
                   />
                 </Suspense>
               </FeatureBoundary>
@@ -1599,8 +1855,8 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
               className="observatory"
               data-empty={gridded ? undefined : empty}
               data-grid={gridded ? "" : undefined}
-              inert={view === "explore"}
-              aria-hidden={view === "explore" || undefined}
+              inert={view === "explore" || place !== null}
+              aria-hidden={view === "explore" || place !== null || undefined}
             >
               {gridded ? (
                 <PartsGrid
@@ -1628,7 +1884,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
                     >
                       <MainHint
                         dashboards={dashboards.list.length > 0}
-                        onSources={() => open("sources")}
+                        onSources={() => toSettings("home")}
                       />
                     </section>
                   ) : (
@@ -1722,7 +1978,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
                         paused={paused}
                         shown={shownInsights}
                         onStar={selectNode}
-                        onSources={() => open("sources")}
+                        onSources={() => toSettings("sources")}
                         onPanel={() => open("changed")}
                         onInsight={(id) => openInsight(id, "corner")}
                       />
@@ -1821,11 +2077,19 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
               id={full.id}
               title={titleOf(full.id) ?? "Dashboard"}
               session={session}
-              exit={leaveFull}
+              exit={exitFull}
               nativeReader={launcher}
-              // A mark on the page leads into the sky, to a star on the map.
+              // A mark on the page leads into the sky, to a star on the map;
+              // one that names a saved dashboard opens that dashboard here.
               onOpenStar={(id) => {
-                if (node(id)) selectNode(id);
+                const to = markLeadsTo(
+                  id,
+                  dashboardScreen.saved,
+                  (star) => node(star) !== undefined,
+                );
+                if (!to) return;
+                if ("dashboard" in to) fullScreen(to.dashboard);
+                else selectNode(to.star);
               }}
               parts={partsIn(false)}
             />
@@ -1833,7 +2097,7 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
         )}
         <AnimatePresence>
           {modal && (
-            <FeatureBoundary close={close}>
+            <FeatureBoundary close={closeView}>
               <Suspense
                 fallback={
                   <div className="detail-backdrop" role="status">
@@ -1847,49 +2111,15 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
                   data={{ ...data, sources }}
                   state={state}
                   setState={setState}
-                  paused={paused}
-                  setPaused={setPaused}
-                  layout={layout}
-                  setLayout={chooseLayout}
-                  arranged={grid !== null}
                   from={panelFrom}
-                  home={{
-                    dashboard: homeId
-                      ? {
-                          title: titleOf(homeId) ?? null,
-                          missing: homeMissing,
-                          failed: homeFailed,
-                        }
-                      : null,
-                    onRestore: () => setHome(null),
-                  }}
-                  screenName={
-                    session?.screenListen
-                      ? { name: screen.name, onRename: renameScreen }
-                      : undefined
-                  }
-                  idleReturn={idleReturn}
-                  setIdleReturn={setIdleReturn}
-                  automaticLinks={automaticLinks}
-                  setAutomaticLinks={setAutomaticLinks}
-                  workItems={workItems}
-                  // Offered only while the map has a work item, or while they are hidden on this screen.
-                  setWorkItems={
-                    workOffered ||
-                    !workItems ||
-                    skyPage.nodes.some((n) => workOf(n))
-                      ? setWorkItems
-                      : undefined
-                  }
-                  close={close}
+                  close={closeView}
                   selectNode={selectNode}
                   readData={session?.data}
                   changes={{
                     nodes: blocked ? [] : overview.nodes,
                     edges: overview.edges,
                   }}
-                  onSources={() => open("sources")}
-                  onChanged={() => open("changed")}
+                  onSources={() => toSettings("sources")}
                   dashboard={
                     view === "dashboard" && cardPanel && session
                       ? {
@@ -1906,19 +2136,6 @@ export default function App({ launcher = false }: { launcher?: boolean }) {
                             : undefined,
                           screen: dashboardScreen,
                           parts: partsIn(full !== null),
-                        }
-                      : undefined
-                  }
-                  cards={
-                    session?.setDashboardCard
-                      ? {
-                          dashboards: dashboards.list,
-                          chosen: dashboards.cards,
-                          onOpen: (id) => {
-                            setCardPanel({ id });
-                            open("dashboard");
-                          },
-                          onChoose: dashboards.setCard,
                         }
                       : undefined
                   }

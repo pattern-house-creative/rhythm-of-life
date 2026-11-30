@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "op": "ticket_status",
+  "id": "6d3c2a10-0000-4000-8000-00000000a119",
+  "state": "confirmed",
+  "summary": "Set to Backlog: DEMO: Sand the garden bench. Its lead's work ended, and the lead is told.",
+  "revision": 5,
+  "request": null
+}

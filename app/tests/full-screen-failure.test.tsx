@@ -1,3 +1,4 @@
+import { openSettings } from "./settings";
 import { afterEach, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -48,9 +49,7 @@ it("leaves a Home dashboard that can't open for the sky by itself, and doesn't g
   expect(full()).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   // Details says why, and the Home can be restored.
-  await user.click(
-    screen.getByRole("button", { name: "Sources and settings" }),
-  );
+  await openSettings(user, "Home & this screen");
   expect(
     await screen.findByText(
       "This screen's Home dashboard couldn't be opened here, so it shows the sky and tiles until the app is reloaded.",

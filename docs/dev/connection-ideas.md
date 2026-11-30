@@ -34,7 +34,7 @@ of the ideas below aim at.
 - **The app shows each link's excerpt and locator.** The excerpt (up to 1000 characters) is where a
   one-line reason goes. `app/src/graphView.ts` decides from the locator and type how a link is labelled.
   Every link shows in a star's panel (suggestions dashed). The sky draws them too, but with "Automatic links on the
-  sky" off in Sources & settings it draws no dashed one, and Home's sky, map parts and the explorer's Focus draw folder
+  sky" off in Settings → Display it draws no dashed one, and Home's sky, map parts and the explorer's Focus draw folder
   and project lines only for the chosen star ([screens.md](screens.md) section 6); Trace follows confirmed links only.
   Discover's Dismiss lives in screen state only (`Explorer.tsx`) and is lost on reload,
   unless the engine serves the memories (`memory.tools` on): then it is kept (idea 1's first half, below).

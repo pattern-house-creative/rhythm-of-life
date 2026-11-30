@@ -323,6 +323,11 @@ export const drawsAsToday = (layout: Layout | null | undefined) => {
   );
 };
 
+// A layout with no part but its page, wherever the page sits: nothing in it needs the app's own parts drawn
+// (the launcher's reader draws such a version by itself, LauncherReader.tsx).
+export const pageAlone = (layout: Layout | null | undefined) =>
+  layoutOf(layout).parts.every((p) => p.kind === "page");
+
 // Reading order (10.2): by y, then x, then id; the top row first, left to right.
 export const readingOrder = <P extends { id: string; x: number; y: number }>(
   parts: readonly P[],

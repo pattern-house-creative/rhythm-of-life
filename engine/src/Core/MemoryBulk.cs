@@ -9,7 +9,8 @@ namespace Knowledge;
 // database's own memory_channel refuses an AI client's login (044). Only app_memories calls them, only with memory.tools on,
 // so with it off every existing answer is as it was.
 
-// One memory of a forget of several: forgotten, or why not (unknown, forbidden, conflict). Revision: the one it is at, when
+// One memory of a forget of several: forgotten, or why not (unknown, forbidden, conflict, or working: a ticket something
+// still works on that the card's Delete won't take now). Revision: the one it is at, when
 // the caller reads it. Nonce and Days: its trash row, which brings it back, and how long the trash keeps it. Cascade: what
 // retracting it did to the memories it had replaced and those built on it, or null.
 public sealed record MemoryForgetResult(Guid Id, string Result, int? Revision, Guid? Nonce = null, int? Days = null, MemoryCascade? Cascade = null);
@@ -46,7 +47,9 @@ public sealed partial class MemoryStore
         if (ids.Distinct().Count() != ids.Count) throw new MemoryRefused("invalid", "Name each memory once");
     }
 
-    // Into the trash, each at the revision its person saw: one that changed since stays where it is (conflict).
+    // Into the trash, each at the revision its person saw: one that changed since stays where it is (conflict). A ticket
+    // something still works on goes through the card's Delete, which ends that work first and cancels it
+    // (MemoryTicketTrash.cs); one Delete won't take now (held for review, marked wrong or ended) stays where it is (working).
     public async Task<IReadOnlyList<MemoryForgetResult>> ForgetAll(Guid principal, IReadOnlyList<(Guid Id, int Revision)> memories, MemoryCall call, CancellationToken ct)
     {
         Several(memories.Select(m => m.Id), call, "Forgetting");
@@ -55,10 +58,10 @@ public sealed partial class MemoryStore
         {
             try
             {
-                var t = await Forget(principal, id, revision, call, ct);
+                var t = await Forget(principal, id, revision, call, ct, endWork: true);
                 results.Add(new(id, "forgotten", t.Revision, t.Trash.Nonce, (int)Math.Ceiling((t.Trash.PurgeAfter - t.Trash.TrashedAt).TotalDays), t.Cascade));
             }
-            catch (MemoryRefused refused) when (refused.Code is "unknown" or "forbidden" or "conflict")
+            catch (MemoryRefused refused) when (refused.Code is "unknown" or "forbidden" or "conflict" or Kept)
             {
                 results.Add(new(id, refused.Code, refused.Revision));
             }

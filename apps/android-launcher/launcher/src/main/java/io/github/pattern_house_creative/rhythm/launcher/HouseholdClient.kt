@@ -2,15 +2,20 @@ package io.github.pattern_house_creative.rhythm.launcher
 
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class RhythmItem(val id: String, val title: String, val dashboard: Boolean)
+data class RhythmItem(val id: String, val title: String, val dashboard: Boolean, val type: String = if (dashboard) "dashboard" else "resource")
+internal data class SearchPage(val items: List<RhythmItem> = emptyList(), val next: String? = null) {
+    fun append(page: SearchPage) = SearchPage((items + page.items).distinctBy { it.id }, page.next)
+}
 data class SkyLink(val from: String, val to: String, val verified: Boolean = true)
-data class Household(val dashboards: List<RhythmItem>, val stars: List<RhythmItem>, val links: List<SkyLink>, val coverage: String = "Server discovery view; not all household records.", val previewsReady: Boolean = true, val warning: String = "", val builtins: List<RhythmItem> = emptyList())
+data class Household(val dashboards: List<RhythmItem>, val stars: List<RhythmItem>, val links: List<SkyLink>, val coverage: String = "Server discovery view; not all household records.", val previewsReady: Boolean = true, val warning: String = "", val builtins: List<RhythmItem> = emptyList(), val previewActions: Boolean = false)
 
 internal class HouseholdAccessDenied : Exception()
 
@@ -19,38 +24,53 @@ class HouseholdClient(
     private val now: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) {
     init { require(householdOrigin(origin) == origin) }
-    private suspend fun read(path: String, body: JSONObject? = null): String = withContext(Dispatchers.IO) {
+    private fun connect(path: String, body: JSONObject?): HttpURLConnection {
         val connection = URL(origin + path).openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 8000; connection.readTimeout = 22000
+        connection.useCaches = false
+        connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("Cache-Control", "no-store")
+        connection.setRequestProperty("Origin", origin)
+        withWebProvider { CookieManager.getInstance().getCookie(origin) }?.let { connection.setRequestProperty("Cookie", it) }
+        if (body != null) {
+            connection.requestMethod = "POST"; connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+        }
+        return connection
+    }
+    private fun HttpURLConnection.body(): ByteArray = inputStream.use {
+        val output = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(8192)
+        while (true) {
+            val count = it.read(chunk)
+            if (count < 0) break
+            check(output.size() + count <= 2_000_000)
+            output.write(chunk, 0, count)
+        }
+        output.toByteArray().also { bytes -> check(bytes.size <= 2_000_000) }
+    }
+    private suspend fun read(path: String, body: JSONObject? = null): String = withContext(Dispatchers.IO) {
+        val connection = connect(path, body)
         try {
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 8000; connection.readTimeout = 22000
-            connection.useCaches = false
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Cache-Control", "no-store")
-            connection.setRequestProperty("Origin", origin)
-            withWebProvider { CookieManager.getInstance().getCookie(origin) }?.let { connection.setRequestProperty("Cookie", it) }
-            if (body != null) {
-                connection.requestMethod = "POST"; connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            }
             if (connection.responseCode in listOf(401, 403)) throw HouseholdAccessDenied()
             check(connection.responseCode == 200 && connection.contentType?.startsWith("application/json") == true)
-            connection.inputStream.use {
-                val output = java.io.ByteArrayOutputStream()
-                val chunk = ByteArray(8192)
-                while (true) {
-                    val count = it.read(chunk)
-                    if (count < 0) break
-                    check(output.size() + count <= 2_000_000)
-                    output.write(chunk, 0, count)
-                }
-                val bytes = output.toByteArray()
-                check(bytes.size <= 2_000_000)
-                bytes.toString(Charsets.UTF_8)
-            }
+            connection.body().toString(Charsets.UTF_8)
         } finally { connection.disconnect() }
     }
+    /** A page's own GET, read ahead of it for [EarlyReads]: its content type and body, or null for any answer but 200 JSON. */
+    internal suspend fun early(path: String): Pair<String, ByteArray>? = withContext(Dispatchers.IO) {
+        val connection = connect(path, null)
+        try {
+            val type: String? = connection.contentType
+            if (connection.responseCode != 200 || type == null || !type.startsWith("application/json")) null
+            else type to connection.body()
+        } finally { connection.disconnect() }
+    }
+    internal suspend fun memoryCall(request: JSONObject): JSONObject =
+        JSONObject(read("/api/memories", request)).also { check(it.optBoolean("available") && it.optBoolean("ok")) }
+
     private fun items(array: JSONArray?, board: Boolean): List<RhythmItem> = (0 until minOf(array?.length() ?: 0, 2000)).mapNotNull { i ->
         val row = array!!.optJSONObject(i) ?: return@mapNotNull null
         if (!board) {
@@ -59,11 +79,27 @@ class HouseholdClient(
                 resource.optString("availability") !in listOf("available", "stale")) return@mapNotNull null
         }
         val id = row.optString("id"); val title = row.optString("title")
-        if (id.length !in 1..1000 || title.length !in 1..500) null else RhythmItem(id, title, board)
+        if (id.length !in 1..1000 || title.length !in 1..1000) return@mapNotNull null
+        if (board) return@mapNotNull RhythmItem(id, title, true)
+        val identity = row.optJSONObject("resource")?.optJSONObject("identity")
+        if (row.optBoolean("catalogOnly") && identity?.optString("account") == "dashboard") {
+            val dashboard = identity.optString("externalId")
+            val provider = identity.optString("provider")
+            if (provider.isNotBlank() && id == "$provider:dashboard:$dashboard" &&
+                runCatching { java.util.UUID.fromString(dashboard).toString() }.getOrNull() == dashboard)
+                return@mapNotNull RhythmItem(dashboard, title, true)
+        }
+        RhythmItem(id, title, false, row.optString("type", "resource"))
     }
-    suspend fun companionReady(requiredBuiltin: String? = null): Boolean {
-        val marker = JSONObject(read("/launcher-companion.json"))
-        return marker.optInt("version") == 1 && (requiredBuiltin == null ||
+    /**
+     * Whether the household serves the launcher's pages ([requiredBuiltin] and preview actions too, when asked). A marker
+     * Home's household read found within the last [MARKER_MS] answers at once, so each preview and the reader do not ask
+     * again one after the other before their WebViews are made; an older one is read again.
+     */
+    suspend fun companionReady(requiredBuiltin: String? = null, requireActions: Boolean = false): Boolean {
+        val kept = markers[origin]?.takeIf { now() - it.second in 0 until MARKER_MS }?.first
+        val marker = kept ?: JSONObject(read("/launcher-companion.json")).also { markers[origin] = it to now() }
+        return marker.optInt("version") == 1 && (!requireActions || marker.optBoolean("previewActions")) && (requiredBuiltin == null ||
             marker.optJSONArray("builtins")?.let { a -> (0 until a.length()).any { a.optString(it) == requiredBuiltin } } == true)
     }
 
@@ -80,6 +116,7 @@ class HouseholdClient(
     internal fun clearDiscovery() {
         graphCache = null
         accessGeneration++
+        forget(origin)
     }
 
     suspend fun load(onDashboards: (Household) -> Unit = {}): Household = try {
@@ -89,25 +126,34 @@ class HouseholdClient(
         throw denied
     }
 
-    private suspend fun loadCurrent(onDashboards: (Household) -> Unit): Household {
-        val generation = accessGeneration
+    internal suspend fun verifyAccess() {
         val instance = JSONObject(read("/api/instance"))
         // Never show an unconfigured server's fictional sky as the household.
         check(instance.optString("mode") == "live")
-        val boards = optional("/api/dashboards")
-        val marker = optional("/launcher-companion.json")
+    }
+
+    private suspend fun loadCurrent(onDashboards: (Household) -> Unit): Household = coroutineScope {
+        val generation = accessGeneration
+        // Asked for together, used only once the household is verified live: three reads in the time of one.
+        val boardsRead = async { optional("/api/dashboards") }
+        val markerRead = async { optional("/launcher-companion.json") }
+        verifyAccess()
+        val boards = boardsRead.await()
+        val marker = markerRead.await()
+        if (marker != null) markers[origin] = marker to now()
         val ready = marker?.optInt("version") == 1
+        val actions = ready && marker?.optBoolean("previewActions") == true
         val builtins = if (ready && marker?.optJSONArray("builtins")?.let { a -> (0 until a.length()).any { a.optString(it) == "glucose" } } == true)
             listOf(RhythmItem(BUILTIN_GLUCOSE, "Glucose", true)) else emptyList()
         val dashboardItems = items(boards?.optJSONArray("dashboards"), true)
         val warning = if (boards == null) "Dashboard previews unavailable" else if (!ready) "Household companion update or access required." else ""
         // A slow/unavailable graph must not withhold dashboards already read.
         if (generation != accessGeneration) throw kotlinx.coroutines.CancellationException("Household changed")
-        if (boards != null) onDashboards(Household(dashboardItems, emptyList(), emptyList(), "Loading the household sky.", ready, warning, builtins))
+        if (boards != null) onDashboards(Household(dashboardItems, emptyList(), emptyList(), "Loading the household sky.", ready, warning, builtins, actions))
         val age = now() - graphReadAt
         val cached = graphCache
         if (cached != null && age in 0 until 300_000L && cached.dashboards == dashboardItems) {
-            return cached.copy(previewsReady = ready, warning = warning, builtins = builtins)
+            return@coroutineScope cached.copy(previewsReady = ready, warning = warning, builtins = builtins, previewActions = actions)
         }
         val discovered = optional("/api/graph", JSONObject().put("operation", "discover"))
         if (generation != accessGeneration) throw kotlinx.coroutines.CancellationException("Household changed")
@@ -126,15 +172,33 @@ class HouseholdClient(
         val coverage = "${dashboardItems.size} dashboards and ${stars.size} readable records from $received returned records; ${processed-stars.size} processed records excluded by access, availability or invalid metadata. " +
             "${maxOf(0,received-processed)} records beyond the local 2,000-record limit. ${links.size} relationships loaded from ${edges.length()} returned; at most 4,000 relationships processed, and both endpoints must be readable. " +
             "${if(more) "The server reports more or incomplete results. " else ""}Discovery is a server overview, not an inventory of all household stars. Search can find records outside this view."
-        val result = Household(dashboardItems, stars, links, coverage, ready, if (discovered == null) "Sky unavailable; dashboard previews remain available." else warning, builtins)
+        val result = Household(dashboardItems, stars, links, coverage, ready, if (discovered == null) "Sky unavailable; dashboard previews remain available." else warning, builtins, actions)
         graphCache = result.takeIf { discovered != null }
         graphReadAt = now()
-        return result
+        result
     }
-    suspend fun search(query: String): List<RhythmItem> {
+    internal companion object {
+        /** How long a companion marker Home read answers the previews' and the reader's checks. */
+        const val MARKER_MS = 60_000L
+        private val markers = java.util.concurrent.ConcurrentHashMap<String, Pair<JSONObject, Long>>()
+        /** Lost access, a sign-out or another household: its marker and early reads are forgotten. */
+        fun forget(origin: String? = null) {
+            if (origin == null) markers.clear() else markers.remove(origin)
+            EarlyReads.forget(origin)
+        }
+    }
+
+    internal suspend fun search(query: String, cursor: String? = null): SearchPage {
         require(query.trim().length in 1..200)
-        return items(JSONObject(read("/api/graph", JSONObject().put("operation", "search")
-            .put("value", query.trim()))).optJSONArray("nodes"), false)
+        val request = JSONObject().put("operation", "search").put("value", query.trim())
+        if (cursor != null) request.put("cursors", JSONObject().put("rhythm", cursor))
+        val page = JSONObject(read("/api/graph", request))
+        val rows = page.getJSONArray("nodes")
+        check(rows.length() > 0 || (page.optJSONArray("issues")?.length() ?: 0) == 0)
+        val next = if (page.isNull("nextCursor")) null else page.getString("nextCursor")
+        check(next == null || (next.matches(Regex("o:[0-9]{1,5}")) &&
+            next.substring(2).toInt() > (cursor?.substring(2)?.toInt() ?: 0)))
+        return SearchPage(items(rows, false), next)
     }
 
     internal suspend fun insights(): List<DailyInsight> {

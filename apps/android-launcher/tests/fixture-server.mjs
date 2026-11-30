@@ -6,13 +6,15 @@
 
 import { createServer } from 'node:https';
 
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 
 import { resolve, extname, sep } from 'node:path';
 
 import { fileURLToPath } from 'node:url';
 
 import { unavailableHealth } from '../../../app/build/server/healthState.js';
+import { chosenEncoding, serveStatic } from '../../../app/build/server/node.js';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import { applyFeedback, feedbackInput } from '../../../app/build/src/insights.js';
 
 import { assertGraphPage } from '../../../app/build/src/validation.js';
@@ -20,6 +22,7 @@ import { assertGraphPage } from '../../../app/build/src/validation.js';
 import { cleanDashboard } from '../../../app/build/src/dashboards.js';
 
 const root = fileURLToPath(new URL('../../../app/dist/', import.meta.url));
+const realRoot = realpathSync(root);
 
 const certificate = fileURLToPath(new URL('../build/fixture/server.p12', import.meta.url));
 
@@ -112,29 +115,40 @@ boards[0].html = `<meta name="rhythm-launcher-preview" content="1"><style>body{p
 boards[1].feeds=[{name:'progress',kind:'data',star:nodes[1].id,by:'reading',days:14}];
 
 const extraId='00000000-0000-4000-8000-000000000003';
+const olderBoard = {
+  ...boards[1], id: '00000000-0000-4000-8000-000000000004', title: 'Saffron dashboard',
+  html: '<h1>Saffron dashboard</h1><p id="reading"></p><script>rhythm.onData(({feeds})=>{const row=feeds.progress.rows.at(-1);document.querySelector("#reading").textContent=row.value+" "+row.unit+" of reading";})</script>',
+};
 
 let created=null;
 
 const feedFor=(board)=>board.id===boards[0].id ? {kind:'log',log:'fixture',status:'ok',asOf:now,ready:7,entries:Array.from({length:7},(_,i)=>({date:'2026-11-'+String(i+6).padStart(2,'0'),type:'note',note:i===6?'Sow basil beside the sunny window.':'Water the seedlings.'}))} : board.id===extraId ? {kind:'contents',status:'ok',asOf:now,star:{graphId:nodes[2].id,title:'Weekend trail'},title:'Weekend trail',text:'Meet at the lake entrance. Bring water and a light jacket.'} : {kind:'data',status:'ok',asOf:now,star:{graphId:nodes[1].id,title:'Reading'},by:'reading',metrics:[{metric:'reading',label:'Reading time',unit:'min'}],rows:[12,18,15,24,21,30,28].map((value,i)=>({metric:'reading',unit:'min',date:'2026-11-'+String(i+6).padStart(2,'0'),value}))};
 
-if (boards.some(d=>!cleanDashboard({dashboard:d}))) throw new Error('Invalid fixture dashboard');
+if ([...boards,olderBoard].some(d=>!cleanDashboard({dashboard:d}))) throw new Error('Invalid fixture dashboard');
 
 let mode='normal'; const reads={};
+// Each read by its whole address too, so a test can tell a page's own read from one the launcher made ahead of it.
+const addresses={};
+const captures = new Map();
+let gardenEdits = false;
 let savedInsight = null;
 
 const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-only'},async(req,res)=>{
 
   const url = new URL(req.url,'https://10.0.2.2:9443'); const path=url.pathname;
 
-  const json=(data,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
+  // Compressed when asked, as the install's app server answers: the launcher's own reads ask for gzip, its pages for brotli.
+  const json=(data,status=200)=>{const body=Buffer.from(JSON.stringify(data)),encoding=chosenEncoding(req.headers['accept-encoding']);
+    res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Vary':'Accept-Encoding',...(encoding?{'Content-Encoding':encoding}:{})});
+    res.end(encoding==='br'?brotliCompressSync(body):encoding==='gzip'?gzipSync(body):body);};
 
   if(path==='/__fixture/control') {
     mode=url.searchParams.get('mode')||'normal';
-    if (mode === 'normal') savedInsight=null;
+    if (mode === 'normal') { savedInsight=null; gardenEdits=false; }
     return json({mode});
   }
 
-  if(path==='/__fixture/state') return json({mode,reads});
+  if(path==='/__fixture/state') return json({mode,reads,addresses,captures:captures.size});
 
   // Only this loopback synthetic fixture can create a dashboard; never a real engine write.
 
@@ -155,6 +169,7 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
   if(path==='/__fixture/reset-created' && req.method==='POST'){created=null;return json({ok:true});}
 
   reads[path]=(reads[path]||0)+1;
+  addresses[path+url.search]=(addresses[path+url.search]||0)+1;
 
   if(mode==='offline') {req.socket.destroy();return;}
 
@@ -170,6 +185,28 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
   if(mode==='denied' && path.startsWith('/api/')) return json({error:'Fixture denial'},403);
 
   if(mode==='error' && path==='/launcher.html') return json({error:'Fixture failure'},503);
+
+  if(path==='/api/memories' && req.method==='POST') {
+    if(!fixtureOrigins.has(req.headers.origin)) return json({},403);
+    let raw='';
+    for await(const part of req) { raw+=part; if(raw.length>16000) return json({},413); }
+    const body=JSON.parse(raw);
+    const project = {id:'2dcd76a0-6a1a-4d70-adc2-80af18eec701',slug:'demo-garden',name:'Demo garden',scope:'shared'};
+    if(body.op==='settings') return json({available:true,ok:true,scopes:'on',person:'fixture',work:true});
+    if(body.op==='projects') return json({available:true,ok:true,projects:[project]});
+    if(body.op==='capture') {
+      const work = body.workType === 'task' && body.project === project.slug && body.scope === project.scope;
+      if ((!work && body.scope!=='private') || !body.tags?.includes('launcher-capture')) return json({},400);
+      if(!captures.has(body.key)) captures.set(body.key,{id:crypto.randomUUID(),content:body.content,scope:body.scope,tags:body.tags,
+        ...(work ? {project,work:{type:'task',state:'backlog'}} : {})});
+      return json({available:true,ok:true,written:{id:captures.get(body.key).id}});
+    }
+    if(body.op==='get') {
+      const memory=[...captures.values()].find(item=>item.id===body.id);
+      return json({available:true,ok:Boolean(memory),memory});
+    }
+    return json({},400);
+  }
 
   if(path==='/api/instance') return json({name:'Emulator fixture',people:[],timezone:'UTC',mode:'live',catalogProvider:'rhythm'});
 
@@ -197,6 +234,30 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 
     const body=JSON.parse(Buffer.concat(chunks).toString()||'{}');
 
+    if (mode === 'paged-search' || mode === 'paged-search-error') {
+      const results = ['Saffron notes', 'Saffron calendar'].map((title, index) => {
+        const externalId = 'saffron-' + index;
+        const base = nodes[index];
+        return {...base, id: 'second-brain:fixture:' + externalId, title,
+          provenance: {...base.provenance, recordId: externalId},
+          resource: {...base.resource, content: '# ' + title + '\n\nFictional catalog record.',
+            identity: {...base.resource.identity, externalId}}};
+      });
+      const base = results[0];
+      results.push({...base, id:'rhythm:dashboard:' + olderBoard.id, title:olderBoard.title, catalogOnly:true,
+        type:'record', provenance:{...base.provenance,sourceId:'rhythm',recordId:olderBoard.id},
+        resource:{...base.resource,content:null,identity:{provider:'rhythm',account:'dashboard',externalId:olderBoard.id}}});
+      if (body.operation === 'search' && body.value.toLowerCase() === 'saffron') {
+        if (!body.cursors?.rhythm) return json({...graph, nodes: results.slice(0, 1), edges: [], nextCursor: 'o:1', issues: []});
+        if (body.cursors.rhythm !== 'o:1') return json({error:'Unexpected cursor'}, 400);
+        if (mode === 'paged-search-error') return json({error:'Retry this page'}, 503);
+        return json({...graph, nodes: results, edges: [], nextCursor: null, issues: []});
+      }
+      const selected = results.find(n => n.id === body.value);
+      if (selected && body.operation === 'neighbors') return json({...graph, nodes:[selected], edges:[], issues:[]});
+      if (selected && ['get','content'].includes(body.operation)) return json(selected);
+    }
+
     if(mode==='drive-preview') {
       const sheet = {...nodes[0], id:'drive:fixture:synthetic-sheet', type:'document', title:'Garden spreadsheet',
         provenance:{...nodes[0].provenance, sourceId:'drive', recordId:'synthetic-sheet'},
@@ -218,13 +279,25 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 
   if(path==='/api/dashboards') {
 
+    if (mode === 'action-controls' && req.method === 'POST') {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      if (body.action !== 'edits' || body.id !== boards[0].id || body.version !== 1 || typeof body.allowed !== 'boolean')
+        return json({ error: 'Unexpected fixture edit' }, 400);
+      gardenEdits = body.allowed;
+      return json({ editsAllowed: gardenEdits });
+    }
     if(mode==='boards-error') return json({error:'Synthetic dashboard failure'},503);
 
     if(url.searchParams.has('pins')) return json({pins:[]});
 
     if(url.searchParams.has('cards')) return json({cards:{}});
 
-    let board=[...boards,...(created?[created]:[])].find(d=>d.id===url.searchParams.get('id'));
+    let board=[...boards,olderBoard,...(created?[created]:[])].find(d=>d.id===url.searchParams.get('id'));
+
+    if (mode === 'action-controls' && board?.id === boards[0].id)
+      board = { ...board, editsAllowed: gardenEdits, writes: [{name:'garden',kind:'log',log:'garden',subject:'fixture'}] };
 
     if(board && mode==='preview-broken')board={...board,html:'<meta name="rhythm-launcher-preview" content="1"><script>rhythm.onData(()=>{throw Error("Synthetic broken renderer")})</script>'};
 
@@ -257,7 +330,7 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
       status:mode==='insight-dismissed'?'dismissed':'new',feedback:null,createdAt:generatedAt,updatedAt:generatedAt};
     if (req.method === 'POST') {
       if (mode === 'insight-feedback-error') return json({error:'Synthetic save failure'},502);
-      if (req.headers.origin !== 'https://10.0.2.2:' + port) return json({error:'Unexpected origin'},403);
+      if (!fixtureOrigins.has(req.headers.origin)) return json({error:'Unexpected origin'},403);
       let body='';
       for await (const chunk of req) { body+=chunk; if (body.length>8192) return json({},413); }
       let input;
@@ -281,19 +354,21 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 
     if(!statSync(file).isFile()) return json({},404);
 
-    const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png'};
+    // Every other file is served by the app's own server code, with its caching and compression
+    // (hashed assets immutable, compressed when asked), so the launcher meets what an install sends.
+    if(extname(file)!=='.html') return await serveStatic(req,res,realRoot,path);
 
-    res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+    // A page keeps the install's no-cache, with an error hook the tests read.
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
 
-    const bytes=readFileSync(file);
+    res.end(readFileSync(file).toString().replace('<head>', `<head><script>window.addEventListener('error',e=>document.documentElement.dataset.fixtureError=e.message);window.addEventListener('unhandledrejection',e=>document.documentElement.dataset.fixtureError=String(e.reason));</script>`));
 
-    res.end(extname(file)==='.html' ? bytes.toString().replace('<head>', `<head><script>window.addEventListener('error',e=>document.documentElement.dataset.fixtureError=e.message);window.addEventListener('unhandledrejection',e=>document.documentElement.dataset.fixtureError=String(e.reason));</script>`) : bytes);
-
-  }catch {json({},404);}
+  }catch {if(!res.headersSent)json({},404);else res.destroy();}
 
 });
 
 const port=Number(process.env.FIXTURE_PORT || 9443);
+const fixtureOrigins = new Set(['https://10.0.2.2:' + port, 'https://127.0.0.1:' + port]);
 
 if(![9443,9444].includes(port)) throw new Error('Fixture port must be 9443 or 9444');
 

@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../src/App";
-import { ScreenName } from "../src/Details";
+import { ScreenName } from "../src/Settings";
 import {
   adoptScreenName,
   cleanTiles,

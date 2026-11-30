@@ -128,9 +128,10 @@ public sealed class CliTests : IDisposable
         Assert.Equal("http://127.0.0.1:18080", config.App.PublicUrl);
         // A new install ranks keyword search; only settings written before ranking, with no such line, keep the old one.
         Assert.False(config.Engine.LegacySearch);
-        // Memory scopes off, said in words (docs/dev/memory.md section 6.1), and no adapter on beyond the local ones.
+        // Memory scopes off, said in words (docs/dev/memory.md section 6.1), and no adapter on beyond the local ones (the
+        // connector host among them: it reads nothing until a provider is installed and an account connected).
         Assert.False(MemorySettings.From(config).Scopes);
-        Assert.Equal(["csv", "documents", "embeddings"], config.Adapters.Keys.Where(config.AdapterEnabled));
+        Assert.Equal(["csv", "documents", "embeddings", "connectors"], config.Adapters.Keys.Where(config.AdapterEnabled));
         var yaml = File.ReadAllText(deploy.Settings);
         Assert.Contains("\nmemory:", yaml);
         Assert.Contains("\n  scopes: off ", yaml);
@@ -558,6 +559,8 @@ public sealed class CliTests : IDisposable
         var (code, output) = await Run(Health());
         Assert.Equal(0, code);
         Assert.Contains("ok    engine 1.0.0, schema 26", output);
+        // An engine that gives its build (ModelStatus.Build) has it named, so two checks can show the same build.
+        Assert.Contains("ok    engine 1.0.0 (build 0123456789ab), schema 26", (await Run(Health(h => h["build"] = "0123456789ab"))).Item2);
         Assert.Contains("ok    embeddings model minilm (live) is on: 1204 passages; the index job has 3 rows left", output);
         Assert.Contains("note  titles model fictional-model:1b is failing: timeout at 2026-10-28T07:00:00.0000000+00:00", output);
         // A model that could not be downloaded, and a paused index job, are notes; the check still passes.

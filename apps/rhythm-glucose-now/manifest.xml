@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
+    <iq:application id="bf6ff85d-5f58-4c2a-96b3-4cfe42d28274" type="widget" name="@Strings.AppName" entry="RhythmWidget"
+        launcherIcon="@Drawables.LauncherIcon" minSdkVersion="3.1.0">
+        <iq:products><iq:product id="fenix6xpro"/></iq:products>
+        <iq:permissions><iq:uses-permission id="Communications"/><iq:uses-permission id="Background"/></iq:permissions>
+        <iq:languages><iq:language>eng</iq:language></iq:languages>
+    </iq:application>
+</iq:manifest>

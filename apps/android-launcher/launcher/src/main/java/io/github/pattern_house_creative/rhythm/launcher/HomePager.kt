@@ -18,31 +18,60 @@ internal const val HOME_INDICATOR_DP = 14
 /** Clear sky kept between a page's cells and the page dots. */
 internal const val HOME_INDICATOR_GAP_DP = 8
 
-/**
- * Where a page's cells stop being drawn, in dp from the top of a grid [gridHeightDp] tall: [HOME_INDICATOR_GAP_DP] above
- * the page dots, or higher, at the foot of the last whole row above that line. More sky shortens the grid; this keeps
- * a row from showing cut through behind the dots. A full page always fits, so ordinary Home draws as before.
- */
-internal fun homeCellClipDp(gridHeightDp: Float): Float {
-    val line = gridHeightDp - HOME_INDICATOR_DP - HOME_INDICATOR_GAP_DP
-    // A row's cells run from 8 dp below its top to its foot; halfway down the gap after the last whole row.
-    val rows = floor(line / HOME_ROW_DP).coerceAtLeast(0f)
-    return minOf(line, rows * HOME_ROW_DP + 4f).coerceAtLeast(0f)
+/** How many rows of icons fit on a fixed-height page [heightDp] tall. Never fewer than a preview needs. */
+internal fun homePageRows(heightDp: Float, pitch: Float = HOME_ROW_DP.toFloat()): Int =
+    floor((heightDp - HOME_GRID_MARGIN_DP - HOME_INDICATOR_DP) / pitch).toInt().coerceAtLeast(2)
+
+/** Widget rows retain the space provided to already-bound widgets by the original grid. */
+internal class HomeRowSizes(private val nativeRows: Set<Int>, val normal: Float, val widget: Float) {
+    fun top(row: Int): Float = row * normal + nativeRows.count { it < row } * (widget - normal)
+
+    /** More sky hides incomplete rows above the page dots. The clip lands within the next row's gap. */
+    fun clipBottom(height: Float): Float {
+        val line = (height - HOME_INDICATOR_DP - HOME_INDICATOR_GAP_DP).coerceAtLeast(0f)
+        var rows = (line / normal).toInt()
+        while (rows > 0 && top(rows) > line) rows--
+        return minOf(line, top(rows) + 4f)
+    }
 }
 
-/** How many rows of icons fit on a fixed-height page [heightDp] tall. Never fewer than a preview needs. */
-internal fun homePageRows(heightDp: Float): Int =
-    floor((heightDp - HOME_GRID_MARGIN_DP - HOME_INDICATOR_DP) / HOME_ROW_DP).toInt().coerceAtLeast(2)
+private fun nativeRows(tiles: List<Tile>): Set<Int> = packHomeCells(tiles)
+    .filter { it.tile.kind == TileKind.WIDGET }
+    .flatMapTo(mutableSetOf()) { it.row until it.row + it.rows }
+
+internal data class HomeGridSize(val height: Float = 0f, val count: Int = 0, val fontScale: Float = 1f) {
+    private val usable get() = height - HOME_GRID_MARGIN_DP - HOME_INDICATOR_DP
+    private val minimum get() = 60f + 16f * fontScale.coerceAtLeast(1f)
+    val widgetPitch get() = maxOf(HOME_ROW_DP.toFloat(), minimum)
+
+    fun rows(tiles: List<Tile>): HomeRowSizes {
+        val native = nativeRows(tiles)
+        val ordinary = count - native.size
+        val pitch = if (ordinary <= 0) widgetPitch else
+            ((usable - native.size * widgetPitch) / ordinary).coerceIn(minimum, widgetPitch)
+        return HomeRowSizes(native, pitch, widgetPitch)
+    }
+
+    fun fit(layout: HomeLayout): HomeGridSize {
+        val usual = homePageRows(height, widgetPitch)
+        val candidate = minOf(usual + 1, homePageRows(height, minimum))
+        if (candidate <= usual || layout.tiles.none { it.kind == TileKind.WIDGET }) return copy(count = candidate)
+        val mostNative = layout.fit(candidate).pageLists().maxOfOrNull { nativeRows(it).size } ?: 0
+        val required = mostNative * widgetPitch + (candidate - mostNative) * minimum
+        return copy(count = if (required <= usable) candidate else usual)
+    }
+}
 
 /**
  * Which Home page shows and how far a swipe has moved it. Horizontal swipes come from the one gesture
  * owner (launcherGestures); this only keeps the position and animates it to rest. A finger moving left
  * ([drag] with a negative distance) brings the next page in.
  */
-@Stable internal class HomePager(private val scope: CoroutineScope) {
-    var page by mutableIntStateOf(0); private set
+@Stable internal class HomePager(private val scope: CoroutineScope, initial: Int = 0, pages: Int = 1) {
+    var page by mutableIntStateOf(initial); private set
     /** Pages that can be shown: Home's pages, plus an empty one after them while a tile is being dragged. */
-    var count by mutableIntStateOf(1)
+    var count by mutableIntStateOf(pages)
+    var onChoose: (Int) -> Unit = {}
     var width = 1f
     var reduced = false
     private var offset by mutableFloatStateOf(0f)
@@ -73,6 +102,7 @@ internal fun homePageRows(heightDp: Float): Int =
         settling?.cancel()
         val from = position
         page = target.coerceIn(0, (count - 1).coerceAtLeast(0))
+        onChoose(page)
         offset = (page - from) * width
         if (offset == 0f) return
         settling = scope.launch {
@@ -84,7 +114,7 @@ internal fun homePageRows(heightDp: Float): Int =
     fun snap(target: Int) { settling?.cancel(); page = target.coerceIn(0, (count - 1).coerceAtLeast(0)); offset = 0f }
 }
 
-@Composable internal fun rememberHomePager(): HomePager {
+@Composable internal fun rememberHomePager(profile: String, initial: () -> Pair<Int, Int>): HomePager {
     val scope = rememberCoroutineScope()
-    return remember { HomePager(scope) }
+    return remember(profile) { val (page, count) = initial(); HomePager(scope, page, count) }
 }

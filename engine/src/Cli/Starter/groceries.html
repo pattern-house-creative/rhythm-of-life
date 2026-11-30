@@ -59,7 +59,7 @@
     input.disabled = !editable;
     document.querySelector("#guide").textContent = edits
       ? records(feeds.guide)[0]?.preview || ""
-      : "Turn on Allow edits below the dashboard to add groceries and mark them purchased.";
+      : "To add groceries and mark them purchased, open Dashboard settings and turn on Allow edits.";
     list.replaceChildren();
     feedNotice(list, feed);
     const entries = feed?.entries || [],

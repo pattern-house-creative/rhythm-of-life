@@ -1,0 +1,2525 @@
+{
+  "asOf": "2026-11-30T16:20:14.759Z",
+  "feeds": {
+    "team": {
+      "kind": "team",
+      "status": "ok",
+      "asOf": "2026-11-30T16:20:14Z",
+      "dispatch": {
+        "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+        "mode": "on",
+        "leads": 3,
+        "held": 0,
+        "waiting": 1,
+        "notices": 2,
+        "resuming": 0,
+        "resumesGivenUp": 1,
+        "modesCapped": 0,
+        "orchestratorSet": true,
+        "pause": {
+          "ok": true,
+          "reason": null
+        }
+      },
+      "board": {
+        "id": "32b97dd9-bcdf-4362-8796-f747897e181f",
+        "graphId": "rhythm:dashboard:32b97dd9-bcdf-4362-8796-f747897e181f"
+      },
+      "decisions": [
+        {
+          "work": "787b77db-827f-4c60-b54d-c86c17217842",
+          "graphId": "memory:memory:787b77db-827f-4c60-b54d-c86c17217842",
+          "revision": 3,
+          "state": "active",
+          "project": "agent-demo",
+          "title": "DEMO: Lay the two.",
+          "key": "947ee7a4-53a2-40c4-9f71-75b623abd72a",
+          "question": "Open the page on a phone.",
+          "owner": "alex",
+          "reason": "No phone here.",
+          "resumes": "The lead verifies.",
+          "canAnswer": true,
+          "whoAnswers": null,
+          "action": true,
+          "lead": true,
+          "source": "agent",
+          "commitment": null,
+          "options": [
+            {
+              "letter": "A",
+              "text": "Completed"
+            },
+            {
+              "letter": "B",
+              "text": "Didn\u0027t work"
+            }
+          ]
+        },
+        {
+          "work": "f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+          "graphId": "memory:memory:f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+          "revision": 3,
+          "state": "active",
+          "project": "agent-demo",
+          "title": "DEMO: Mend the garden gate.",
+          "key": "c1545e2a-6e1c-4ecd-9f6f-49d8982e493c",
+          "question": "Open the page on a phone.",
+          "owner": "household",
+          "reason": "No phone here.",
+          "resumes": "The lead verifies.",
+          "canAnswer": true,
+          "whoAnswers": null,
+          "action": true,
+          "lead": true,
+          "source": "agent",
+          "commitment": null,
+          "options": [
+            {
+              "letter": "A",
+              "text": "Completed"
+            },
+            {
+              "letter": "B",
+              "text": "Didn\u0027t work"
+            }
+          ]
+        }
+      ],
+      "questions": [
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-launched-1",
+          "request": "req-demo-three",
+          "role": "lead",
+          "title": "Garden project lead",
+          "project": "agent-demo",
+          "work": null,
+          "graphId": null,
+          "since": "2026-11-30T16:20:14Z",
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-1",
+          "items": [
+            {
+              "header": "DEMO",
+              "question": "DEMO which test account?",
+              "options": [
+                {
+                  "label": "Sandbox A (Recommended)",
+                  "description": "The one the last release used"
+                },
+                {
+                  "label": "Sandbox B",
+                  "description": "Has the new card types"
+                }
+              ],
+              "multiSelect": false,
+              "allowsText": true
+            },
+            {
+              "header": "DEMO",
+              "question": "DEMO which browsers?",
+              "options": [
+                {
+                  "label": "Chrome",
+                  "description": null
+                },
+                {
+                  "label": "Firefox",
+                  "description": null
+                },
+                {
+                  "label": "Safari",
+                  "description": null
+                }
+              ],
+              "multiSelect": true,
+              "allowsText": true
+            },
+            {
+              "header": "DEMO",
+              "question": "DEMO anything else before it ships?",
+              "options": [],
+              "multiSelect": false,
+              "allowsText": true
+            }
+          ],
+          "answerable": true,
+          "reason": null,
+          "ticketsBehind": 0
+        }
+      ],
+      "ready": [
+        {
+          "work": "8efd119e-4661-4b50-af16-ef68abc647df",
+          "graphId": "memory:memory:8efd119e-4661-4b50-af16-ef68abc647df",
+          "revision": 1,
+          "title": "DEMO: Add a sitemap.",
+          "project": "agent-demo"
+        }
+      ],
+      "handoffs": [],
+      "personal": {
+        "ok": false,
+        "state": "not_ready",
+        "reason": "Map a T3 project to the agent-handoffs collection in Connections to continue hand-offs in T3.",
+        "connection": null,
+        "project": null,
+        "model": null
+      },
+      "outside": [
+        {
+          "work": "36f05a2c-aa35-42cd-a48f-09aa661c88dd",
+          "graphId": "memory:memory:36f05a2c-aa35-42cd-a48f-09aa661c88dd",
+          "title": "DEMO: Cache pages offline.",
+          "project": "agent-demo",
+          "state": "active",
+          "label": "Outside/3f9a12c0 - Claude Code",
+          "session": "Outside/3f9a12c0",
+          "agent": "Claude Code",
+          "claimedAt": "2026-11-30T16:20:14Z",
+          "expiresAt": "2026-11-30T18:20:14Z",
+          "lane": "feat-offline",
+          "client": "Claude Code",
+          "hooked": true,
+          "receipts": 0,
+          "lastReceiptAt": null
+        }
+      ],
+      "outsideStopped": [
+        {
+          "work": "f2c34528-42b4-4f66-b31e-25995d6b34f1",
+          "graphId": "memory:memory:f2c34528-42b4-4f66-b31e-25995d6b34f1",
+          "title": "DEMO: Fix the typos.",
+          "project": "agent-demo",
+          "label": "Outside/9c1e77d2 - Codex",
+          "session": "Outside/9c1e77d2",
+          "agent": "Codex",
+          "lane": "fix-typos",
+          "ranOutAt": "2026-11-30T16:19:14Z"
+        }
+      ],
+      "outsideLanes": [
+        {
+          "branch": "fix-typos",
+          "project": "agent-demo",
+          "openedAt": "2026-11-30T16:20:14Z",
+          "tickets": [
+            {
+              "work": "f2c34528-42b4-4f66-b31e-25995d6b34f1",
+              "graphId": "memory:memory:f2c34528-42b4-4f66-b31e-25995d6b34f1",
+              "title": "DEMO: Fix the typos.",
+              "state": "active",
+              "check": null,
+              "claimedUntil": null
+            }
+          ],
+          "claims": [],
+          "receipts": 0,
+          "lastReceiptAt": null,
+          "ranOut": [
+            {
+              "work": "f2c34528-42b4-4f66-b31e-25995d6b34f1",
+              "at": "2026-11-30T16:19:14Z"
+            }
+          ]
+        },
+        {
+          "branch": "feat-offline",
+          "project": "agent-demo",
+          "openedAt": "2026-11-30T16:20:14Z",
+          "tickets": [
+            {
+              "work": "36f05a2c-aa35-42cd-a48f-09aa661c88dd",
+              "graphId": "memory:memory:36f05a2c-aa35-42cd-a48f-09aa661c88dd",
+              "title": "DEMO: Cache pages offline.",
+              "state": "active",
+              "check": null,
+              "claimedUntil": "2026-11-30T18:20:14Z"
+            }
+          ],
+          "claims": [
+            {
+              "work": "36f05a2c-aa35-42cd-a48f-09aa661c88dd",
+              "label": "Outside/3f9a12c0 - Claude Code",
+              "session": "Outside/3f9a12c0",
+              "agent": "Claude Code",
+              "hooked": true,
+              "until": "2026-11-30T18:20:14Z"
+            }
+          ],
+          "receipts": 0,
+          "lastReceiptAt": null,
+          "ranOut": []
+        }
+      ],
+      "leadership": [
+        {
+          "project": "agent-demo",
+          "leads": [
+            {
+              "id": "cb9b02a4-6ad8-4655-867d-5d928373400a",
+              "thread": "thread-demo-launched-1",
+              "title": "Garden project lead",
+              "projectLead": true,
+              "reportsTo": null,
+              "state": "running",
+              "held": false,
+              "heldWhy": null,
+              "waitingUntil": null,
+              "asksOwner": true,
+              "asksOwnerSince": "2026-11-30T16:20:14Z",
+              "ticket": {
+                "work": "f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+                "graphId": "memory:memory:f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+                "title": "DEMO: Mend the garden gate."
+              },
+              "tickets": 1,
+              "target": "alpha"
+            },
+            {
+              "id": "c4110e84-a94e-42f1-921e-7b7b102f9dc1",
+              "thread": "thread-demo-launched-2",
+              "title": "DEMO two lead",
+              "projectLead": false,
+              "reportsTo": "cb9b02a4-6ad8-4655-867d-5d928373400a",
+              "state": "running",
+              "held": false,
+              "heldWhy": null,
+              "waitingUntil": null,
+              "asksOwner": false,
+              "asksOwnerSince": null,
+              "ticket": {
+                "work": "787b77db-827f-4c60-b54d-c86c17217842",
+                "graphId": "memory:memory:787b77db-827f-4c60-b54d-c86c17217842",
+                "title": "DEMO: Lay the two."
+              },
+              "tickets": 1,
+              "target": "alpha"
+            },
+            {
+              "id": "0cc5b12f-50ae-42f4-bd4a-d1a22aa336d7",
+              "thread": "thread-demo-hand-three",
+              "title": "Appointed by hand",
+              "projectLead": false,
+              "reportsTo": "cb9b02a4-6ad8-4655-867d-5d928373400a",
+              "state": "running",
+              "held": false,
+              "heldWhy": null,
+              "waitingUntil": null,
+              "asksOwner": false,
+              "asksOwnerSince": null,
+              "ticket": {
+                "work": "7528a48c-059a-429b-a789-3bf7a671c3e0",
+                "graphId": "memory:memory:7528a48c-059a-429b-a789-3bf7a671c3e0",
+                "title": "DEMO: Paint the -three fence."
+              },
+              "tickets": 1,
+              "target": null
+            }
+          ],
+          "escalations": [],
+          "waiting": [
+            {
+              "work": "27fae07e-415b-4aca-ac0c-5e95a343afff",
+              "graphId": "memory:memory:27fae07e-415b-4aca-ac0c-5e95a343afff",
+              "title": "DEMO: Oil the hinges.",
+              "since": "2026-11-30T16:20:14Z",
+              "until": null,
+              "untilText": null,
+              "why": "no lead yet"
+            }
+          ]
+        }
+      ],
+      "models": {
+        "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+        "auto": false,
+        "revision": "2026-11-30T16:20:14.151Z",
+        "targets": [
+          {
+            "name": "alpha",
+            "instance": "acct-a",
+            "instanceLabel": "DEMO acct-a",
+            "model": "model-one",
+            "modelLabel": "DEMO model-one",
+            "effort": "high",
+            "option": null,
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "reserve": false,
+            "ownReserve": false,
+            "pinOnly": false,
+            "offered": true,
+            "limit": null,
+            "passedOver": null
+          },
+          {
+            "name": "beta",
+            "instance": "acct-b",
+            "instanceLabel": "DEMO acct-b",
+            "model": "model-two",
+            "modelLabel": "DEMO model-two",
+            "effort": "high",
+            "option": "reasoningEffort",
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "reserve": false,
+            "ownReserve": false,
+            "pinOnly": false,
+            "offered": true,
+            "limit": {
+              "until": "2026-11-30T18:20:14Z",
+              "untilText": "18:20 Europe/London",
+              "from": "owner"
+            },
+            "passedOver": null
+          },
+          {
+            "name": "spare",
+            "instance": "acct-c",
+            "instanceLabel": "DEMO acct-c",
+            "model": "model-one",
+            "modelLabel": "DEMO model-one",
+            "effort": "high",
+            "option": null,
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "reserve": true,
+            "ownReserve": true,
+            "pinOnly": false,
+            "offered": true,
+            "limit": null,
+            "passedOver": {
+              "at": "2026-11-30T16:20:14Z",
+              "atText": "16:20 Europe/London",
+              "why": "T3 refused the model options a launch on spare sent (effort high)"
+            }
+          },
+          {
+            "name": "lite",
+            "instance": "acct-a",
+            "instanceLabel": "DEMO acct-a",
+            "model": "model-three",
+            "modelLabel": "DEMO model-three",
+            "effort": null,
+            "option": null,
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "reserve": false,
+            "ownReserve": false,
+            "pinOnly": true,
+            "offered": true,
+            "limit": null,
+            "passedOver": null
+          }
+        ],
+        "reserveInstances": [
+          "acct-c"
+        ],
+        "orchestrator": "lite",
+        "orchestratorOn": "lite",
+        "offer": [
+          {
+            "instance": "acct-a",
+            "label": "DEMO acct-a",
+            "family": "drivera",
+            "usable": true,
+            "models": [
+              {
+                "id": "model-one",
+                "label": "DEMO model-one",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "id": "model-three",
+                "label": "DEMO model-three",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            ]
+          },
+          {
+            "instance": "acct-b",
+            "label": "DEMO acct-b",
+            "family": "driverb",
+            "usable": true,
+            "models": [
+              {
+                "id": "model-two",
+                "label": "DEMO model-two",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            ]
+          },
+          {
+            "instance": "acct-c",
+            "label": "DEMO acct-c",
+            "family": "drivera",
+            "usable": true,
+            "models": [
+              {
+                "id": "model-one",
+                "label": "DEMO model-one",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            ]
+          }
+        ],
+        "limits": [
+          {
+            "target": "beta",
+            "instance": "acct-b",
+            "instanceLabel": "DEMO acct-b",
+            "model": "model-two",
+            "until": "2026-11-30T18:20:14Z",
+            "untilText": "18:20 Europe/London",
+            "from": "owner",
+            "setBy": "owner"
+          }
+        ],
+        "moves": [
+          {
+            "at": "2026-11-30T16:17:14Z",
+            "kind": "dispatch",
+            "project": "agent-demo",
+            "thread": "thread-demo-launched-2",
+            "work": null,
+            "who": "Rhythm",
+            "tone": "idle",
+            "text": "Switched by hand to spare \u00B7 stays until it next runs out",
+            "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-2"
+          },
+          {
+            "at": "2026-11-30T16:00:14Z",
+            "kind": "dispatch",
+            "project": "agent-demo",
+            "thread": "thread-demo-launched-1",
+            "work": null,
+            "who": "Rhythm",
+            "tone": "stuck",
+            "text": "Gave up continuing in place: DEMO no target could take the thread",
+            "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-1"
+          },
+          {
+            "at": "2026-11-30T15:40:14Z",
+            "kind": "dispatch",
+            "project": "agent-demo",
+            "thread": "thread-demo-launched-1",
+            "work": null,
+            "who": "Rhythm",
+            "tone": "idle",
+            "text": "Launched on alpha, not on its first target beta",
+            "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-1"
+          }
+        ],
+        "waitsUntil": null,
+        "waitsUntilText": null,
+        "editable": {
+          "ok": true,
+          "reason": null
+        }
+      },
+      "activity": [],
+      "projects": [
+        {
+          "slug": "agent-demo",
+          "name": "agent-demo",
+          "pipeline": {
+            "active": {
+              "count": 5,
+              "newest": "DEMO: Write the release notes."
+            },
+            "ready": {
+              "count": 4,
+              "newest": "DEMO: Oil the hinges."
+            },
+            "review": {
+              "count": 1,
+              "newest": "DEMO: Tidy the shed."
+            }
+          },
+          "delivery": null,
+          "rules": {
+            "ship": false,
+            "autoApprove": [],
+            "lead": null,
+            "mode": null,
+            "editable": {
+              "ok": true,
+              "reason": null
+            },
+            "targets": [
+              "alpha",
+              "beta",
+              "spare",
+              "lite"
+            ]
+          }
+        }
+      ],
+      "doneThisWeek": 0,
+      "timeline": [
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": null,
+          "work": "787b77db-827f-4c60-b54d-c86c17217842",
+          "who": "Rhythm",
+          "tone": "wait",
+          "text": "A check for a person \u00B7 DEMO: Lay the two."
+        },
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": null,
+          "work": "f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+          "who": "Rhythm",
+          "tone": "wait",
+          "text": "A check for a person \u00B7 DEMO: Mend the garden gate."
+        },
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "run",
+          "text": "Dispatch resumed"
+        },
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "idle",
+          "text": "Dispatch settings changed"
+        },
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "wait",
+          "text": "Dispatch paused \u00B7 running work continues, no new launches"
+        },
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "idle",
+          "text": "Dispatch settings changed"
+        },
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "idle",
+          "text": "Dispatch settings changed"
+        },
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "run",
+          "text": "A lead appointed by hand"
+        },
+        {
+          "at": "2026-11-30T16:20:14Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-hand-three",
+          "work": "7528a48c-059a-429b-a789-3bf7a671c3e0",
+          "who": "Rhythm",
+          "tone": "wait",
+          "text": "Handed to its project lead \u00B7 DEMO: Paint the -three fence."
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-launched-2",
+          "work": null,
+          "who": "Rhythm",
+          "tone": "run",
+          "text": "Split project lead scope \u00B7 Run started \u00B7 two \u00B7 model-one \u00B7 DEMO the two ship on their own.",
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-2"
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-launched-2",
+          "work": "787b77db-827f-4c60-b54d-c86c17217842",
+          "who": "Rhythm",
+          "tone": "wait",
+          "text": "Handed to its project lead \u00B7 DEMO: Lay the two."
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "run",
+          "text": "A project lead appointed"
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-launched-1",
+          "work": null,
+          "who": "Rhythm",
+          "tone": "stuck",
+          "text": "Appointed project lead \u00B7 Resume needs attention \u00B7 model-one \u00B7 One lead coordinates the approved garden repairs.",
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-1"
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-launched-1",
+          "work": "f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+          "who": "Rhythm",
+          "tone": "wait",
+          "text": "Handed to its project lead \u00B7 DEMO: Mend the garden gate."
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-manual",
+          "work": "f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+          "who": "Rhythm",
+          "tone": "wait",
+          "text": "Waiting for a lead \u00B7 DEMO: Mend the garden gate."
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "idle",
+          "text": "Dispatch settings changed"
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "run",
+          "text": "Dispatch resumed"
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "run",
+          "text": "Orchestrator set"
+        },
+        {
+          "at": "2026-11-30T16:20:13Z",
+          "kind": "dispatch",
+          "project": null,
+          "thread": null,
+          "work": null,
+          "who": "Rhythm",
+          "tone": "idle",
+          "text": "Dispatch settings changed"
+        },
+        {
+          "at": "2026-11-30T16:19:14Z",
+          "kind": "activity",
+          "project": "agent-demo",
+          "thread": null,
+          "work": "f2c34528-42b4-4f66-b31e-25995d6b34f1",
+          "who": "Codex",
+          "tone": "stuck",
+          "text": "Claim ran out with the ticket Active on fix-typos \u00B7 DEMO: Fix the typos."
+        },
+        {
+          "at": "2026-11-30T16:17:14Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-launched-2",
+          "work": null,
+          "who": "Rhythm",
+          "tone": "idle",
+          "text": "Switched by hand to spare \u00B7 stays until it next runs out",
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-2"
+        },
+        {
+          "at": "2026-11-30T16:00:14Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-launched-1",
+          "work": null,
+          "who": "Rhythm",
+          "tone": "stuck",
+          "text": "Gave up continuing in place: DEMO no target could take the thread",
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-1"
+        },
+        {
+          "at": "2026-11-30T15:40:14Z",
+          "kind": "dispatch",
+          "project": "agent-demo",
+          "thread": "thread-demo-launched-1",
+          "work": null,
+          "who": "Rhythm",
+          "tone": "idle",
+          "text": "Launched on alpha, not on its first target beta",
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-1"
+        }
+      ]
+    },
+    "sessions": {
+      "kind": "sessions",
+      "asOf": "2026-11-30T16:20:14Z",
+      "dispatch": {
+        "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+        "mode": "on",
+        "leads": 3,
+        "held": 0,
+        "waiting": 1,
+        "notices": 2,
+        "resuming": 0,
+        "resumesGivenUp": 1,
+        "modesCapped": 0,
+        "orchestratorSet": true
+      },
+      "status": "ok",
+      "connections": [
+        {
+          "id": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "label": "DEMO T3",
+          "subject": "household",
+          "environment": {
+            "id": "env-demo-0001",
+            "label": "DEMO environment",
+            "version": "0.1.11"
+          },
+          "mode": "operate",
+          "access": "operate",
+          "health": {
+            "state": "ok",
+            "reason": null,
+            "checkedAt": "2026-11-30T16:20:13Z"
+          },
+          "observedAt": "2026-11-30T16:20:14Z",
+          "failedAt": null,
+          "failure": null,
+          "stale": false,
+          "capabilities": {
+            "observe": {
+              "supported": true,
+              "reason": null
+            },
+            "steer": {
+              "supported": true,
+              "reason": null
+            },
+            "interrupt": {
+              "supported": true,
+              "reason": null
+            },
+            "launch": {
+              "supported": true,
+              "reason": null
+            },
+            "resume": {
+              "supported": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "supported": true,
+              "reason": null
+            },
+            "answer": {
+              "supported": true,
+              "reason": null
+            },
+            "archive": {
+              "supported": true,
+              "reason": null
+            },
+            "fresh": {
+              "supported": true,
+              "reason": null
+            }
+          },
+          "projects": [
+            {
+              "id": "proj-demo-mapped",
+              "collection": "agent-demo",
+              "launchReason": null
+            }
+          ]
+        }
+      ],
+      "sessions": [
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-launched-1",
+          "title": "Garden project lead",
+          "project": {
+            "id": "proj-demo-mapped",
+            "collection": "agent-demo"
+          },
+          "status": "waiting",
+          "provider": "acct-a",
+          "model": "model-one",
+          "observedModel": null,
+          "effort": null,
+          "runtimeMode": "full-access",
+          "branch": "t3/thread-demo-launched-1",
+          "createdAt": "2026-11-30T16:20:13Z",
+          "updatedAt": "2026-11-30T16:20:14Z",
+          "runStartedAt": "2026-11-30T16:20:13Z",
+          "endedAt": null,
+          "limit": null,
+          "firstSeenAt": "2026-11-30T16:20:13Z",
+          "observedAt": "2026-11-30T16:20:14Z",
+          "goneAt": null,
+          "parent": null,
+          "relationship": null,
+          "children": [],
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "latestRun": "run-thread-demo-launched-1-1",
+          "activeRun": "run-thread-demo-launched-1-1",
+          "pendingRequests": 1,
+          "backgroundTasks": 0,
+          "blockedOnThreadWait": false,
+          "runs": [
+            {
+              "run": "run-thread-demo-launched-1-1",
+              "ordinal": 1,
+              "status": "waiting",
+              "model": "model-one",
+              "executedModel": null,
+              "requestedAt": "2026-11-30T16:20:13Z",
+              "startedAt": "2026-11-30T16:20:13Z",
+              "completedAt": null,
+              "observedAt": "2026-11-30T16:20:14Z"
+            }
+          ],
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-1",
+          "work": [],
+          "unlinked": true,
+          "dispatch": {
+            "role": "lead",
+            "project": "agent-demo",
+            "state": "running",
+            "projectLead": true,
+            "reportsTo": null,
+            "requestedMode": "full-access",
+            "runtimeMode": "full-access",
+            "capped": null
+          },
+          "controls": {
+            "steer": {
+              "ok": true,
+              "reason": null,
+              "delivery": "steer"
+            },
+            "interrupt": {
+              "ok": true,
+              "reason": null,
+              "run": "run-thread-demo-launched-1-1"
+            },
+            "resume": {
+              "ok": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "ok": true,
+              "reason": null,
+              "current": "model-one"
+            },
+            "archive": {
+              "ok": false,
+              "reason": "2 leads answer to this project lead: archive them first.",
+              "ends": [
+                "turn",
+                "lead"
+              ],
+              "warning": "It is in the middle of a turn: archiving stops it first. It leads a ticket: archiving withdraws its Good to go and ends its work (a worker\u0027s claim on it too), and it goes back to Ready. Dispatch starts no lead in its place: give it Good to go again to restart the work."
+            },
+            "fresh": {
+              "ok": false,
+              "reason": "It holds a question for you: answer it first."
+            }
+          },
+          "actions": []
+        },
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-hand-three",
+          "title": "DEMO three",
+          "project": {
+            "id": "proj-demo-mapped",
+            "collection": "agent-demo"
+          },
+          "status": "running",
+          "provider": "acct-a",
+          "model": "model-demo",
+          "observedModel": null,
+          "effort": null,
+          "runtimeMode": "full-access",
+          "branch": "t3/demo-branch",
+          "createdAt": "2026-11-30T16:20:14Z",
+          "updatedAt": "2026-11-30T16:20:14Z",
+          "runStartedAt": "2026-11-30T16:20:14Z",
+          "endedAt": null,
+          "limit": null,
+          "firstSeenAt": "2026-11-30T16:20:14Z",
+          "observedAt": "2026-11-30T16:20:14Z",
+          "goneAt": null,
+          "parent": null,
+          "relationship": null,
+          "children": [],
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "latestRun": "run-thread-demo-hand-three-1",
+          "activeRun": "run-thread-demo-hand-three-1",
+          "pendingRequests": 0,
+          "backgroundTasks": 0,
+          "blockedOnThreadWait": false,
+          "runs": [
+            {
+              "run": "run-thread-demo-hand-three-1",
+              "ordinal": 1,
+              "status": "running",
+              "model": "model-demo",
+              "executedModel": null,
+              "requestedAt": "2026-11-30T16:20:14Z",
+              "startedAt": "2026-11-30T16:20:14Z",
+              "completedAt": null,
+              "observedAt": "2026-11-30T16:20:14Z"
+            }
+          ],
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-hand-three",
+          "work": [],
+          "unlinked": true,
+          "dispatch": {
+            "role": "lead",
+            "project": "agent-demo",
+            "state": "running",
+            "projectLead": false,
+            "reportsTo": "thread-demo-launched-1",
+            "requestedMode": null,
+            "runtimeMode": "full-access",
+            "capped": null
+          },
+          "controls": {
+            "steer": {
+              "ok": true,
+              "reason": null,
+              "delivery": "steer"
+            },
+            "interrupt": {
+              "ok": true,
+              "reason": null,
+              "run": "run-thread-demo-hand-three-1"
+            },
+            "resume": {
+              "ok": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "ok": true,
+              "reason": null,
+              "current": "model-demo"
+            },
+            "archive": {
+              "ok": true,
+              "reason": null,
+              "ends": [
+                "turn",
+                "lead"
+              ],
+              "warning": "It is in the middle of a turn: archiving stops it first. It leads a ticket: archiving withdraws its Good to go and ends its work (a worker\u0027s claim on it too), and it goes back to Ready. Dispatch starts no lead in its place: give it Good to go again to restart the work."
+            },
+            "fresh": {
+              "ok": false,
+              "reason": "It is in the middle of a turn: Start fresh waits until the turn ends, never mid-turn. Interrupt it first if it must stop now."
+            }
+          },
+          "actions": []
+        },
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-launched-2",
+          "title": "DEMO two lead",
+          "project": {
+            "id": "proj-demo-mapped",
+            "collection": "agent-demo"
+          },
+          "status": "running",
+          "provider": "acct-a",
+          "model": "model-one",
+          "observedModel": null,
+          "effort": null,
+          "runtimeMode": "full-access",
+          "branch": "t3/thread-demo-launched-2",
+          "createdAt": "2026-11-30T16:20:14Z",
+          "updatedAt": "2026-11-30T16:20:14Z",
+          "runStartedAt": "2026-11-30T16:20:14Z",
+          "endedAt": null,
+          "limit": null,
+          "firstSeenAt": "2026-11-30T16:20:14Z",
+          "observedAt": "2026-11-30T16:20:14Z",
+          "goneAt": null,
+          "parent": null,
+          "relationship": null,
+          "children": [],
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "latestRun": "run-thread-demo-launched-2-1",
+          "activeRun": "run-thread-demo-launched-2-1",
+          "pendingRequests": 0,
+          "backgroundTasks": 0,
+          "blockedOnThreadWait": false,
+          "runs": [
+            {
+              "run": "run-thread-demo-launched-2-1",
+              "ordinal": 1,
+              "status": "running",
+              "model": "model-one",
+              "executedModel": null,
+              "requestedAt": "2026-11-30T16:20:14Z",
+              "startedAt": "2026-11-30T16:20:14Z",
+              "completedAt": null,
+              "observedAt": "2026-11-30T16:20:14Z"
+            }
+          ],
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-2",
+          "work": [],
+          "unlinked": true,
+          "dispatch": {
+            "role": "lead",
+            "project": "agent-demo",
+            "state": "running",
+            "projectLead": false,
+            "reportsTo": "thread-demo-launched-1",
+            "requestedMode": "full-access",
+            "runtimeMode": "full-access",
+            "capped": null
+          },
+          "controls": {
+            "steer": {
+              "ok": true,
+              "reason": null,
+              "delivery": "steer"
+            },
+            "interrupt": {
+              "ok": true,
+              "reason": null,
+              "run": "run-thread-demo-launched-2-1"
+            },
+            "resume": {
+              "ok": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "ok": true,
+              "reason": null,
+              "current": "model-one"
+            },
+            "archive": {
+              "ok": false,
+              "reason": "A ticket it leads waits for your check under Needs you: answer it there, then archive it.",
+              "ends": [
+                "turn",
+                "lead"
+              ],
+              "warning": "It is in the middle of a turn: archiving stops it first. It leads a ticket: archiving withdraws its Good to go and ends its work (a worker\u0027s claim on it too), and it goes back to Ready. Dispatch starts no lead in its place: give it Good to go again to restart the work."
+            },
+            "fresh": {
+              "ok": false,
+              "reason": "It is in the middle of a turn: Start fresh waits until the turn ends, never mid-turn. Interrupt it first if it must stop now."
+            }
+          },
+          "actions": []
+        },
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-child",
+          "title": "DEMO worker",
+          "project": {
+            "id": "proj-demo-mapped",
+            "collection": "agent-demo"
+          },
+          "status": "running",
+          "provider": "acct-a",
+          "model": "model-demo",
+          "observedModel": "model-demo",
+          "effort": null,
+          "runtimeMode": "full-access",
+          "branch": "t3/demo-branch",
+          "createdAt": "2026-11-20T10:00:00Z",
+          "updatedAt": "2026-11-20T10:05:00Z",
+          "runStartedAt": "2026-11-20T10:00:00Z",
+          "endedAt": null,
+          "limit": null,
+          "firstSeenAt": "2026-11-30T16:20:13Z",
+          "observedAt": "2026-11-30T16:20:14Z",
+          "goneAt": null,
+          "parent": "thread-demo-lead",
+          "relationship": "subagent",
+          "children": [],
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "latestRun": "run-child-1",
+          "activeRun": "run-child-1",
+          "pendingRequests": 0,
+          "backgroundTasks": 0,
+          "blockedOnThreadWait": false,
+          "runs": [
+            {
+              "run": "run-child-1",
+              "ordinal": 1,
+              "status": "running",
+              "model": "model-demo",
+              "executedModel": "model-demo",
+              "requestedAt": "2026-11-20T10:00:00Z",
+              "startedAt": "2026-11-20T10:00:00Z",
+              "completedAt": null,
+              "observedAt": "2026-11-30T16:20:14Z"
+            }
+          ],
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-child",
+          "work": [],
+          "unlinked": true,
+          "dispatch": null,
+          "controls": {
+            "steer": {
+              "ok": true,
+              "reason": null,
+              "delivery": "steer"
+            },
+            "interrupt": {
+              "ok": false,
+              "reason": "T3 stops a delegated session through the session that started it.",
+              "run": "run-child-1"
+            },
+            "resume": {
+              "ok": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "ok": true,
+              "reason": null,
+              "current": "model-demo"
+            },
+            "archive": {
+              "ok": false,
+              "reason": "It is running, and T3 stops a delegated session only through the session that started it: archive it once it stops.",
+              "ends": [
+                "turn"
+              ],
+              "warning": "It is in the middle of a turn: archiving stops it first."
+            },
+            "fresh": {
+              "ok": false,
+              "reason": "Start fresh is for the orchestrator and a lead: it sends the brief dispatch gives them."
+            }
+          },
+          "actions": []
+        },
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-lead",
+          "title": "DEMO project lead",
+          "project": {
+            "id": "proj-demo-mapped",
+            "collection": "agent-demo"
+          },
+          "status": "waiting",
+          "provider": "acct-a",
+          "model": "model-demo",
+          "observedModel": "model-demo",
+          "effort": null,
+          "runtimeMode": "full-access",
+          "branch": "t3/demo-branch",
+          "createdAt": "2026-11-20T10:00:00Z",
+          "updatedAt": "2026-11-20T10:05:00Z",
+          "runStartedAt": "2026-11-20T10:00:00Z",
+          "endedAt": null,
+          "limit": null,
+          "firstSeenAt": "2026-11-30T16:20:13Z",
+          "observedAt": "2026-11-30T16:20:14Z",
+          "goneAt": null,
+          "parent": null,
+          "relationship": null,
+          "children": [
+            "thread-demo-child"
+          ],
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "latestRun": "run-lead-1",
+          "activeRun": "run-lead-1",
+          "pendingRequests": 0,
+          "backgroundTasks": 0,
+          "blockedOnThreadWait": false,
+          "runs": [
+            {
+              "run": "run-lead-1",
+              "ordinal": 1,
+              "status": "waiting",
+              "model": "model-demo",
+              "executedModel": "model-demo",
+              "requestedAt": "2026-11-20T10:00:00Z",
+              "startedAt": "2026-11-20T10:00:00Z",
+              "completedAt": null,
+              "observedAt": "2026-11-30T16:20:14Z"
+            }
+          ],
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-lead",
+          "work": [
+            {
+              "id": "2510c025-f9d4-4f73-bba4-665ea40760ea",
+              "graphId": "memory:memory:2510c025-f9d4-4f73-bba4-665ea40760ea",
+              "state": "active",
+              "claim": {
+                "label": "DEMO project lead - claude-code",
+                "expiresAt": "2026-11-30T18:20:14Z"
+              },
+              "source": "claim",
+              "evidence": "Claimed as DEMO project lead - claude-code",
+              "at": "2026-11-30T16:20:14Z"
+            }
+          ],
+          "unlinked": false,
+          "dispatch": null,
+          "controls": {
+            "steer": {
+              "ok": true,
+              "reason": null,
+              "delivery": "steer"
+            },
+            "interrupt": {
+              "ok": true,
+              "reason": null,
+              "run": "run-lead-1"
+            },
+            "resume": {
+              "ok": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "ok": true,
+              "reason": null,
+              "current": "model-demo"
+            },
+            "archive": {
+              "ok": false,
+              "reason": "Its workers are still running: archive them, or stop them, first.",
+              "ends": [
+                "turn",
+                "claim"
+              ],
+              "warning": "It is in the middle of a turn: archiving stops it first. It holds the claim on a ticket (DEMO project lead - claude-code): archiving ends it, and the ticket goes back to Ready."
+            },
+            "fresh": {
+              "ok": false,
+              "reason": "Start fresh is for the orchestrator and a lead: it sends the brief dispatch gives them."
+            }
+          },
+          "actions": []
+        },
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-manual",
+          "title": "DEMO manual session",
+          "project": {
+            "id": "proj-demo-mapped",
+            "collection": "agent-demo"
+          },
+          "status": "running",
+          "provider": "acct-a",
+          "model": "model-demo",
+          "observedModel": null,
+          "effort": null,
+          "runtimeMode": "full-access",
+          "branch": "t3/demo-branch",
+          "createdAt": "2026-11-20T10:00:00Z",
+          "updatedAt": "2026-11-20T10:05:00Z",
+          "runStartedAt": "2026-11-20T10:01:00Z",
+          "endedAt": null,
+          "limit": null,
+          "firstSeenAt": "2026-11-30T16:20:13Z",
+          "observedAt": "2026-11-30T16:20:14Z",
+          "goneAt": null,
+          "parent": null,
+          "relationship": null,
+          "children": [],
+          "createdBy": "user",
+          "creationSource": "app",
+          "latestRun": "run-manual-2",
+          "activeRun": "run-manual-2",
+          "pendingRequests": 0,
+          "backgroundTasks": 0,
+          "blockedOnThreadWait": false,
+          "runs": [
+            {
+              "run": "run-manual-2",
+              "ordinal": 2,
+              "status": "running",
+              "model": "model-demo",
+              "executedModel": null,
+              "requestedAt": "2026-11-20T10:01:00Z",
+              "startedAt": "2026-11-20T10:01:00Z",
+              "completedAt": null,
+              "observedAt": "2026-11-30T16:20:14Z"
+            },
+            {
+              "run": "run-manual-1",
+              "ordinal": 1,
+              "status": "completed",
+              "model": "model-demo",
+              "executedModel": "model-demo",
+              "requestedAt": "2026-11-20T10:00:00Z",
+              "startedAt": "2026-11-20T10:00:00Z",
+              "completedAt": "2026-11-20T10:01:00Z",
+              "observedAt": "2026-11-30T16:20:14Z"
+            }
+          ],
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-manual",
+          "work": [],
+          "unlinked": true,
+          "dispatch": {
+            "role": "orchestrator"
+          },
+          "controls": {
+            "steer": {
+              "ok": true,
+              "reason": null,
+              "delivery": "steer"
+            },
+            "interrupt": {
+              "ok": true,
+              "reason": null,
+              "run": "run-manual-2"
+            },
+            "resume": {
+              "ok": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "ok": true,
+              "reason": null,
+              "current": "model-demo"
+            },
+            "archive": {
+              "ok": false,
+              "reason": "This is dispatch\u0027s orchestrator: set another on the engine\u0027s host first (rhythm dispatch orchestrator \u003Cthread\u003E), then archive it.",
+              "ends": [
+                "turn"
+              ],
+              "warning": "It is in the middle of a turn: archiving stops it first."
+            },
+            "fresh": {
+              "ok": false,
+              "reason": "It is in the middle of a turn: Start fresh waits until the turn ends, never mid-turn. Interrupt it first if it must stop now."
+            }
+          },
+          "actions": []
+        },
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-twin-a",
+          "title": "DEMO same title",
+          "project": {
+            "id": "proj-demo-mapped",
+            "collection": "agent-demo"
+          },
+          "status": "completed",
+          "provider": "acct-a",
+          "model": "model-demo",
+          "observedModel": "model-demo",
+          "effort": null,
+          "runtimeMode": "full-access",
+          "branch": "t3/demo-branch",
+          "createdAt": "2026-11-20T10:00:00Z",
+          "updatedAt": "2026-11-20T10:05:00Z",
+          "runStartedAt": null,
+          "endedAt": "2026-11-20T10:03:00Z",
+          "limit": null,
+          "firstSeenAt": "2026-11-30T16:20:13Z",
+          "observedAt": "2026-11-30T16:20:14Z",
+          "goneAt": null,
+          "parent": null,
+          "relationship": null,
+          "children": [],
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "latestRun": "run-twin-a-3",
+          "activeRun": null,
+          "pendingRequests": 0,
+          "backgroundTasks": 0,
+          "blockedOnThreadWait": false,
+          "runs": [
+            {
+              "run": "run-twin-a-3",
+              "ordinal": 3,
+              "status": "completed",
+              "model": "model-demo",
+              "executedModel": "model-demo",
+              "requestedAt": "2026-11-20T10:02:00Z",
+              "startedAt": "2026-11-20T10:02:00Z",
+              "completedAt": "2026-11-20T10:03:00Z",
+              "observedAt": "2026-11-30T16:20:13Z"
+            },
+            {
+              "run": "run-twin-a-2",
+              "ordinal": 2,
+              "status": "completed",
+              "model": "model-demo",
+              "executedModel": "model-demo",
+              "requestedAt": "2026-11-20T10:01:00Z",
+              "startedAt": "2026-11-20T10:01:00Z",
+              "completedAt": "2026-11-20T10:02:00Z",
+              "observedAt": "2026-11-30T16:20:13Z"
+            },
+            {
+              "run": "run-twin-a-1",
+              "ordinal": 1,
+              "status": "completed",
+              "model": "model-demo",
+              "executedModel": "model-demo",
+              "requestedAt": "2026-11-20T10:00:00Z",
+              "startedAt": "2026-11-20T10:00:00Z",
+              "completedAt": "2026-11-20T10:01:00Z",
+              "observedAt": "2026-11-30T16:20:13Z"
+            }
+          ],
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-twin-a",
+          "work": [],
+          "unlinked": true,
+          "dispatch": null,
+          "controls": {
+            "steer": {
+              "ok": true,
+              "reason": null,
+              "delivery": "new turn"
+            },
+            "interrupt": {
+              "ok": false,
+              "reason": "Nothing is running in this session.",
+              "run": null
+            },
+            "resume": {
+              "ok": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "ok": true,
+              "reason": null,
+              "current": "model-demo"
+            },
+            "archive": {
+              "ok": true,
+              "reason": null,
+              "ends": [],
+              "warning": null
+            },
+            "fresh": {
+              "ok": false,
+              "reason": "Start fresh is for the orchestrator and a lead: it sends the brief dispatch gives them."
+            }
+          },
+          "actions": []
+        },
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-twin-b",
+          "title": "DEMO same title",
+          "project": {
+            "id": "proj-demo-mapped",
+            "collection": "agent-demo"
+          },
+          "status": "idle",
+          "provider": "acct-a",
+          "model": "model-demo",
+          "observedModel": null,
+          "effort": null,
+          "runtimeMode": "full-access",
+          "branch": "t3/demo-branch",
+          "createdAt": "2026-11-20T10:00:00Z",
+          "updatedAt": "2026-11-20T10:05:00Z",
+          "runStartedAt": null,
+          "endedAt": null,
+          "limit": null,
+          "firstSeenAt": "2026-11-30T16:20:13Z",
+          "observedAt": "2026-11-30T16:20:14Z",
+          "goneAt": null,
+          "parent": null,
+          "relationship": null,
+          "children": [],
+          "createdBy": "agent",
+          "creationSource": "mcp",
+          "latestRun": null,
+          "activeRun": null,
+          "pendingRequests": 0,
+          "backgroundTasks": 0,
+          "blockedOnThreadWait": false,
+          "runs": [],
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-twin-b",
+          "work": [],
+          "unlinked": true,
+          "dispatch": null,
+          "controls": {
+            "steer": {
+              "ok": true,
+              "reason": null,
+              "delivery": "new turn"
+            },
+            "interrupt": {
+              "ok": false,
+              "reason": "Nothing is running in this session.",
+              "run": null
+            },
+            "resume": {
+              "ok": false,
+              "reason": "T3 (version 0.1.11) has no resume operation for a stopped run; send a message to start a new turn instead."
+            },
+            "model": {
+              "ok": true,
+              "reason": null,
+              "current": "model-demo"
+            },
+            "archive": {
+              "ok": true,
+              "reason": null,
+              "ends": [],
+              "warning": null
+            },
+            "fresh": {
+              "ok": false,
+              "reason": "Start fresh is for the orchestrator and a lead: it sends the brief dispatch gives them."
+            }
+          },
+          "actions": []
+        }
+      ],
+      "launches": [],
+      "truncated": false,
+      "models": [
+        {
+          "target": "alpha",
+          "label": "alpha \u00B7 DEMO model-one \u00B7 high",
+          "model": "DEMO model-one",
+          "modelId": "model-one",
+          "provider": "acct-a",
+          "effort": "high",
+          "reserve": false,
+          "limitedUntil": null
+        },
+        {
+          "target": "beta",
+          "label": "beta \u00B7 DEMO model-two \u00B7 high",
+          "model": "DEMO model-two",
+          "modelId": "model-two",
+          "provider": "acct-b",
+          "effort": "high",
+          "reserve": false,
+          "limitedUntil": "2026-11-30T18:20:14Z"
+        },
+        {
+          "target": "spare",
+          "label": "spare \u00B7 DEMO model-one \u00B7 high",
+          "model": "DEMO model-one",
+          "modelId": "model-one",
+          "provider": "acct-c",
+          "effort": "high",
+          "reserve": true,
+          "limitedUntil": null
+        },
+        {
+          "target": "lite",
+          "label": "lite \u00B7 DEMO model-three",
+          "model": "DEMO model-three",
+          "modelId": "model-three",
+          "provider": "acct-a",
+          "effort": "high",
+          "reserve": false,
+          "limitedUntil": null
+        }
+      ]
+    },
+    "work": {
+      "kind": "memories",
+      "status": "ok",
+      "asOf": "2026-11-30T16:20:14.655Z",
+      "where": {
+        "status": {
+          "not": [
+            "deprecated"
+          ]
+        },
+        "work": true,
+        "state": [
+          "ready",
+          "active",
+          "review"
+        ]
+      },
+      "limit": 200,
+      "count": 10,
+      "memories": [
+        {
+          "id": "5b621ae5-94fa-433f-819a-3b313a848370",
+          "graphId": "memory:memory:5b621ae5-94fa-433f-819a-3b313a848370",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.600Z",
+          "updatedAt": "2026-11-30T16:20:14.600Z",
+          "due": null,
+          "preview": "DEMO: Tidy the shed.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "review",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "since": "2026-11-30T16:20:14Z"
+            },
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 1
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "2510c025-f9d4-4f73-bba4-665ea40760ea",
+          "graphId": "memory:memory:2510c025-f9d4-4f73-bba4-665ea40760ea",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.579Z",
+          "updatedAt": "2026-11-30T16:20:14.590Z",
+          "due": null,
+          "preview": "DEMO: Write the release notes.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": null,
+            "claim": {
+              "label": "DEMO project lead - claude-code",
+              "claimedAt": "2026-11-30T16:20:14.000Z",
+              "expiresAt": "2026-11-30T18:20:14.000Z"
+            },
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 2,
+              "ends": [
+                "claim"
+              ],
+              "warning": "A session is working on this ticket (DEMO project lead - claude-code): changing it ends its claim.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "DEMO project lead - claude-code is working this ticket: Rhythm doesn\u0027t tell it, so the note waits on the ticket.",
+              "revision": 2
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "f2c34528-42b4-4f66-b31e-25995d6b34f1",
+          "graphId": "memory:memory:f2c34528-42b4-4f66-b31e-25995d6b34f1",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.527Z",
+          "updatedAt": "2026-11-30T16:20:14.541Z",
+          "due": null,
+          "preview": "DEMO: Fix the typos.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 2,
+              "ends": [],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 2
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "36f05a2c-aa35-42cd-a48f-09aa661c88dd",
+          "graphId": "memory:memory:36f05a2c-aa35-42cd-a48f-09aa661c88dd",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.505Z",
+          "updatedAt": "2026-11-30T16:20:14.517Z",
+          "due": null,
+          "preview": "DEMO: Cache pages offline.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": null,
+            "claim": {
+              "label": "Outside/3f9a12c0 - Claude Code",
+              "claimedAt": "2026-11-30T16:20:14.000Z",
+              "expiresAt": "2026-11-30T18:20:14.000Z"
+            },
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 2,
+              "ends": [
+                "claim"
+              ],
+              "warning": "A session is working on this ticket (Outside/3f9a12c0 - Claude Code): changing it ends its claim.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "A session outside T3 is working this ticket (Outside/3f9a12c0 - Claude Code): Rhythm can\u0027t reach it, so the note waits on the ticket.",
+              "revision": 2
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "27fae07e-415b-4aca-ac0c-5e95a343afff",
+          "graphId": "memory:memory:27fae07e-415b-4aca-ac0c-5e95a343afff",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.384Z",
+          "updatedAt": "2026-11-30T16:20:14.384Z",
+          "due": null,
+          "preview": "DEMO: Oil the hinges.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "waiting",
+              "hold": null,
+              "reason": null,
+              "grant": "d2fca84d-0f52-43ee-a831-8fd1dfd7d740",
+              "grantActive": true,
+              "lead": null,
+              "leadId": null,
+              "worker": null,
+              "next": "orchestrator",
+              "since": "2026-11-30T16:20:14Z",
+              "waitingUntil": null,
+              "branch": null,
+              "outcome": null,
+              "outcomeId": null,
+              "answer": null
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [
+                "approval"
+              ],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Approved and waiting for a lead: the lead reads the note with the ticket.",
+              "revision": 1
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "367ab008-d27c-439c-b114-bc2cb7f25615",
+          "graphId": "memory:memory:367ab008-d27c-439c-b114-bc2cb7f25615",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.370Z",
+          "updatedAt": "2026-11-30T16:20:14.370Z",
+          "due": null,
+          "preview": "Milestone: the spring tidy (DEMO)",
+          "truncated": false,
+          "work": {
+            "type": "feature",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": true,
+            "blockedBy": [
+              {
+                "id": "ce7815fa-0ddf-4be8-a4eb-019da9cb1718",
+                "graphId": "memory:memory:ce7815fa-0ddf-4be8-a4eb-019da9cb1718",
+                "type": "task",
+                "state": "backlog",
+                "priority": null
+              }
+            ],
+            "dependencies": {
+              "total": 1,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [],
+              "warning": null,
+              "pieces": "Its one piece is still open."
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 1
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "8efd119e-4661-4b50-af16-ef68abc647df",
+          "graphId": "memory:memory:8efd119e-4661-4b50-af16-ef68abc647df",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.332Z",
+          "updatedAt": "2026-11-30T16:20:14.332Z",
+          "due": null,
+          "preview": "DEMO: Add a sitemap.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 1
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "7528a48c-059a-429b-a789-3bf7a671c3e0",
+          "graphId": "memory:memory:7528a48c-059a-429b-a789-3bf7a671c3e0",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.108Z",
+          "updatedAt": "2026-11-30T16:20:14.108Z",
+          "due": null,
+          "preview": "DEMO: Paint the -three fence.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "handed",
+              "hold": null,
+              "reason": null,
+              "grant": "8f764d19-278f-48d6-87d8-4a2a654ef9ba",
+              "grantActive": true,
+              "lead": "thread-demo-hand-three",
+              "leadId": "0cc5b12f-50ae-42f4-bd4a-d1a22aa336d7",
+              "worker": null,
+              "next": "lead",
+              "since": "2026-11-30T16:20:14Z",
+              "waitingUntil": null,
+              "branch": null,
+              "outcome": null,
+              "outcomeId": null,
+              "answer": null
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [
+                "lead"
+              ],
+              "warning": "A lead is working on this ticket: changing it ends that work and tells the lead.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Its lead is told to read it again at its next wake.",
+              "revision": 1
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "787b77db-827f-4c60-b54d-c86c17217842",
+          "graphId": "memory:memory:787b77db-827f-4c60-b54d-c86c17217842",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [
+            "lead-scope:two"
+          ],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:13.811Z",
+          "updatedAt": "2026-11-30T16:20:14.285Z",
+          "due": null,
+          "preview": "DEMO: Lay the two.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": {
+              "kind": "agent",
+              "name": "phone-tester"
+            },
+            "claim": {
+              "label": "T3 dispatch/8ee2a684-4edb-4541-8a45-13c42e607185/phone-tester - alpha",
+              "claimedAt": "2026-11-30T16:20:14.000Z",
+              "expiresAt": "2026-11-30T18:20:14.000Z"
+            },
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "working",
+              "hold": null,
+              "reason": null,
+              "grant": "8ee2a684-4edb-4541-8a45-13c42e607185",
+              "grantActive": true,
+              "lead": "thread-demo-launched-2",
+              "leadId": "c4110e84-a94e-42f1-921e-7b7b102f9dc1",
+              "worker": null,
+              "next": "person",
+              "since": "2026-11-30T16:20:13Z",
+              "waitingUntil": null,
+              "branch": "t3/demo-787b77db827f",
+              "outcome": {
+                "kind": "person",
+                "owner": "alex",
+                "action": "Open the page on a phone.",
+                "reason": "No phone here.",
+                "resumes": "The lead verifies."
+              },
+              "outcomeId": "947ee7a4-53a2-40c4-9f71-75b623abd72a",
+              "answer": null
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 3,
+              "ends": [
+                "lead",
+                "check"
+              ],
+              "warning": "A lead is working on this ticket: changing it ends that work and tells the lead. It waits for your check under Needs you: changing it closes that check.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Its lead is told to read it again at its next wake.",
+              "revision": 3
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+          "graphId": "memory:memory:f85505bf-f9a8-4452-a86e-f40acaebf2d2",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:13.349Z",
+          "updatedAt": "2026-11-30T16:20:14.242Z",
+          "due": null,
+          "preview": "DEMO: Mend the garden gate.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": {
+              "kind": "agent",
+              "name": "phone-tester"
+            },
+            "claim": {
+              "label": "T3 dispatch/dde70921-c457-4691-ba0f-f917d0669756/phone-tester - alpha",
+              "claimedAt": "2026-11-30T16:20:14.000Z",
+              "expiresAt": "2026-11-30T18:20:14.000Z"
+            },
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "working",
+              "hold": null,
+              "reason": null,
+              "grant": "dde70921-c457-4691-ba0f-f917d0669756",
+              "grantActive": true,
+              "lead": "thread-demo-launched-1",
+              "leadId": "cb9b02a4-6ad8-4655-867d-5d928373400a",
+              "worker": null,
+              "next": "person",
+              "since": "2026-11-30T16:20:13Z",
+              "waitingUntil": null,
+              "branch": "t3/demo-f85505bff9a8",
+              "outcome": {
+                "kind": "person",
+                "owner": "household",
+                "action": "Open the page on a phone.",
+                "reason": "No phone here.",
+                "resumes": "The lead verifies."
+              },
+              "outcomeId": "c1545e2a-6e1c-4ecd-9f6f-49d8982e493c",
+              "answer": null
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 3,
+              "ends": [
+                "lead",
+                "check"
+              ],
+              "warning": "A lead is working on this ticket: changing it ends that work and tells the lead. It waits for your check under Needs you: changing it closes that check.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Its lead is told to read it again at its next wake.",
+              "revision": 3
+            },
+            "grill": null,
+            "filed": null
+          }
+        }
+      ],
+      "truncated": false
+    },
+    "milestones": {
+      "kind": "memories",
+      "status": "ok",
+      "asOf": "2026-11-30T16:20:14.655Z",
+      "where": {
+        "status": {
+          "not": [
+            "deprecated"
+          ]
+        },
+        "work": true,
+        "workType": [
+          "feature"
+        ],
+        "state": {
+          "not": [
+            "done",
+            "cancelled"
+          ]
+        }
+      },
+      "limit": 60,
+      "count": 1,
+      "memories": [
+        {
+          "id": "367ab008-d27c-439c-b114-bc2cb7f25615",
+          "graphId": "memory:memory:367ab008-d27c-439c-b114-bc2cb7f25615",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "85b402dd-526c-43ce-918d-9ecaa3ab7e34",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:85b402dd-526c-43ce-918d-9ecaa3ab7e34"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T16:20:14.370Z",
+          "updatedAt": "2026-11-30T16:20:14.370Z",
+          "due": null,
+          "preview": "Milestone: the spring tidy (DEMO)",
+          "truncated": false,
+          "work": {
+            "type": "feature",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": true,
+            "blockedBy": [
+              {
+                "id": "ce7815fa-0ddf-4be8-a4eb-019da9cb1718",
+                "graphId": "memory:memory:ce7815fa-0ddf-4be8-a4eb-019da9cb1718",
+                "type": "task",
+                "state": "backlog",
+                "priority": null
+              }
+            ],
+            "dependencies": {
+              "total": 1,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [],
+              "warning": null,
+              "pieces": "Its one piece is still open."
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 1
+            },
+            "grill": null,
+            "filed": null
+          }
+        }
+      ],
+      "truncated": false
+    }
+  },
+  "poolAsSaved": {
+    "savedAt": "2026-11-30T16:20:14.151Z",
+    "targets": [
+      {
+        "name": "alpha",
+        "model": "model-one",
+        "driver": "drivera",
+        "effort": "high",
+        "instance": "acct-a"
+      },
+      {
+        "name": "beta",
+        "model": "model-two",
+        "driver": "driverb",
+        "effort": "high",
+        "option": "reasoningEffort",
+        "instance": "acct-b"
+      },
+      {
+        "name": "spare",
+        "model": "model-one",
+        "driver": "drivera",
+        "effort": "high",
+        "reserve": true,
+        "instance": "acct-c"
+      },
+      {
+        "name": "lite",
+        "model": "model-three",
+        "driver": "drivera",
+        "pinOnly": true,
+        "instance": "acct-a"
+      }
+    ],
+    "orchestrator": "lite",
+    "reserveInstances": [
+      "acct-c"
+    ]
+  }
+}

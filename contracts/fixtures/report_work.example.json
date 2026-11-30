@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "report_id": "6d3c2a10-0000-4000-8000-00000000b201",
+  "lane": {
+    "id": "6d3c2a10-0000-4000-8000-00000000b301",
+    "branch": "feature/gauge-readout",
+    "state": "open"
+  },
+  "tickets": [
+    {
+      "id": "6d3c2a10-0000-4000-8000-00000000a063",
+      "revision": 5,
+      "state": "review",
+      "moved": { "from": "active", "to": "review" },
+      "claim_ended": true
+    }
+  ],
+  "waiting_for": "lead",
+  "checks": [],
+  "replayed": false,
+  "message": "Reported on 1 ticket(s). 6d3c2a10-0000-4000-8000-00000000a063 moved from active to review. The claim on each ticket it moved to Review or Done, or verified, has ended. It waits for the lead: the lead verifies it under a claim taken from now on."
+}

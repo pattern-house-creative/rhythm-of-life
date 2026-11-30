@@ -22,12 +22,42 @@ public sealed partial class DashboardWriter(RelationshipHost host, DashboardStor
     {
         var declared = (await store.Begin(principal, dashboard, version, name, ct)).Normalized();
         if (declared.Kind == "log") return await store.Log(principal, dashboard, version, name, LogEntry(change), ct);
+        // An action on an agent session (docs/dev/agent-sessions.md), or one of Agent Team's own (docs/dev/agent-team.md): no
+        // star, no source revision and no Undo; its own ledger (agent_actions, the ticket, dispatch's log, handoff_pickups)
+        // is its record, and the answer says how far its outcome is known.
+        if (declared.Kind is Connectors.ConnectorHost.SessionKind or Connectors.ConnectorHost.TeamKind)
+        {
+            if (Writer(declared.Kind) is not Connectors.ConnectorHost sessions) throw new DashboardWriteRefused("Agent sessions are off in this install.");
+            // A session action is asked only from the dashboard's newest version: an older page may show controls the
+            // newest no longer offers.
+            await using (var latest = sessions.Store.Source.CreateCommand("SELECT max(version) FROM dashboard_versions WHERE dashboard_id=@d"))
+            {
+                latest.Parameters.AddWithValue("d", dashboard);
+                if (await latest.ExecuteScalarAsync(ct) is int newest && newest != version)
+                    throw new DashboardWriteRefused($"This page is version {version} of the dashboard, and version {newest} is the newest. Reload it, then try again.");
+            }
+            var readable = await Connectors.ConnectorStatus.Readable(sessions.Store.Source, principal, ct);
+            var acted = declared.Kind == Connectors.ConnectorHost.TeamKind
+                ? await new Connectors.AgentTeam(sessions.Store.Source, sessions.Runtime).Act(principal, dashboard, version, name, declared.Verb!, change, readable, ct)
+                : await sessions.Runtime.Act(principal, dashboard, version, name, declared.Verb!, change, readable, ct);
+            return new JsonObject
+            {
+                ["id"] = acted["id"]?.DeepClone(), ["dashboard"] = dashboard.ToString("D"), ["version"] = version, ["name"] = name,
+                ["kind"] = declared.Kind, ["summary"] = acted["summary"]?.DeepClone(), ["writtenAt"] = acted["at"]?.DeepClone(), ["undoneAt"] = null,
+                ["action"] = acted,
+            }.ToJsonString();
+        }
         var writer = Writer(declared.Kind);
         var (view, _) = await host.Readable(principal, ct);
         var star = view.Records.Where(r => adapters.Shows(r.Key.Provider)).FirstOrDefault(r => r.Key.GraphId == declared.Star)
             ?? throw new DashboardWriteRefused("That file isn't on the map now.");
-        var outcome = await writer.Write(new(declared, star, change), ct);
-        return await store.Record(principal, dashboard, version, name, outcome.Target, outcome.Summary, outcome.Before, outcome.After, ct);
+        var outcome = await writer.Write(new(declared, star, change) { Principal = principal, Dashboard = dashboard, Version = version }, ct);
+        var recorded = await store.Record(principal, dashboard, version, name, outcome.Target, outcome.Summary, outcome.Before, outcome.After, ct);
+        // A connector action keeps its history row beside its request (the read-backs then never record it twice).
+        if (writer is Connectors.ConnectorHost connectors && Guid.TryParse(outcome.Target["requestId"]?.GetValue<string>(), out var request)
+            && JsonNode.Parse(recorded)?["id"]?.GetValue<string>() is { } id && Guid.TryParse(id, out var write))
+            await connectors.Store.Written(request, write, ct);
+        return recorded;
     }
 
     // Puts back what a write replaced, while what it wrote is still there; a log entry leaves the log.
@@ -37,7 +67,7 @@ public sealed partial class DashboardWriter(RelationshipHost host, DashboardStor
             throw new DashboardWriteRefused("That change isn't in the history.");
         if (w["undoneAt"] is JsonValue) throw new DashboardWriteRefused("That change was already undone.");
         var kind = (string)w["kind"]!;
-        if (kind != "log") await Writer(kind).Undo(new(kind, (JsonObject)w["target"]!, w["before"], w["after"]!), ct);
+        if (kind != "log") await Writer(kind).Undo(new(kind, (JsonObject)w["target"]!, w["before"], w["after"]!) { Principal = principal }, ct);
         return await store.MarkUndone(principal, write, ct);
     }
 

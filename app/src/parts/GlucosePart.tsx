@@ -6,11 +6,12 @@ import {
 } from "lucide-react";
 import {
   hasMeasurement,
-  healthCaption,
   healthStatus,
-  observationLabel,
+  observedWhen,
   shortTime,
 } from "../health";
+import { sourceName } from "../graphView";
+import { When } from "../When";
 import type { DemoState, ObservatoryData } from "../model";
 import { chartModel } from "../chartModel";
 import { glucoseProvider } from "../glucoseView";
@@ -93,9 +94,7 @@ export function GlucosePart({
                       : "Recorded reading"}
           </span>
           {!blocked && currentReady && (
-            <time dateTime={data.current.provenance.observedAt ?? undefined}>
-              {observationLabel(data.current.provenance)}
-            </time>
+            <When verb="observed" {...observedWhen(data.current.provenance)} />
           )}
         </div>
         {!blocked && hasMeasurement(data.glucose) && spark && (
@@ -124,8 +123,13 @@ export function GlucosePart({
           readData={readData}
           unavailable={blocked}
         />
+        {/* The caption above says when and how fresh; the foot names the source, and the
+            panel it opens gives the whole time. */}
         <div className="tile-footer">
-          <span>{healthCaption(data.current)}</span>
+          <span>
+            {data.current.provenance.demo ? "DEMO · " : ""}
+            {sourceName(data.current.provenance.sourceId)}
+          </span>
           <span>
             View day <ChevronRight size={12} />
           </span>
@@ -153,7 +157,7 @@ export function MainHint({
         {dashboards
           ? "A dashboard can live here: choose one for this spot in "
           : "A dashboard can live here. Ask your AI to build one, then choose it for this spot in "}
-        <button onClick={onSources}>Sources & settings</button>.
+        <button onClick={onSources}>Home settings</button>.
       </p>
     </>
   );

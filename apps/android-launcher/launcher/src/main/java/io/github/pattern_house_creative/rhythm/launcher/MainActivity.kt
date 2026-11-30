@@ -4,7 +4,6 @@ import android.content.*
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
-import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.compose.ui.graphics.Brush
@@ -18,7 +17,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,7 +43,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -60,46 +57,76 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.*
 import kotlin.math.sin
 
-class LauncherNavigation : androidx.lifecycle.ViewModel() {
-    val reader = mutableStateOf<String?>(null)
-}
 /** Where a removed Home pin was, for Undo: its page, its place on that page, and whether it was alone there. */
 internal data class HomeRemoval(val tile:Tile,val page:Int,val index:Int,val alone:Boolean)
 class MainActivity : ComponentActivity() {
-    private val navigation by viewModels<LauncherNavigation>()
+    internal var widgetResult by mutableStateOf<Int?>(null)
+    @Deprecated("AppWidgetHost delivers configuration through Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == WIDGET_CONFIG) widgetResult = resultCode
+    }
     private var homeSignal by mutableIntStateOf(0)
     private var homeAgain by mutableIntStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        // Home keeps its saved page geometry behind the search keyboard. The drawer and reader apply their own insets.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        }
         // Owner-authorized: screenshots and system captures of the launcher are allowed.
         setContent { MaterialTheme(typography = ObservatoryTypography, colorScheme = ObservatoryColors) {
-                CompositionLocalProvider(LocalContentColor provides Ui.ink) { Launcher(homeSignal, navigation, homeAgain) }
+                CompositionLocalProvider(LocalContentColor provides Ui.ink) { Launcher(homeSignal, homeAgain) }
             } }
     }
+    // A gesture can resume Home before Android delivers its HOME intent. A fresh touch on Home
+    // makes a subsequent Home press deliberate again, even if our activity never stopped.
+    private var returning = true
+    override fun onUserLeaveHint() { super.onUserLeaveHint(); returning = true }
+    override fun onStop() { returning = true; super.onStop() }
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && hasWindowFocus()) returning = false
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         // Home pressed while Home is already showing returns to the first page; coming back from an app keeps the page.
-        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) homeAgain++
+        if (intent.action != Intent.ACTION_MAIN || !intent.hasCategory(Intent.CATEGORY_HOME)) return
+        if (!returning && hasWindowFocus() && intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT == 0) homeAgain++
+        returning = false
         homeSignal++
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain: Int = 0) {
+internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
     val context = LocalContext.current
     val store = remember { LauncherStore(context) }
-    var layout by remember { mutableStateOf(store.load()) }
+    var profile by remember { mutableStateOf(store.activeProfile) }
+    var committed by remember { mutableStateOf(store.load()) }
+    var measuredGrid by remember { mutableStateOf(HomeGridSize()) }
+    val homeGrid by remember { derivedStateOf {
+        if (measuredGrid.height > 0) measuredGrid.fit(committed) else measuredGrid
+    } }
+    val pageRows by remember { derivedStateOf { homeGrid.count } }
+    val layout by remember { derivedStateOf { committed.fit(pageRows) } }
     var origin by remember { mutableStateOf(store.origin) }
     val client = remember(origin) { origin.takeIf { it.isNotEmpty() }?.let { HouseholdClient(it) } }
     var appRevision by remember { mutableIntStateOf(0) }
     var switching by remember { mutableStateOf(false) }
     var sessionError by remember { mutableStateOf("") }
     var appsReady by remember { mutableStateOf(false) }
-    var previews by remember { mutableStateOf(false) }
+    var previews by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var apps by remember { mutableStateOf(emptyList<LaunchApp>()) }
     var household by remember(origin) { mutableStateOf<Household?>(null) }
-    var found by remember { mutableStateOf(emptyList<RhythmItem>()) }
+    var searchPage by remember { mutableStateOf(SearchPage()) }
+    var searchedWords by remember { mutableStateOf("") }
+    // Keep the mounted cards and their action mode while Home verifies access again on return.
+    // A missing capability value means the preview documents must be removed.
+    var previewActions by remember(origin) { mutableStateOf<Boolean?>(null) }
     var query by remember { mutableStateOf("") }
+    val found = if (searchedWords == query.trim()) searchPage.items else emptyList()
     var insight by remember { mutableStateOf<DailyInsight?>(null) }
     var insightState by remember { mutableStateOf("Connect your household") }
     var insightOpen by remember { mutableStateOf(false) }
@@ -109,37 +136,111 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
     val focus = LocalFocusManager.current
     val drawerScope=rememberCoroutineScope()
     val drawerMotion=remember { DrawerController(drawerScope) }
+    var library by remember { mutableStateOf(false) }
+    var categoryKey by remember { mutableStateOf<String?>(null) }
+    val libraryScroll = rememberLazyGridState()
     val drawer by remember { derivedStateOf { drawerMotion.exposed } }
     var editHome by remember { mutableStateOf(false) }
     var undoHome by remember { mutableStateOf<HomeRemoval?>(null) }
     val dragState=remember { LauncherDrag() }
-    val pager=rememberHomePager()
-    // Rows a Home page holds, from the real height of Home with the sky folded away (0 until measured).
-    var pageRows by remember { mutableIntStateOf(0) }
+    val pager = rememberHomePager(profile) {
+        (store.homeAnchor?.let(layout::pageOf) ?: 0).coerceAtLeast(0) to layout.pageCount
+    }
+    fun rememberPage(page: Int) {
+        store.homeAnchor = layout.page(page).firstOrNull()?.key
+    }
     SideEffect { dragState.currentPage={pager.page};dragState.pageRows={pageRows} }
     val drawerScroll=rememberLazyGridState()
     var alphabetical by remember { mutableStateOf(store.alphabeticalDrawer) }
     var sky by remember { mutableStateOf(false) }
-    var settings by remember { mutableStateOf(false) }
+    var settings by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var settingsPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsPage.ROOT) }
+    var settingsFromDrawer by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    fun showSettings(page: SettingsPage = SettingsPage.ROOT, fromDrawer: Boolean = false) {
+        settingsPage = page; settingsFromDrawer = fromDrawer; settings = true
+    }
+    var folderEditing by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Tile?>(null) }
-    var web by navigation.reader
     var status by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
     var online by remember { mutableStateOf(true) }
+    var searchRequest by remember(query, client, visible, online) { mutableIntStateOf(0) }
+    var searching by remember(query, client, visible, online) { mutableStateOf(false) }
+    var searchFailed by remember(query, client, visible, online) { mutableStateOf(false) }
+    fun openReader(url: String, title: String) {
+        // The dashboard's first reads go out with the tap, before the reader's activity and WebView exist (EarlyReads).
+        if (origin.isNotEmpty()) EarlyReads.start(origin, EarlyReads.planFor(origin, url))
+        try { ReaderActivity.open(context, ReaderPage(origin, url, title)) }
+        catch (_: RuntimeException) { status = "The reader couldn’t open" }
+    }
+    fun localHour() = java.time.ZonedDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+    var rotationHour by remember { mutableStateOf(localHour()) }
     var refresh by remember { mutableIntStateOf(0) }
     var still by remember { mutableStateOf(store.still) }
     var iconStyle by remember { mutableStateOf(store.iconStyle) }
     val appsByKey = remember(apps) { apps.associateBy { it.tile.key } }
     val owner = LocalLifecycleOwner.current
+    var preferenceRevision by remember { mutableIntStateOf(0) }
+    var captureOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var widgetProviders by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var widgetReplacement by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    fun openPicker(widgets: Boolean = false, replace: String? = null) {
+        widgetReplacement = replace
+        widgetProviders = widgets
+        previews = true
+    }
+    val host = remember { android.appwidget.AppWidgetHost(context, 1081) }
+    val widgetManager = remember { android.appwidget.AppWidgetManager.getInstance(context) }
+    val notices by LauncherNotifications.notices.collectAsState()
+    var categories by remember { mutableStateOf(store.categories) }
+    var overrides by remember { mutableStateOf(store.overrides) }
+    var gesture by remember { mutableStateOf(store.doubleTap) }
+    var indicators by remember { mutableStateOf(store.indicators) }
+    fun reloadPreferences() {
+        val restoredLayout = store.load()
+        if (restoredLayout != committed || profile != store.activeProfile) {
+            profile = store.activeProfile
+            committed = restoredLayout
+            undoHome = null
+            selected = null
+            pager.count = layout.pageCount
+            pager.snap(store.homeAnchor?.let(layout::pageOf)?.coerceAtLeast(0) ?: 0)
+        }
+        alphabetical = store.alphabeticalDrawer; still = store.still; iconStyle = store.iconStyle
+        categories = store.categories; overrides = store.overrides; gesture = store.doubleTap; indicators = store.indicators
+        preferenceRevision++
+    }
     fun accessLost() {
         client?.clearDiscovery()
-        insight = null; insightOpen = false; household = null; found = emptyList()
-        if (web != origin) web = null
+        previewActions = null
+        insight = null; insightOpen = false; household = null; searchPage = SearchPage()
+        ReaderActivity.closeAll(context, keepSignIn = true)
         status = "Household access denied"
     }
+    // The reader found household access lost: Home forgets what it loaded and says so, as it does for its own reads.
+    val readerAccessLoss by ReaderEvents.accessLost.collectAsState()
+    var seenAccessLoss by remember { mutableIntStateOf(ReaderEvents.accessLost.value) }
+    LaunchedEffect(readerAccessLoss) { if (readerAccessLoss != seenAccessLoss) { seenAccessLoss = readerAccessLoss; accessLost() } }
     DisposableEffect(context) {
         val unregister = observeApps(context) { appRevision++ }
         onDispose { unregister() }
+    }
+    DisposableEffect(context, visible) {
+        val registered = visible
+        val clock = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                rotationHour = localHour()
+            }
+        }
+        if (registered) {
+            rotationHour = localHour()
+            context.registerReceiver(clock, IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_TICK)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            })
+        }
+        onDispose { if (registered) context.unregisterReceiver(clock) }
     }
     DisposableEffect(context, client) {
         val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
@@ -148,18 +249,62 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
             override fun onAvailable(network: android.net.Network) { handler.post { online = true } }
             override fun onLost(network: android.net.Network) { handler.post {
                 online = manager.activeNetwork != null
-                if (!online) { client?.clearDiscovery(); insight = null; insightOpen = false; household = null; found = emptyList(); status = "Offline · you can still open apps" }
+                if (!online) { previewActions = null; client?.clearDiscovery(); insight = null; insightOpen = false; household = null; searchPage = SearchPage(); status = "Offline · you can still open apps" }
             } }
         }
         online = manager.activeNetwork != null
         manager.registerDefaultNetworkCallback(callback)
         onDispose { manager.unregisterNetworkCallback(callback) }
     }
-    // Every change is fitted to the page height, so a page never needs to scroll.
-    fun save(next: HomeLayout) { val fitted=next.fit(pageRows); layout = fitted; store.save(fitted) }
-    LaunchedEffect(pageRows) { if (pageRows > 0 && layout.fit(pageRows) != layout) save(layout) }
+    // Only an edit commits page boundaries. A shorter window can display extra pages temporarily.
+    fun save(next: HomeLayout) {
+        val sameSlots = next.breaks == layout.breaks && next.tiles.map { it.key } == layout.tiles.map { it.key } &&
+            next.tiles.zip(layout.tiles).all { (a, b) -> a.span == b.span && a.rows == b.rows }
+        committed = if (sameSlots) next.copy(breaks = committed.breaks) else next.fit(pageRows)
+        store.save(committed)
+        pager.count = layout.pageCount
+        if (!sameSlots || dragState.moving) rememberPage(pager.page.coerceAtMost(pager.count - 1))
+    }
+    LaunchedEffect(pageRows, profile) {
+        if (pageRows <= 0) return@LaunchedEffect
+        // Migrate the pre-page format once. Current layouts already contain intentional page boundaries.
+        if (store.needsPageMigration()) { committed = layout; store.save(committed) }
+        pager.count = layout.pageCount
+        val anchored = store.homeAnchor?.let(layout::pageOf) ?: -1
+        pager.snap(if (anchored >= 0) anchored else pager.page)
+    }
+    fun widgetOptions(info: android.appwidget.AppWidgetProviderInfo) =
+        widgetSpan(info, dragState.cellWidth, dragState.rowStep, pageRows)
+    val activity = androidx.activity.compose.LocalActivity.current as MainActivity
+    val picker = rememberWidgetPicker(activity, host, add = { id, info ->
+        val bounds = widgetOptions(info)
+        val previous = layout.tiles.find { it.target == widgetReplacement && it.kind == TileKind.WIDGET }
+        val fits = bounds != null && (previous != null || layout.tiles.size < HOME_LIMIT)
+        if (fits) {
+            val widget = Tile(TileKind.WIDGET, id.toString(), info.loadLabel(context.packageManager).toString(),
+                width = bounds.width, height = bounds.height)
+            if (previous != null) save(layout.replace(previous, widget)) else run {
+                // Give the widget a new page if its default span cannot fit alongside existing pins.
+                save(layout.add(widget, pageRows, pager.page))
+            }
+            pager.go(layout.pageOf(widget.key)); selected = null; widgetProviders = false; settings = false
+        }
+        widgetReplacement = null
+        fits
+    }, message = { status = it })
+    DisposableEffect(host, visible) {
+        if (visible) runCatching { host.startListening() }
+        onDispose { if (visible) runCatching { host.stopListening() } }
+    }
+    LaunchedEffect(layout, undoHome, preferenceRevision) {
+        // Only retire previously committed IDs. Android may have newly allocated an ID for a picker in flight.
+        val retained = store.profiles().values.flatMap { it.tiles }.filter { it.kind == TileKind.WIDGET }
+            .mapNotNull { it.target.toIntOrNull() }.toMutableSet()
+        undoHome?.tile?.takeIf { it.kind == TileKind.WIDGET }?.target?.toIntOrNull()?.let(retained::add)
+        store.retireWidgets(retained, host)
+    }
     fun showPreview(id:String) {
-        store.allowPreview(id);save(layout.showPreview(id,pageRows))
+        store.allowPreview(id);save(layout.showPreview(id,pageRows,pager.page))
         layout.pageOf("DASHBOARD:$id").takeIf { it>=0 }?.let(pager::go)
     }
     fun addHome(tile:Tile) { save(layout.add(tile,pageRows));layout.pageOf(tile.key).takeIf { it>=0 }?.let(pager::go) }
@@ -182,17 +327,26 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
     }
     fun moveTile(next:HomeLayout,key:String) { save(next);layout.pageOf(key).takeIf { it>=0 }?.let(pager::go) }
     LaunchedEffect(undoHome) { if(undoHome!=null){delay(8000);undoHome=null} }
-    fun edit(tile:Tile) { keyboard?.hide();focus.clearFocus();selected=tile }
-    fun close() { drawerMotion.snapClosed();dragState.cancel(); editHome=false;insightOpen = false; keyboard?.hide(); focus.clearFocus(); web = null; query = ""; selected = null; settings = false; previews = false }
+    fun edit(tile:Tile) { keyboard?.hide();focus.clearFocus();folderEditing=tile.kind == TileKind.FOLDER;selected=tile }
+    fun close() { captureOpen=false; widgetProviders=false; drawerMotion.snapClosed();dragState.cancel(); editHome=false;insightOpen = false; keyboard?.hide(); focus.clearFocus(); query = ""; selected = null; settings = false; previews = false }
     LaunchedEffect(homeSignal) { if (homeSignal > 0) close() }
     LaunchedEffect(homeAgain) { if (homeAgain > 0) pager.go(0) }
     // Pages left behind by a removal or an ended drag fold back to the last real page.
-    SideEffect { pager.count=(layout.pageCount+if(dragState.tile!=null)1 else 0).coerceAtLeast(1) }
+    val availablePages = layout.pageCount + if (dragState.tile != null) 1 else 0
+    SideEffect {
+        pager.count = availablePages.coerceAtLeast(1)
+        pager.onChoose = { page -> if (dragState.tile == null && page < layout.pageCount) rememberPage(page) }
+    }
     LaunchedEffect(pager.count) { if (pager.page >= pager.count) pager.go(pager.count - 1) }
-    DisposableEffect(owner) {
+    DisposableEffect(owner, client) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) { visible = true; refresh++ }
-            if (event == Lifecycle.Event.ON_PAUSE) { drawerMotion.snapClosed();dragState.cancel();editHome=false;visible = false; insight = null; insightOpen = false; found = emptyList() }
+            if (event == Lifecycle.Event.ON_RESUME) { visible = true; refresh++; LauncherNotifications.refresh() }
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                drawerMotion.snapClosed();dragState.cancel();editHome=false;visible = false; insight = null; insightOpen = false; searchPage = SearchPage()
+                // The household and its map stay through a pause, so the previews show again the moment Home does while
+                // the household is read again behind them (the map only once it is five minutes old). Lost access, going
+                // offline, a failed read and another household address still clear them.
+            }
         }
         owner.lifecycle.addObserver(observer)
         visible = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -209,37 +363,55 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
     }
     LaunchedEffect(household, appsReady, origin) {
         val loaded = household
-        if (appsReady && loaded?.previewsReady == true) layout = store.initialPreviews(layout, loaded.dashboards.map { it.id })
+        if (appsReady && loaded?.previewsReady == true) committed = store.initialPreviews(committed, loaded.dashboards.map { it.id })
     }
-    LaunchedEffect(origin, visible, refresh, web, online) {
-        if (client == null || !online) { household = null; return@LaunchedEffect }
-        if (!visible || web != null) return@LaunchedEffect
+    // As Home first starts, the previews on its page ask for their first reads beside the household's own, so a card's
+    // data is on its way before its WebView exists (EarlyReads). Once per process: a return keeps its previews' pages.
+    // After Home's first frame, so their connections never hold up what the person sees first.
+    LaunchedEffect(origin, pageRows > 0) {
+        if (origin.isEmpty() || pageRows <= 0) return@LaunchedEffect
+        withFrameNanos { }
+        if (!EarlyReads.firstHome()) return@LaunchedEffect
+        val shown = layout.page(pager.page.coerceIn(0, maxOf(0, layout.pageCount - 1)))
+        shown.mapNotNull { tile ->
+            val board = when (tile.kind) {
+                TileKind.PREVIEW -> tile
+                TileKind.STACK -> tile.currentMember?.let { Tile(TileKind.PREVIEW, it) }
+                else -> null
+            }
+            board?.let { runCatching { EarlyReads.planFor(origin, webDestination(origin, it, true)) }.getOrNull() }
+        }.distinctBy { it.page }.forEach { EarlyReads.start(origin, it) }
+    }
+    LaunchedEffect(origin, visible, refresh, online) {
+        if (client == null || !online) { previewActions = null; household = null; return@LaunchedEffect }
+        if (!visible) return@LaunchedEffect
         while (isActive) {
             if (household == null) status = "Connecting to household…"
             try {
                 val loaded = client.load { dashboards ->
+                    previewActions = dashboards.previewActions
                     if (household == null) household = dashboards
                     status = dashboards.warning
                 }
-                household = loaded; status = loaded.warning
+                previewActions = loaded.previewActions; household = loaded; status = loaded.warning
             }
             catch (e: CancellationException) { throw e }
             catch (_: HouseholdAccessDenied) { accessLost() }
-            catch (_: Exception) { client.clearDiscovery(); household = null; status = "Household unavailable · you can still open apps" }
+            catch (_: Exception) { previewActions = null; client.clearDiscovery(); household = null; status = "Household unavailable · you can still open apps" }
             delay(60_000)
         }
     }
-    DrawerKeyboardEffects(drawerMotion,searchFocus,drawerScroll,{keyboard?.show()},{keyboard?.hide()},
-        {query="";focus.clearFocus()})
+    DrawerKeyboardEffects(drawerMotion,!library,searchFocus,drawerScroll,{keyboard?.show()},{keyboard?.hide()},
+        {query="";library=false;categoryKey=null;drawerMotion.horizontal=false;focus.clearFocus()})
     LaunchedEffect(drawer) {if(drawer)editHome=false}
-    LaunchedEffect(origin,visible,online,refresh,web,insightRefresh) {
+    LaunchedEffect(origin,visible,online,refresh,insightRefresh) {
         insight=null; insightOpen=false
         insightState=when {
             origin.isBlank() -> "Connect your household"
             !online -> "Offline · reconnect for insights"
             else -> "Loading your insight…"
         }
-        if(origin.isBlank() || !visible || !online || web!=null)return@LaunchedEffect
+        if(origin.isBlank() || !visible || !online)return@LaunchedEffect
         while(isActive) {
             try {
                 val current = client ?: return@LaunchedEffect
@@ -257,41 +429,56 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
             delay(60_000)
         }
     }
-    LaunchedEffect(query, origin, visible, online) {
-        found = emptyList()
+    LaunchedEffect(query, client, visible, online, searchRequest) {
+        if (searchRequest == 0) {
+            searchPage = SearchPage()
+            searchedWords = ""
+        }
         if (query.isBlank() || origin.isBlank() || !visible || !online) return@LaunchedEffect
-        delay(350)
         val current = client ?: return@LaunchedEffect
         val generation = current.accessGeneration
+        searching = true
+        searchFailed = false
         try {
-            val result = current.search(query)
-            if (generation == current.accessGeneration) found = result
+            if (searchRequest == 0) delay(350)
+            val result = current.search(query, searchPage.next)
+            if (generation == current.accessGeneration) {
+                searchPage = searchPage.append(result)
+                searchedWords = query.trim()
+            }
         }
         catch (e: CancellationException) { throw e }
         catch (_: HouseholdAccessDenied) { accessLost() }
-        catch (_: Exception) { status = "Rhythm search unavailable" }
+        catch (_: Exception) { if (generation == current.accessGeneration) searchFailed = true }
+        finally { searching = false }
     }
-    fun title(tile: Tile): String = if (tile.kind == TileKind.APP) appsByKey[tile.key]?.title ?: "App unavailable"
+    fun title(tile: Tile): String = if (tile.kind == TileKind.WIDGET || tile.kind == TileKind.FOLDER) tile.label.ifBlank { "Folder" }
+        else if (tile.kind == TileKind.STACK) household?.dashboards?.find { it.id == tile.currentMember }?.title ?: "Dashboard stack"
+        else if (tile.kind == TileKind.APP) appsByKey[tile.key]?.title ?: "App unavailable"
         else if (tile.target == BUILTIN_GLUCOSE) "Glucose"
-        else (household?.dashboards.orEmpty() + household?.stars.orEmpty() + found).find { it.id == tile.target }?.title
+        else (found + household?.dashboards.orEmpty() + household?.stars.orEmpty()).find { it.id == tile.target }?.title
             ?: if (tile.kind == TileKind.STAR) "Rhythm star" else "Dashboard"
     fun open(tile: Tile) {
         drawerMotion.snapClosed();query="";keyboard?.hide();focus.clearFocus()
+        if (tile.kind == TileKind.FOLDER) { folderEditing = false; selected = tile; return }
+        if (tile.kind == TileKind.WIDGET) { edit(tile); return }
         if (tile.kind == TileKind.APP) {
             try {
                 launchInstalled(context, tile.target, appsByKey[tile.key])
             }
             catch (_: Exception) { status = "This app couldn’t open"; refresh++ }
-        } else if (origin.isEmpty()) settings = true else web = webDestination(origin, tile)
+        } else if (origin.isEmpty()) showSettings(SettingsPage.HOUSEHOLD) else openReader(webDestination(origin, if (tile.kind == TileKind.STACK) Tile(TileKind.DASHBOARD, tile.currentMember ?: return) else tile), title(tile))
     }
     BackHandler {
         when {
             dragState.tile != null -> dragState.cancel()
-            web != null -> web = null
             insightOpen -> insightOpen = false
+            captureOpen -> captureOpen = false
             previews -> previews = false
             settings -> settings = false
             selected != null -> selected = null
+            drawer && library && query.isNotEmpty() -> { query = ""; keyboard?.hide(); focus.clearFocus() }
+            drawer && library && categoryKey != null -> categoryKey = null
             drawer -> drawerMotion.request(false)
             sky -> sky = false
         }
@@ -302,9 +489,11 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
     val skyGraph = rememberHouseholdSky(household)
     val homeInsets=WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val results=remember(apps,query,household,found) {
-        (apps.filter { it.title.contains(query,true) }.map { it.tile } +
-            (household?.builtins.orEmpty()+household?.dashboards.orEmpty()).filter { it.title.contains(query,true) }.map { Tile(TileKind.DASHBOARD,it.id) } +
-            (if(query.isBlank())household?.stars.orEmpty() else found).map { Tile(TileKind.STAR,it.id) }).distinctBy { it.key }
+        (apps.filter { it.title.contains(query.trim(),true) }.sortedBy { when { it.title.equals(query.trim(),true) -> 0; it.title.startsWith(query.trim(),true) -> 1; else -> 2 } }.map { it.tile } +
+            (household?.builtins.orEmpty()+household?.dashboards.orEmpty()).filter { it.title.contains(query.trim(),true) }.map { Tile(TileKind.DASHBOARD,it.id) } +
+            (if(query.isBlank())household?.stars.orEmpty() else found).map {
+                Tile(if (it.dashboard) TileKind.DASHBOARD else TileKind.STAR, it.id)
+            }).distinctBy { it.key }
     }
     val drawerTitles = remember(alphabetical, results, apps, household, found) {
         if (alphabetical) results.associate { it.key to title(it) } else emptyMap()
@@ -313,28 +502,66 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
     // away and with room for one status line whether or not one shows.
     var homeHeight by remember { mutableIntStateOf(0) }
     var insightHeight by remember { mutableIntStateOf(0) }
-    var statusHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
-    val statusStyle = LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(fontSize = 12.sp))
-    val statusLine = rememberTextMeasurer().measure("Ag", statusStyle).size.height + with(density) { 16.dp.roundToPx() }
-    LaunchedEffect(homeHeight, insightHeight, statusHeight, statusLine) {
-        if (homeHeight <= 0 || insightHeight <= 0) return@LaunchedEffect
-        val pagePx = homeHeight + statusHeight - statusLine - insightHeight - with(density) { 24.dp.roundToPx() }
-        pageRows = homePageRows(with(density) { pagePx.toDp().value })
+    var shortcutResults by remember { mutableStateOf(emptyList<android.content.pm.ShortcutInfo>()) }
+    LaunchedEffect(drawer, query.isNotBlank(), refresh, appRevision) {
+        shortcutResults = emptyList()
+        if (drawer && query.isNotBlank()) shortcutResults = withContext(Dispatchers.IO) { queryShortcuts(context) }
     }
-    val rootGestures=launcherGestures(dragState,visible && web==null && !previews && !settings && selected==null && !insightOpen,
-        drawerMotion,{!drawerScroll.canScrollBackward},results,pager,!sky && !drawer && web==null,layout,{save(it)},::edit,{previews=true},
-        {drawerMotion.snapClosed(false);keyboard?.hide();focus.clearFocus()},{drawerMotion.request(true)})
+    var suggestions by remember { mutableStateOf(emptyList<Tile>()) }
+    val groupedDrawer = categories || library
+    LaunchedEffect(groupedDrawer, drawer, refresh, appRevision, appsReady) {
+        suggestions = if (groupedDrawer && drawer && appsReady) withContext(Dispatchers.IO) { suggestedApps(context, apps) } else emptyList()
+    }
+    val groups = remember(query, results, found, groupedDrawer, overrides, suggestions, apps) {
+        when {
+            query.isNotBlank() -> searchGroups(results, found.associate { it.id to it.type })
+            groupedDrawer -> drawerGroups(apps, results, overrides, suggestions)
+            else -> emptyList()
+        }
+    }
+    val libraryGroup = groups.firstOrNull { it.key == categoryKey }
+    val commands = remember(query, shortcutResults, apps) {
+        commandMatches(query, shortcutResults, apps, context) { ok ->
+            if (ok) close() else status = "Command unavailable"
+        }
+    }
+    val measureHome = visible && !drawer && !settings && selected == null && WindowInsets.ime.getBottom(density) == 0
+    LaunchedEffect(homeHeight, insightHeight, measureHome, density) {
+        if (!measureHome || homeHeight <= 0 || insightHeight <= 0) return@LaunchedEffect
+        val pagePx = homeHeight - insightHeight
+        val gridHeight = with(density) { pagePx.toDp().value }
+        measuredGrid = HomeGridSize(height = gridHeight, fontScale = density.fontScale)
+    }
+    val availableDashboards = household?.builtins.orEmpty() + household?.dashboards.orEmpty()
+    fun prepareLibrary() {
+        drawerMotion.horizontal = true; library = true; categoryKey = null; libraryScroll.requestScrollToItem(0); query = ""; keyboard?.hide(); focus.clearFocus()
+        drawerScroll.requestScrollToItem(0)
+    }
+    fun openLibrary() { prepareLibrary(); drawerMotion.request(true) }
+    val rootGestures=launcherGestures(dragState,visible && !previews && !settings && !captureOpen && selected==null && !insightOpen,
+        drawerMotion,{!drawerScroll.canScrollBackward},results,pager,!sky && !drawer,layout,{save(it)},::edit,{openPicker()},
+        {drawerMotion.snapClosed(false);keyboard?.hide();focus.clearFocus()},{drawerMotion.request(true)}, ::prepareLibrary, library, onDoubleTap = {
+            when (gesture) {
+                "Search" -> drawerMotion.request(true)
+                "Quick capture" -> captureOpen = true
+                "Settings" -> showSettings()
+            }
+        }, cycleStack = { tile, direction -> save(layout.replace(tile, tile.cycle(direction))) })
     BoxWithConstraints(Modifier.fillMaxSize().testTag("launcher-root").background(SkyArt.top).onGloballyPositioned { dragState.root=it.boundsInRoot() }.then(rootGestures)) {
         val revealHeight=skyRevealDp(maxHeight.value).dp
-        AmbientSky(skyGraph, household?.links.orEmpty(), still || systemStill, visible && web == null && (!drawer || drawerMotion.settledOpen), sky)
+        AmbientSky(skyGraph, household?.links.orEmpty(), still || systemStill, visible && (!drawer || drawerMotion.settledOpen), sky)
         Column(Modifier.fillMaxSize().windowInsetsPadding(homeInsets)
-            .then(if(web!=null)Modifier.clearAndSetSemantics{} else Modifier)) {
-            Row(Modifier.fillMaxWidth().padding(start=Ui.space4,end=Ui.space1).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+            .then(if(selected?.kind in setOf(TileKind.FOLDER, TileKind.STACK))Modifier.clearAndSetSemantics{} else Modifier)) {
+            Row(Modifier.fillMaxWidth().padding(start=Ui.space4,end=Ui.space1).heightIn(min=52.dp), verticalAlignment = Alignment.CenterVertically) {
                 RhythmGlyph(Modifier.size(16.dp))
                 Spacer(Modifier.width(Ui.space2))
-                Text("Rhythm OS", fontSize = Ui.textSection, fontFamily = ObservatoryTitle, fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-.3).sp, color = Ui.ink, maxLines = 1, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("Rhythm OS", fontSize = Ui.textSection, fontFamily = ObservatoryTitle, fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-.3).sp, color = Ui.ink, maxLines = 1)
+                    if (status.isNotEmpty()) Text(status, color = Ui.soft, fontSize = Ui.textMeta, lineHeight = 16.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
                 // While Home is being edited the same button reads Done and looks chosen, so the mode is never colour alone.
                 TextButton(onClick = {if(editHome)editHome=false else sky=!sky},contentPadding=PaddingValues(horizontal=Ui.space3),
                     shape=RoundedCornerShape(Ui.radiusControl),
@@ -342,7 +569,9 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
                     colors=ButtonDefaults.textButtonColors(containerColor=if(editHome)Ui.mintFill else Color.Transparent,contentColor=Ui.mint)) {
                     Text(if(editHome)"Done" else if(sky)"Less sky" else "More sky",fontSize=Ui.textSmall,fontWeight=FontWeight.Medium)
                 }
-                IconButton(onClick = { settings = true }, modifier = Modifier.size(Ui.target).semantics { contentDescription = "Settings" }) {
+                if (!drawer) IconButton(onClick = { drawerMotion.request(true) }, modifier = Modifier.size(Ui.target)
+                    .testTag("swipe-search").semantics { contentDescription = "Open apps and search" }) { SearchGlyph() }
+                IconButton(onClick = { showSettings() }, modifier = Modifier.size(Ui.target).semantics { contentDescription = "Settings" }) {
                     Canvas(Modifier.size(20.dp)) {
                         drawCircle(Ui.soft, size.width * .32f, style = Stroke(1.4.dp.toPx()))
                         drawCircle(Ui.soft, size.width * .09f)
@@ -354,36 +583,46 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
                     }
                 }
             }
-            // One line at most, so a status message coming and going never changes how many rows a page holds.
-            if (status.isNotEmpty()) Text(status, color = Ui.soft, fontSize = Ui.textMeta, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal=Ui.space6,vertical=Ui.space2).onSizeChanged { statusHeight = it.height })
-            else SideEffect { statusHeight = 0 }
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned{drawerMotion.viewport=it.boundsInRoot()}) {
                 // Home geometry remains stable throughout drawer entry, dragging and exit.
-                Column(Modifier.fillMaxSize().onSizeChanged { homeHeight = it.height }.padding(horizontal=16.dp).graphicsLayer{alpha=1f-drawerMotion.fraction}
+                Column(Modifier.fillMaxSize().onSizeChanged { homeHeight = it.height }.padding(horizontal=16.dp).graphicsLayer {
+                    alpha=1f-drawerMotion.fraction
+                    translationX=if(drawerMotion.horizontal) -drawerMotion.fraction*size.width else 0f
+                }
                     .pointerInput(drawer){if(drawer)awaitPointerEventScope{while(true){val event=awaitPointerEvent(PointerEventPass.Initial);event.changes.forEach{it.consume()}}}}
                     .then(if(drawer)Modifier.clearAndSetSemantics{} else Modifier)) {
                     AnimatedSkyRegion(sky && !drawer && !(dragState.tile!=null && dragState.source==DragSource.DRAWER),
                         revealHeight,still || systemStill) {
-                        SkyExplorer(household,skyGraph,still || systemStill,visible && web==null && sky && !drawer){open(it)}
+                        SkyExplorer(household,skyGraph,still || systemStill,visible && sky && !drawer){open(it)}
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        val previewOrigin = origin.takeIf { it.isNotBlank() && online && household != null }
-                        HomePages(layout,pager,dragState,still || systemStill,previewOrigin,Modifier.fillMaxSize()) { tile,cellModifier,inView ->
+                        val previewOrigin = origin.takeIf { it.isNotBlank() && online && previewActions != null }
+                        HomePages(layout,pager,dragState,still || systemStill,previewOrigin,homeGrid,Modifier.fillMaxSize(),::openLibrary) { tile,cellModifier,inView ->
                             val page=layout.pageOf(tile.key)
                             val index=layout.tiles.indexOfFirst{it.key==tile.key}
+                            if (tile.kind == TileKind.STACK && (tile.rotate || tile.smart != null) && inView && visible && !drawer && selected == null && !settings) {
+                                LaunchedEffect(tile.key, tile.members, rotationHour) {
+                                    val latest = layout.tiles.firstOrNull { it.key == tile.key && (it.rotate || it.smart != null) } ?: return@LaunchedEffect
+                                    val next = latest.forContext(java.time.ZonedDateTime.now())
+                                    if (next != latest) save(layout.replace(latest, next))
+                                }
+                            }
+                            CompositionLocalProvider(LocalWidgetHost provides host) {
                             LauncherTile(tile,title(tile),appsByKey[tile.key],origin,
                                 previewOrigin != null,online,cellModifier,
                                 {if(editHome)edit(tile)else open(tile)},{edit(tile)},
                                 if(index>0)({moveTile(layout.shift(tile.key,true,pageRows),tile.key)}) else null,
                                 if(index>=0 && index<layout.tiles.lastIndex)({moveTile(layout.shift(tile.key,false,pageRows),tile.key)}) else null,
                                 ::accessLost,
-                                onRemove={removeHome(tile)},editing=editHome,webActive={inView && visible && web==null && !drawerMotion.covered},
+                                onRemove=if (tile.kind == TileKind.FOLDER || tile.kind == TileKind.STACK) null else ({removeHome(tile)}),editing=editHome,webActive={inView && visible && household != null && !drawerMotion.covered},
+                                folderApps = appsByKey, supportsActions = previewActions == true,
+                                noticeCount = if (indicators && visible) appsByKey[tile.key]?.let { notices[AppInstance(it.component.packageName, it.profile)]?.count } else null,
+                                cycle = { direction -> save(layout.replace(tile, tile.cycle(direction))) },
                                 pageMoves=buildList {
                                     if(page>0)add("Move to previous page" to {moveTile(layout.moveToPage(tile.key,page-1,pageRows),tile.key)})
                                     if(page<layout.pageCount-1 || layout.page(page).size>1)
                                         add("Move to next page" to {moveTile(layout.moveToPage(tile.key,page+1,pageRows),tile.key)})
-                                })
+                                }) }
                         }
                         if(layout.tiles.isEmpty()) Text("Swipe up for apps · hold empty space for previews",fontSize=Ui.textMeta,
                             color=Ui.soft,textAlign=TextAlign.Center,modifier=Modifier.align(Alignment.Center).padding(Ui.space6))
@@ -410,11 +649,6 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
                             }
                         }
                     }
-                    Box(Modifier.fillMaxWidth().height(24.dp).testTag("swipe-search")
-                        .onGloballyPositioned{drawerMotion.handle=it.boundsInRoot()}
-                        .clickable(role=Role.Button,onClickLabel="Open apps and search"){drawerMotion.request(true)},contentAlignment=Alignment.Center) {
-                        Text("⌃  Swipe up to search",fontSize=Ui.textMeta,lineHeight=16.sp,color=Ui.faint,maxLines=1)
-                    }
                 }
                 DrawerSurface(drawerMotion) {
                     Column(Modifier.fillMaxSize().padding(horizontal=Ui.space2)
@@ -425,6 +659,16 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
                             .clickable(onClickLabel="Close apps"){drawerMotion.request(false)},contentAlignment=Alignment.Center) {
                             Box(Modifier.width(36.dp).height(4.dp).background(Ui.faint,RoundedCornerShape(2.dp)))
                         }
+                        if (library) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = Ui.space2), verticalAlignment = Alignment.CenterVertically) {
+                                Text("App library",
+                                    Modifier.weight(1f).semantics { heading() }, fontFamily = ObservatoryTitle,
+                                    fontSize = Ui.textPage, fontWeight = TitleWeight, color = Ui.ink)
+                                if (categoryKey == null && query.isBlank()) TextButton(onClick = {
+                                    keyboard?.hide(); showSettings(SettingsPage.CATEGORIES, fromDrawer = true)
+                                }) { Text("Manage categories", fontSize = Ui.textBody) }
+                            }
+                        }
                         OutlinedTextField(query,{query=it.take(200)},singleLine=true,shape=RoundedCornerShape(Ui.radiusCard),
                             textStyle=androidx.compose.ui.text.TextStyle(fontSize=Ui.textLead,fontFamily=ObservatoryBody),
                             placeholder={Text("Search apps & Rhythm",fontSize=Ui.textLead,color=Ui.soft)},
@@ -433,16 +677,44 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
                                 unfocusedContainerColor=Ui.surface.copy(alpha=.86f),focusedBorderColor=Ui.focus,unfocusedBorderColor=Ui.lineStrong,
                                 cursorColor=Ui.mint,focusedTextColor=Ui.ink,unfocusedTextColor=Ui.ink),
                             modifier=Modifier.fillMaxWidth().testTag("search-input").focusRequester(searchFocus).onGloballyPositioned{drawerMotion.field=it})
-                        DrawerToolbar(alphabetical, onLayoutChange = {
-                            alphabetical = it
+                        if (!library) DrawerToolbar(alphabetical, onLayoutChange = {
+                            library = false; alphabetical = it; categories = false; store.categories = false
                             store.alphabeticalDrawer = it
                             drawerScroll.requestScrollToItem(0)
-                        }, onAddPreview = { previews = true })
-                        DrawerResults(results, alphabetical, drawerTitles, drawerScroll, drawerMotion) { tile, modifier ->
-                            DisposableEffect(tile.key){onDispose{dragState.drawerCoordinates.remove(tile.key)}}
-                            LauncherTile(tile,title(tile),appsByKey[tile.key],origin,false,online,
-                                modifier.onGloballyPositioned{dragState.drawerCoordinates[tile.key]=it},
-                                {open(tile)},{edit(tile)},null,null,{}, listRow = alphabetical)
+                        }, onAddPreview = { openPicker() }, categorized = groupedDrawer, onCategories = {
+                            categories = true; store.categories = true; drawerScroll.requestScrollToItem(0)
+                        }, onManage = { keyboard?.hide(); showSettings(SettingsPage.CATEGORIES, fromDrawer = true) })
+                        if (library && query.isBlank()) {
+                            LibraryCategories(groups, appsByKey, ::title, libraryScroll, drawerMotion, dragState,
+                                open = ::open, edit = ::edit, expand = { group ->
+                                    categoryKey = group.key
+                                })
+                        } else {
+                            val listRows = alphabetical && !groupedDrawer
+                            val footer: (@Composable () -> Unit)? = when {
+                                query.isBlank() || origin.isBlank() || !online -> null
+                                searching -> ({ Text("Searching Rhythm…", color = Ui.soft) })
+                                searchFailed -> ({
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Rhythm search unavailable", color = Ui.soft)
+                                        TextButton(onClick = { searchRequest++ }) { Text("Retry") }
+                                    }
+                                })
+                                searchedWords == query.trim() && searchPage.next != null -> ({
+                                    TextButton(onClick = { searchRequest++ }) { Text("More Rhythm results") }
+                                })
+                                searchedWords == query.trim() && results.isEmpty() && commands.isEmpty() ->
+                                    ({ Text("No matches", color = Ui.soft) })
+                                else -> null
+                            }
+                            DrawerResults(results, listRows, drawerTitles, drawerScroll, drawerMotion,
+                                groups, commands, listRows = listRows, footer = footer) { tile, modifier ->
+                                val cell = remember(tile.key) { Any() }
+                                DisposableEffect(cell){onDispose{dragState.drawerCoordinates.remove(cell)}}
+                                LauncherTile(tile,title(tile),appsByKey[tile.key],origin,false,online,
+                                    modifier.onGloballyPositioned{dragState.drawerCoordinates[cell]=tile to it},
+                                    {open(tile)},{edit(tile)},null,null,{}, listRow = listRows, noticeCount = if (indicators && visible) appsByKey[tile.key]?.let { notices[AppInstance(it.component.packageName, it.profile)]?.count } else null)
+                            }
                         }
                     }
                 }
@@ -470,34 +742,29 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
                 }
             }
         }
-        DragOverlay(dragState,::title,apps)
-        if (web != null) {
-            val entering = remember(web) { Animatable(if (still || systemStill) 1f else 0f) }
-            LaunchedEffect(web,still,systemStill) { entering.animateTo(1f,tween(if (still || systemStill) 0 else 500,easing = ObservatoryEase)) }
-            Column(Modifier.testTag("full-household").semantics {
-                isTraversalGroup=true
-                customActions=listOf(CustomAccessibilityAction("Return to Home"){web=null;refresh++;true})
-            }.fillMaxSize().graphicsLayer { alpha = entering.value; translationY = (1f-entering.value)*35.dp.toPx() }.background(Ui.night).safeDrawingPadding()) {
-            if (online && sameOrigin(origin, web!!)) key(web) {
-                RestrictedWeb(origin, web!!, Modifier.weight(1f).fillMaxWidth(), active = visible, accessLost = ::accessLost)
-            }
-            else Column(Modifier.padding(Ui.space6)) {
-                Text("Offline · reconnect to open this view",fontSize=Ui.textLead,lineHeight=22.sp,color=Ui.ink)
-                TextButton(onClick={web=null;refresh++},modifier=Modifier.padding(top=Ui.space2)){Text("Return to Home",fontSize=Ui.textBody)}
-            }
-            }
+        selected?.takeIf { it.kind == TileKind.FOLDER || it.kind == TileKind.STACK }?.let { group ->
+            key(group.key) { HomeGroup(group, layout, appsByKey, availableDashboards, folderEditing, dragState,
+                revise = { next -> save(layout.replace(group, next)); selected = next },
+                place = { next, focusKey ->
+                    selected = null; save(next)
+                    pager.count = layout.pageCount; pager.go(layout.pageOf(focusKey).coerceAtLeast(0))
+                },
+                open = { selected = null; open(it) }, close = { selected = null }) }
         }
+        DragOverlay(dragState,::title,apps)
     }
     fun changeOrigin(next: String) {
         if (switching) return
         val old = origin
-        web = null; accessLost(); status = ""; origin = ""; store.origin = ""
+        ReaderActivity.closeAll(context); accessLost(); status = ""; origin = ""; store.origin = ""
         switching = true; sessionError = ""
         drawerScope.launch {
             try {
-                clearWebSession()
-                if (next.isNotEmpty() && old != next) save(layout.tiles.filter { it.kind != TileKind.APP }.fold(layout) { kept, tile -> kept.removeHome(tile.key) }
-                    .copy(dock = layout.dock.filter { it.kind == TileKind.APP }))
+                clearWebSession(context)
+                if (old != next) {
+                    if (next.isNotEmpty()) { store.forgetHouseholdPins(); committed = store.load() }
+                    CaptureStore(context, old).clear()
+                }
                 store.origin = next; origin = next; refresh++; settings = false
             } catch (e: CancellationException) { throw e }
             catch (_: RuntimeException) {
@@ -505,19 +772,36 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
             } finally { switching = false }
         }
     }
-    val availableDashboards = household?.builtins.orEmpty() + household?.dashboards.orEmpty()
-    if (previews) AlertDialog(onDismissRequest = { previews = false }, title = { Text("Dashboard previews") },
+    if (drawer && library && query.isBlank() && selected == null && !settings && libraryGroup != null) {
+        ExpandedLibraryCategory(libraryGroup, appsByKey, ::title,
+            open = { categoryKey = null; open(it) }, edit = ::edit, close = { categoryKey = null })
+    }
+    if (captureOpen) CaptureForm(origin, client, online, close = { captureOpen = false },
+        saved = { message -> captureOpen = false; status = message })
+    if (previews) {
+      var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+      AlertDialog(onDismissRequest = { previews = false }, title = {
+          Row(horizontalArrangement = Arrangement.spacedBy(Ui.space1)) {
+              Choice("Dashboard previews", !widgetProviders) { widgetProviders = false }
+              Choice("Android widgets", widgetProviders) { widgetProviders = true }
+          }
+      },
         shape = RoundedCornerShape(Ui.radiusCard), containerColor = Ui.surface,
         modifier = Modifier.border(1.dp, Ui.edge, RoundedCornerShape(Ui.radiusCard)),
         text = { Column {
-            Text("Live dashboards on your Home screen", fontSize = Ui.textSmall, color = Ui.soft)
+            OutlinedTextField(filter, { filter = it }, singleLine = true, label = { Text("Search") },
+                modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(Ui.space2))
-            when {
-                origin.isBlank() -> TextButton(onClick = { previews = false; settings = true }) { Text("Connect your household") }
+            val matches = availableDashboards.filter { it.title.contains(filter.trim(), true) }
+            if (widgetProviders) WidgetProviders(filter, ::widgetOptions) { info ->
+                previews = false; picker(info)
+            } else when {
+                origin.isBlank() -> TextButton(onClick = { previews = false; showSettings(SettingsPage.HOUSEHOLD) }) { Text("Connect your household") }
                 household == null -> TextButton(onClick = { refresh++ }) { Text("Reconnect to load dashboards") }
                 availableDashboards.isEmpty() -> Text("No dashboards are available from this household.", fontSize = Ui.textBody, color = Ui.soft)
+                matches.isEmpty() -> Text("No matching dashboards", color = Ui.soft)
                 else -> LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(availableDashboards, key = { it.id }) { board ->
+                    items(matches, key = { it.id }) { board ->
                         val shown = layout.tiles.any { it.target == board.id && it.kind == TileKind.PREVIEW }
                         TextButton(enabled = !shown, onClick = { showPreview(board.id); previews = false; drawerMotion.request(false) },
                             shape = RoundedCornerShape(Ui.radiusControl), contentPadding = PaddingValues(horizontal = Ui.space2, vertical = Ui.space2),
@@ -533,6 +817,7 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
                 }
             }
         } }, confirmButton = { TextButton(onClick = { previews = false }) { Text("Done") } })
+    }
     if (insightOpen && visible && online && client != null) insight?.let { opened ->
         key(client, opened.id) {
             DailyInsightSheet(opened, onSave={ choice, note, until ->
@@ -548,7 +833,7 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
             }, onClose={ insightOpen=false })
         }
     }
-    selected?.let { tile ->
+    selected?.takeUnless { it.kind == TileKind.FOLDER || it.kind == TileKind.STACK }?.let { tile ->
         val pinned=layout.tiles.any { it.key==tile.key }
         ModalBottomSheet(onDismissRequest={selected=null},containerColor=Ui.surface,
             shape=RoundedCornerShape(topStart=SHEET_RADIUS,topEnd=SHEET_RADIUS)) {
@@ -560,13 +845,60 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
                     Column(Modifier.padding(start=Ui.space3).weight(1f)) {
                         Text(title(tile),fontSize=Ui.textSection,fontFamily=ObservatoryTitle,fontWeight=TitleWeight,lineHeight=24.sp,
                             color=Ui.ink,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        Text(if(pinned) "Hold, then drag to move" else "Add this to your Home",
+                        Text(when (tile.kind) { TileKind.FOLDER -> if (tile.members.size == 1) "1 app" else "${tile.members.size} apps"; TileKind.STACK -> "Swipe the preview to switch dashboards"; else -> if (pinned) "Pinned to Home" else "Add this to your Home" },
                             fontSize=Ui.textMeta,color=Ui.soft)
                     }
                 }
                 Spacer(Modifier.height(Ui.space3))
                 HorizontalDivider(color=Ui.divider)
                 Spacer(Modifier.height(Ui.space2))
+                fun revise(next: Tile) { save(layout.replace(tile, next)); selected = next }
+                if (tile.kind == TileKind.WIDGET) {
+                    val info = tile.target.toIntOrNull()?.let(widgetManager::getAppWidgetInfo)
+                    val bounds = info?.let(::widgetOptions)
+                    if (info == null) SheetAction("Reconnect widget", null) { selected = null; openPicker(true, tile.target) }
+                    fun resize(next: Tile) {
+                        val resized = layout.replace(tile, next)
+                        val page = resized.page(resized.pageOf(next.key))
+                        if (packHomeCells(page).any { it.row + it.rows > pageRows }) {
+                            val kept = layout.removeHome(tile.key)
+                            save(kept.placeHome(next, kept.pageCount, 0, newPage = true)); selected = null
+                            pager.go(layout.pageOf(next.key)); status = "Resized widget on its own page"
+                        } else revise(next)
+                    }
+                    bounds?.cols?.filter { it != tile.width }?.forEach { w ->
+                        SheetAction("Resize to $w columns", null) { resize(tile.copy(width = w)) }
+                    }
+                    bounds?.rows?.filter { it != tile.height }?.forEach { h ->
+                        SheetAction("Resize to $h rows", null) { resize(tile.copy(height = h)) }
+                    }
+                }
+                if (tile.kind == TileKind.PREVIEW && pinned && tile.target != BUILTIN_GLUCOSE && (tile.actions || household?.previewActions == true))
+                    SheetAction(if (tile.actions) "Use read-only preview" else "Show declared quick actions", null) {
+                        revise(tile.copy(actions = !tile.actions)); selected = null
+                    }
+                if (tile.kind == TileKind.PREVIEW && pinned) SheetAction("Create dashboard stack", null) {
+                    revise(Tile(TileKind.STACK, java.util.UUID.randomUUID().toString(), members = listOf(tile.target),
+                        actionMembers = if (tile.actions) setOf(tile.target) else emptySet()))
+                }
+                if (tile.kind == TileKind.APP) {
+                    appsByKey[tile.key]?.let { app ->
+                        AppActions(app, indicators, notices[AppInstance(app.component.packageName, app.profile)], { status = it }, { selected = null })
+                        var choosingCategory by remember(tile.key) { mutableStateOf(false) }
+                        PreferenceRow("Drawer category", overrides[tile.target] ?: appCategory(app)) { choosingCategory = !choosingCategory }
+                        if (choosingCategory) CategoryPicker(app, overrides) { group ->
+                            overrides = if (group == null) overrides - tile.target else overrides + (tile.target to group)
+                            store.overrides = overrides; choosingCategory = false
+                        }
+                    }
+                    var choosing by remember(tile.key) { mutableStateOf(false) }
+                    PreferenceRow("Create or add to folder") { choosing = !choosing }
+                    if (choosing) layout.tiles.filter { it != tile && it.kind in listOf(TileKind.APP, TileKind.FOLDER) }.forEach { other ->
+                        PreferenceRow(title(other), if (other.kind == TileKind.FOLDER) "Add to folder" else "Create folder") {
+                            save(layout.group(tile, other, java.util.UUID.randomUUID().toString())); selected = null
+                        }
+                    }
+                }
                 if(!pinned) SheetAction("Add to Home","＋") {addHome(tile);selected=null}
                 if(tile.kind==TileKind.DASHBOARD || tile.kind==TileKind.PREVIEW)
                     SheetAction(if(tile.kind==TileKind.PREVIEW) "Show as icon" else "Show live preview",if(tile.kind==TileKind.PREVIEW) "▦" else "▤") {
@@ -580,43 +912,83 @@ internal fun Launcher(homeSignal: Int, navigation: LauncherNavigation, homeAgain
         }
     }
     if (settings) {
-        var address by remember { mutableStateOf(origin) }
-        var invalid by remember { mutableStateOf(false) }
-        // Grouped as Home, household, then how the launcher looks and moves; every control is the one it was.
-        AlertDialog(onDismissRequest = { settings = false }, title = { Text("Settings") },
-            shape = RoundedCornerShape(Ui.radiusCard), containerColor = Ui.surface,
-            modifier = Modifier.border(1.dp, Ui.edge, RoundedCornerShape(Ui.radiusCard)),
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-            TextButton(onClick={settings=false;editHome=true},modifier=Modifier.testTag("edit-home")){Text("Edit Home",fontSize=Ui.textBody)}
-            Text("Remove buttons only unpin Home items. Apps and dashboards are kept.",fontSize=Ui.textSmall,lineHeight=18.sp,color=Ui.soft,
-                modifier=Modifier.padding(horizontal=Ui.space3))
-            HorizontalDivider(color=Ui.divider,modifier=Modifier.padding(vertical=Ui.space4))
-            SettingsHeading("Your household")
-            Text(ADDRESS_HELP,
-                fontSize=Ui.textSmall,lineHeight=18.sp,color=Ui.soft,modifier=Modifier.padding(horizontal=Ui.space3).padding(bottom=Ui.space2))
-            // The error is seen under the field and heard as the field's own error, once: the visible line is kept out of TalkBack.
-            OutlinedTextField(address, { address = it; invalid = false }, label = { Text(ADDRESS_LABEL) },
-                placeholder = { Text(ADDRESS_EXAMPLE, color = Ui.faint) }, isError = invalid,
-                supportingText = if (invalid) {{ Text(ADDRESS_ERROR, modifier = Modifier.clearAndSetSemantics {}) }} else null,
-                shape = RoundedCornerShape(Ui.radiusControl), modifier = Modifier.fillMaxWidth().semantics { if (invalid) error(ADDRESS_ERROR) })
-            // Said before Save, while the entry is an address that differs from the saved one.
-            addressChangeNotice(address, origin, layout)?.let { notice ->
-                Text(notice, fontSize=Ui.textSmall, lineHeight=18.sp, color=Ui.ink,
-                    modifier=Modifier.padding(horizontal=Ui.space3).padding(top=Ui.space2).testTag("address-change-notice")
-                        .semantics { liveRegion = LiveRegionMode.Polite })
+        var address by androidx.compose.runtime.saveable.rememberSaveable(origin) { mutableStateOf(origin) }
+        var invalid by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        fun backToParent() {
+            when {
+                settingsFromDrawer || settingsPage == SettingsPage.ROOT -> settings = false
+                else -> settingsPage = SettingsPage.ROOT
             }
-            if (origin.isNotEmpty()) TextButton(onClick = { settings = false; web = origin }) { Text("Open household sign-in",fontSize=Ui.textBody) }
-            if (sessionError.isNotEmpty()) Text(sessionError,fontSize=Ui.textSmall,color=Ui.alert,modifier=Modifier.padding(horizontal=Ui.space3))
-            TextButton(enabled = !switching, onClick = { changeOrigin("") }) { Text("Disconnect and clear web session",fontSize=Ui.textBody) }
-            HorizontalDivider(color=Ui.divider,modifier=Modifier.padding(vertical=Ui.space3))
-            TextButton(onClick = { still = !still; store.still = still }) { Text(if (still) "Motion: reduced" else "Motion: gentle",fontSize=Ui.textBody) }
-            IconStyleChoice(iconStyle) { iconStyle = it; store.iconStyle = it }
-        } }, confirmButton = { TextButton(enabled = !switching, onClick = {
-            val clean = householdOrigin(address)
-            if (clean == null) invalid = true
-            else if (clean != origin) changeOrigin(clean)
-            else { refresh++; settings = false }
-        }) { Text(addressSaveLabel(address, origin)) } })
+        }
+        SettingsScreen(settingsPage.title, ::backToParent, root = settingsPage == SettingsPage.ROOT) {
+            when (settingsPage) {
+                SettingsPage.ROOT -> {
+                    PreferenceGroup("Personalize") {
+                        PreferenceRow("Appearance", iconStyle.label) { settingsPage = SettingsPage.APPEARANCE }
+                        PreferenceRow("Drawer categories", if (categories) "On" else "Off") { settingsPage = SettingsPage.CATEGORIES }
+                        PreferenceRow("Home gestures", store.doubleTap) { settingsPage = SettingsPage.GESTURES }
+                    }
+                    PreferenceGroup("Home layout") {
+                        PreferenceRow("Edit Home", modifier = Modifier.testTag("edit-home")) { settings = false; editHome = true }
+                        PreferenceRow("Home profiles", store.activeProfile) { settingsPage = SettingsPage.PROFILES }
+                        PreferenceRow("Add Android widget") { settings = false; openPicker(true) }
+                        PreferenceRow("Layout backup") { settingsPage = SettingsPage.BACKUP }
+                    }
+                    PreferenceGroup("Household & activity") {
+                        PreferenceRow("Household connection", if (origin.isBlank()) "Not connected" else "Configured") { settingsPage = SettingsPage.HOUSEHOLD }
+                        PreferenceRow("Notifications", if (indicators) "On" else "Off") { settingsPage = SettingsPage.NOTICES }
+                        PreferenceRow("Quick capture") { settings = false; captureOpen = true }
+                        PreferenceRow("Add Quick capture to Quick Settings") { requestCaptureTile(context) }
+                    }
+                }
+                SettingsPage.APPEARANCE -> {
+                    PreferenceGroup("") { IconStyleChoice(iconStyle) { iconStyle = it; store.iconStyle = it } }
+                    PreferenceGroup("Animation") { PreferenceToggle("Reduce motion", still) { still = it; store.still = it } }
+                }
+                SettingsPage.NOTICES -> NotificationSettings(store, preferenceRevision, ::reloadPreferences)
+                SettingsPage.CATEGORIES -> CategorySettings(apps, categories, overrides,
+                    setEnabled = { enabled -> categories = enabled; store.categories = enabled },
+                    setOverrides = { next -> overrides = next; store.overrides = next }, fromLibrary = settingsFromDrawer && library)
+                SettingsPage.PROFILES, SettingsPage.BACKUP -> key(store.activeProfile) {
+                    HomeSettings(store, layout, apps, settingsPage, ::reloadPreferences)
+                }
+                SettingsPage.GESTURES -> PreferenceGroup("Double-tap empty Home") {
+                    gestureChoices.forEach { option ->
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) {
+                            store.doubleTap = option; reloadPreferences()
+                        }.heightIn(min = Ui.target).padding(horizontal = Ui.space4).semantics { this.selected = option == store.doubleTap },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(option, Modifier.weight(1f))
+                            if (option == store.doubleTap) Text("✓", color = Ui.mint, modifier = Modifier.clearAndSetSemantics {})
+                        }
+                    }
+                }
+                SettingsPage.HOUSEHOLD -> {
+                    Text(ADDRESS_HELP,
+                        fontSize=Ui.textSmall,lineHeight=18.sp,color=Ui.soft,modifier=Modifier.padding(horizontal=Ui.space3).padding(bottom=Ui.space2))
+                    // The error is seen under the field and heard as the field's own error, once: the visible line is kept out of TalkBack.
+                    OutlinedTextField(address, { address = it; invalid = false }, label = { Text(ADDRESS_LABEL) },
+                        placeholder = { Text(ADDRESS_EXAMPLE, color = Ui.faint) }, isError = invalid,
+                        supportingText = if (invalid) {{ Text(ADDRESS_ERROR, modifier = Modifier.clearAndSetSemantics {}) }} else null,
+                        shape = RoundedCornerShape(Ui.radiusControl), modifier = Modifier.fillMaxWidth().semantics { if (invalid) error(ADDRESS_ERROR) })
+                    // Said before Save, while the entry is an address that differs from the saved one.
+                    addressChangeNotice(address, origin, layout)?.let { notice ->
+                        Text(notice, fontSize=Ui.textSmall, lineHeight=18.sp, color=Ui.ink,
+                            modifier=Modifier.padding(horizontal=Ui.space3).padding(top=Ui.space2).testTag("address-change-notice")
+                                .semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    if (origin.isNotEmpty()) TextButton(onClick = { settings = false; openReader(origin, "Household sign-in") }) { Text("Open household sign-in",fontSize=Ui.textBody) }
+                    if (sessionError.isNotEmpty()) Text(sessionError,fontSize=Ui.textSmall,color=Ui.alert,modifier=Modifier.padding(horizontal=Ui.space3))
+                    TextButton(enabled = !switching, onClick = { changeOrigin("") }) { Text("Disconnect and clear web session",fontSize=Ui.textBody) }
+                    Button(enabled = !switching, onClick = {
+                        val clean = householdOrigin(address)
+                        if (clean == null) invalid = true
+                        else if (clean != origin) changeOrigin(clean)
+                        else { refresh++; settings = false }
+                    }) { Text(addressSaveLabel(address, origin)) }
+                }
+            }
+        }
     }
 }
 
@@ -680,11 +1052,11 @@ private fun RhythmGlyph(modifier: Modifier) {
     Box(Modifier.fillMaxWidth().height(reveal.value).clipToBounds()){if(expanded || reveal.value>0.dp)content()}
 }
 
-@Composable private fun DrawerKeyboardEffects(state:DrawerController,search:FocusRequester,scroll:LazyGridState,
+@Composable private fun DrawerKeyboardEffects(state:DrawerController,focusOnOpen:Boolean,search:FocusRequester,scroll:LazyGridState,
     show:()->Unit,hide:()->Unit,closed:()->Unit) {
     val showNow by rememberUpdatedState(show);val hideNow by rememberUpdatedState(hide);val closeNow by rememberUpdatedState(closed)
     LaunchedEffect(state.settledOpen) {
-        if(state.settledOpen){withFrameNanos{};if(state.settledOpen){search.requestFocus();showNow()}}
+        if(state.settledOpen && focusOnOpen){withFrameNanos{};if(state.settledOpen){search.requestFocus();showNow()}}
         else hideNow()
     }
     LaunchedEffect(state.fullyClosed){if(state.fullyClosed){closeNow();scroll.scrollToItem(0)}}

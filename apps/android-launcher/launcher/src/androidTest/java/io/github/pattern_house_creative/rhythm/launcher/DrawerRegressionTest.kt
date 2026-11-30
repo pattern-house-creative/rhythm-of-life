@@ -74,6 +74,8 @@ class DrawerRegressionTest {
             rule.activityRule.scenario.recreate()
             open()
             az.assertIsSelected()
+            // Installed apps are loaded in the background again after Activity recreation.
+            rule.waitUntil(15000) { rail.isDisplayed() }
             rail.assertIsDisplayed()
             rule.onNodeWithContentDescription("Close apps").assertDoesNotExist()
         } finally {

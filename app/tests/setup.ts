@@ -29,6 +29,7 @@ import { resetEngine } from "../server/engine";
 import { resetSettings } from "../server/config";
 import { setInstance, demoInstance } from "../src/instance";
 beforeEach(() => {
+  history.replaceState(null, "", "/");
   // A machine running the tests may have an engine configured. Tests never select one unless
   // they ask for it (tests/engine.ts): no settings file, no token, no engine URL.
   for (const key of Object.keys(process.env))

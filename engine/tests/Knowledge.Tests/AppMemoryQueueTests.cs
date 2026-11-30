@@ -109,7 +109,8 @@ public sealed class AppMemoryQueueTests
         var enums = schema["oneOf"]!.AsArray().Last()!["properties"]!["code"]!["enum"]!.AsArray().Select(c => (string)c!).ToArray();
         var engine = Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", ".."]);
         // What only an AI client's tools answer, which no op of the app's reaches: a citation's (MemoryCitations), and a share's with its setting off.
-        string[] toolsOnly = ["source_unavailable", "unknown_document", "off", "work_summary_required"];
+        // And the work layer's (102): evidence refuses an AI client's change of state, and pinned a branch a claim names.
+        string[] toolsOnly = ["source_unavailable", "unknown_document", "off", "work_summary_required", "evidence", "pinned"];
         var hints = Directory.GetFiles(Path.Combine(engine, "migrations"), "*.sql")
             .SelectMany(f => Regex.Matches(File.ReadAllText(f), "HINT='([a-z_]+:?)'").Select(m => m.Groups[1].Value)).Except(toolsOnly).ToHashSet();
         Assert.Contains("needs_person", hints);

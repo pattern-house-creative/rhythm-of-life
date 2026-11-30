@@ -21,7 +21,7 @@ namespace Knowledge.Adapters.Drive;
 //   CitedSource:    a native memory citing a document reads the file's metadata now, never its contents (Check, SB-P4-10).
 // The app opens a Drive star in Google's own viewer, where Google checks the viewer's own access.
 public sealed partial class DriveAdapter(HttpMessageHandler? handler = null) : IDocumentSource, ISearchableSource, IDashboardWriter, IAdapterConnect,
-    ICitedSource
+    ICitedSource, IConnectionCheck
 {
     public const string AdapterName = "drive", Provider = "drive";
     const string FolderMime = "application/vnd.google-apps.folder", Office = "application/vnd.openxmlformats-officedocument.";
@@ -52,6 +52,17 @@ public sealed partial class DriveAdapter(HttpMessageHandler? handler = null) : I
         google = new(settings, AdapterHttp.Client(handler, TimeSpan.FromSeconds(30)));
     }
     GoogleApi Google => google ?? throw new InvalidOperationException("The drive adapter is not configured");
+
+    // ---- ConnectionCheck (Sources & settings, Connections) -------------------------------------------------------------
+    public string Account => account;
+    // Whether the read grant still gives an access token: no file is listed or read, so the answer says whether Rhythm can
+    // reach the account now, whatever the age of what it last listed.
+    public async Task<ConnectionCheck?> CheckConnection(CancellationToken ct)
+    {
+        if (await Google.AccessToken(GoogleApi.ReadGrant, ct) is not null) return new("ok");
+        return Google.Outage(GoogleApi.ReadGrant) ? new("unreachable", "Google did not answer the sign-in check.")
+            : new("unauthorized", "The Drive sign-in is missing, expired or revoked: run ./rhythm connect drive again.");
+    }
 
     ResourceKey Key(string id) => new(owner, Provider, account, id);
     string Scope => owner == RhythmConfig.Household ? "shared" : "private";

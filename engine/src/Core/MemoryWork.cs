@@ -111,7 +111,7 @@ public sealed record MemoryWorkPage(int Total, IReadOnlyDictionary<string, int> 
 // summary a finishing change took; and the due date a new item was saved with. Claimed: the claim claim_work made or
 // renewed, with its id; Released: the claim release_work ended; ClaimEnded: a finishing change ended the item's claim.
 public sealed record MemoryWorkWritten(MemoryWrite Write, MemoryWorkProps Work, MemoryWorkProps? Before = null, string? Summary = null, MemoryDue? Due = null,
-    MemoryWorkClaimed? Claimed = null, MemoryWorkClaim? Released = null, bool ClaimEnded = false);
+    MemoryWorkClaimed? Claimed = null, MemoryWorkClaim? Released = null, bool ClaimEnded = false, string? Lane = null);
 
 public static class MemoryWork
 {
@@ -305,6 +305,30 @@ public sealed partial class MemoryStore
         return WorkFrom(await Linked(principal, write, true, call, ct), answer);
     }
 
+    // A new work item saved inside the caller's own transaction (dispatch_handoff op file, migration 117): written as
+    // CreateWork writes one, with no due date, on `c`, so the decision that files it and the ticket commit or roll back
+    // together and a refusal after the save leaves no ticket behind. Its check for copies does not run (the filing named
+    // its close tickets before it was saved), nor its links on save, which need the write committed: the caller runs
+    // Inference once it has. Answers the new memory's id and revision and whether the screening held it.
+    internal async Task<(Guid Id, int Revision, bool Held)> CreateWorkIn(NpgsqlConnection c, Guid principal, MemoryDraft draft, string type, int? priority,
+        MemoryCall call, CancellationToken ct)
+    {
+        var work = Props(type, null, priority);
+        if (MemoryInput.Project(draft.Project) is null)
+            throw new MemoryRefused("invalid", "A work item belongs to a project: name its project, a slug from list_projects or a new one. Nothing was saved");
+        var (memory, _) = Drafted(draft);
+        string json;
+        await using (var cmd = Database.Command(c, null, "SELECT remember_memory_work(@principal,@memory::jsonb,@work::jsonb,NULL,NULL,@channel,@client,@key)::text",
+            ("principal", principal), ("memory", memory.ToJsonString()), ("work", work.ToJsonString()), ("channel", call.Channel),
+            ("client", AdminAudit.Client(call.Client)), ("key", call.Key)))
+            try { json = (string)(await cmd.ExecuteScalarAsync(ct))!; }
+            catch (PostgresException e) when (Refusal(e) is { } refused) { throw refused; }
+        using var doc = JsonDocument.Parse(json);
+        var id = doc.RootElement.GetProperty("id").GetGuid();
+        await using var held = Database.Command(c, null, "SELECT hold IS NOT NULL FROM memories WHERE id=@id", ("id", id));
+        return (id, doc.RootElement.GetProperty("revision").GetInt32(), await held.ExecuteScalarAsync(ct) is true);
+    }
+
     // A memory that is here already becomes a work item (079's set_memory_work), by whoever may change it, as a change of
     // it: it must be in a project, and no personal task, decision or standing instruction. Expected: the revision the
     // caller read. No idempotency key: a repeat with the same properties answers unchanged.
@@ -351,13 +375,31 @@ public sealed partial class MemoryStore
     // claim_work (081's claim_memory_work): the caller claims an open work item, or with `claim` renews the live claim that
     // id names. Label: who holds it, for people to read, such as "<session title> - <agent>"; left out, the client's name.
     // The answer's Claimed holds the claim id, the caller's to keep. No idempotency key: a repeat with the id renews.
-    public async Task<MemoryWorkWritten> ClaimWork(Guid principal, Guid memory, Guid? claim, string? label, int? expected, MemoryCall call, CancellationToken ct)
+    // Branch (the work layer, migration 102): the ticket joins that branch's open lane in its project, or opens it, in the
+    // same transaction, so a lane that refuses it (another open lane holds it, or a pin) takes the claim back too.
+    public async Task<MemoryWorkWritten> ClaimWork(Guid principal, Guid memory, Guid? claim, string? label, int? expected, MemoryCall call, CancellationToken ct,
+        string? branch = null)
     {
         if (call.Key is not null) throw new MemoryRefused("invalid", "A claim takes no idempotency key: claiming again with its claim_id renews it");
-        var (write, answer) = await WriteAnswer("SELECT claim_memory_work(@principal,@id,@claim,@label,@expected,@channel,@client)::text", principal, call, [], ct,
+        if (branch is not null && (branch.Trim().Length is 0 or > 200 || branch.Trim().Any(char.IsWhiteSpace)))
+            throw new MemoryRefused("invalid", "A branch is 1 to 200 characters with no spaces: nothing was claimed");
+        // A dispatched claim (docs/dev/dispatch.md, The claim) names its branch, and a worker's name short enough for the
+        // label's limit: refused here in words that say what to change; the database checks the rest.
+        if (label?.Trim() is { } dispatched && dispatched.StartsWith("T3 dispatch/", StringComparison.Ordinal))
+        {
+            if (branch is null) throw new MemoryRefused("invalid", "A dispatched claim names its branch: nothing was claimed");
+            if (dispatched.Length > MemoryWork.LabelMax && System.Text.RegularExpressions.Regex.Match(dispatched, "^T3 dispatch/[0-9a-f-]{36}/([^/]+) - [a-z][a-z0-9-]{0,39}$")
+                is { Success: true } m && m.Groups[1].Value.Length > 28)
+                throw new MemoryRefused("invalid", $"Shorten the worker's name in the label to at most 28 characters (it has {m.Groups[1].Value.Length}): \"T3 dispatch/<approval>/<you> - <target>\"");
+        }
+        var (write, answer) = await WriteAnswer("""
+            WITH c AS (SELECT claim_memory_work(@principal,@id,@claim,@label,@expected,@channel,@client) AS j),
+              l AS (SELECT CASE WHEN @branch::text IS NOT NULL THEN work_lane_join(@principal,@id,@branch::text,NULL) END AS lane FROM c)
+            SELECT (c.j||CASE WHEN l.lane IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('lane',@branch::text) END)::text FROM c CROSS JOIN l
+            """, principal, call, [], ct,
             ("id", NpgsqlDbType.Uuid, memory), ("claim", NpgsqlDbType.Uuid, claim), ("label", NpgsqlDbType.Text, label is null ? null : Label(label)),
-            ("expected", NpgsqlDbType.Integer, expected));
-        return WorkFrom(write, answer);
+            ("expected", NpgsqlDbType.Integer, expected), ("branch", NpgsqlDbType.Text, branch?.Trim()));
+        return WorkFrom(write, answer) with { Lane = answer.TryGetProperty("lane", out var lane) && lane.ValueKind == JsonValueKind.String ? lane.GetString() : null };
     }
 
     // release_work (081's release_memory_work): the live claim on the item ends. Through an AI client only with its id; through

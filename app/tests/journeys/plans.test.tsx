@@ -9,6 +9,7 @@ import {
   eventually,
   inSandbox,
   journey,
+  leave,
   memories,
   memoriesView,
   rowWith,
@@ -165,7 +166,7 @@ journey("the brief's lists, in the Memories view", () => {
           }),
         ).toHaveAttribute("aria-pressed", "true"),
       );
-      view.unmount();
+      leave(view);
     }
   });
 

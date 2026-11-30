@@ -4,11 +4,13 @@ import {
   cleanDashboard,
   cleanDashboardData,
   cleanSummaries,
+  dashboardIdOf,
   dashboardStarId,
   isDashboardId,
   isDashboardStar,
   listedMax,
   listedSummaries,
+  markLeadsTo,
   withDashboards,
 } from "../src/dashboards";
 import {
@@ -256,4 +258,26 @@ it("gives a page no peer connection, which would reach the network past its poli
     "object",
   ]);
   window.close();
+});
+
+// A page's mark (rhythm.openStar) that names a saved dashboard leads to that
+// dashboard itself, whether or not its star is on the map; any other star only
+// to its place on the map. Agent Team's Approve opens the Projects board so.
+it("leads a page's mark to a saved dashboard itself, on the map or not", () => {
+  const board = dashboardStarId(id);
+  expect(dashboardIdOf(board)).toBe(id);
+  expect(dashboardIdOf(`memory:${id}`)).toBeNull();
+  const never = () => false,
+    always = () => true;
+  // Not on the map at all (a dashboard that names stars joins the sky only
+  // beside one of them): it still opens.
+  expect(markLeadsTo(board, (d) => d === id, never)).toEqual({ dashboard: id });
+  // A dashboard this session does not list opens nothing, even with a star of
+  // that id on the map.
+  expect(markLeadsTo(board, never, always)).toBeNull();
+  // Any other star: selected where it is on the map, nothing when it is not.
+  expect(markLeadsTo("memory:abc", always, (s) => s === "memory:abc")).toEqual({
+    star: "memory:abc",
+  });
+  expect(markLeadsTo("memory:abc", always, never)).toBeNull();
 });

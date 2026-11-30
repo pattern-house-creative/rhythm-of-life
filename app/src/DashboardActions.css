@@ -1,0 +1,85 @@
+.dashboard-icon {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--ui-target);
+  height: var(--ui-target);
+  padding: 0;
+  color: var(--ui-soft);
+  border-radius: var(--ui-radius-control);
+}
+.dashboard-icon:hover,
+.dashboard-icon[aria-expanded="true"] {
+  color: var(--ui-ink);
+  background: var(--ui-raised);
+}
+.dashboard-icon:focus-visible,
+.dashboard-settings-menu :is(button, summary):focus-visible {
+  outline: 2px solid var(--ui-mint);
+  outline-offset: -2px;
+}
+.dashboard-icon.edits-on {
+  color: var(--ui-mint);
+}
+.dashboard-icon.edits-on::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-mint);
+}
+.reader-bar:has(.reader-actions),
+.dashboard-top {
+  position: relative;
+}
+.dashboard-settings {
+  flex: none;
+}
+:is(.reader-bar, .dashboard-top):has(.dashboard-settings-menu) {
+  z-index: 4;
+}
+.dashboard-settings-menu {
+  position: absolute;
+  top: 100%;
+  right: var(--menu-inset, 0px);
+  width: min(17rem, calc(100% - 2 * var(--menu-inset, 0px)));
+  max-height: min(50dvh, 24rem);
+  padding: var(--ui-space-1);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-panel);
+  box-shadow: 0 8px 24px #0005;
+  font: 400 var(--ui-text-small)/1.4 var(--ui-font);
+  text-align: start;
+}
+.dashboard-settings-menu > :is(button, .dashboard-home) {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  width: 100%;
+  min-height: var(--ui-target);
+  padding-inline: var(--ui-space-3);
+  border-radius: var(--ui-radius-control);
+}
+.dashboard-settings-menu > button:hover {
+  background: var(--ui-raised);
+}
+.dashboard-settings-menu > :is(button, .dashboard-home) svg {
+  flex: none;
+  color: var(--ui-mint);
+}
+.detail-dashboard .detail-top {
+  --menu-inset: var(--ui-space-3);
+}
+@media (max-width: 760px) {
+  .explorer.dashboard-open .reader-bar {
+    --menu-inset: 16px;
+  }
+}

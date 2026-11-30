@@ -1,5 +1,5 @@
 # rhythm.ps1: the ./rhythm commands for PowerShell, with nothing but Docker (cli/README.md):
-#   .\rhythm.ps1 init | up | down | logs | backup | snapshots | restore <snapshot> | upgrade [<tag>] [--pull]
+#   .\rhythm.ps1 init | up | down | logs | backup | snapshots | restore <snapshot> | upgrade [<tag>] [--pull] | connector install <folder>
 #   .\rhythm.ps1 <anything else>   runs inside the engine image: connect, disconnect, doctor, token, check-config, ...
 # init records COMPOSE_PROJECT_NAME and RHYTHM_VERSION in deploy/compose/.env, so later commands act on this install's own
 # project; they and the other .env names can still be overridden from the environment.
@@ -192,6 +192,37 @@ switch ($command) {
         pins
     }
     { $_ -in 'connect', 'disconnect' } { engine-cli $command @rest; if ($rest.Count -gt 0) { apply } }
+    # An installed connector provider (docs/dev/connectors.md): its manifest checked, its host token made once, its own
+    # compose project started on this install's internal network, then registered once its descriptor is checked. The
+    # engine is not rebuilt or restarted. Running it again with a new version in connector.json upgrades it in place.
+    'connector' {
+        if ($rest.Count -ge 1 -and $rest[0] -in 'install', 'upgrade') {
+            if ($rest.Count -ne 2 -or -not (Test-Path (Join-Path $rest[1] 'connector.json'))) { throw 'Usage: .\rhythm.ps1 connector install <folder holding connector.json>' }
+            $folder = (Resolve-Path $rest[1]).Path
+            # The manifest's members, each against the pattern `connector manifest` checks in the engine image (a function
+            # here cannot hand docker its standard input); the descriptor is checked in full when it registers.
+            $m = Get-Content (Join-Path $folder 'connector.json') -Raw | ConvertFrom-Json
+            $manifest = @{ id = "$($m.id)"; version = "$($m.version)"; service = "$($m.service)"; port = "$($m.port)"; compose = "$($m.compose)" }
+            if ($manifest.id -cnotmatch '^[a-z][a-z0-9-]{1,30}$' -or $manifest.version -cnotmatch '^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}(-[0-9A-Za-z.-]{1,40})?$' `
+                -or $manifest.service -cnotmatch '^[a-z][a-z0-9-]{1,62}$' -or $manifest.port -notmatch '^[0-9]{1,5}$' `
+                -or $manifest.compose -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$') { throw 'connector.json: id, version, service, port or compose is not valid (contracts/connectors/README.md)' }
+            if (-not (Test-Path (Join-Path $folder $manifest.compose))) { throw "connector.json names no compose file in $folder" }
+            engine-cli connector token $manifest.id
+            $p = project; if (-not $p) { $p = 'rhythm' }
+            $saved = @($env:RHYTHM_CONNECTOR_HOST_TOKEN_FILE, $env:CONNECTOR_VERSION, $env:RHYTHM_INTERNAL_NETWORK, $env:RHYTHM_EGRESS_NETWORK)
+            try {
+                $env:RHYTHM_CONNECTOR_HOST_TOKEN_FILE = Join-Path $deploy "secrets/adapters/connector-$($manifest.id)_host_token"
+                $env:CONNECTOR_VERSION = $manifest.version
+                $env:RHYTHM_INTERNAL_NETWORK = "${p}_internal"
+                $env:RHYTHM_EGRESS_NETWORK = "${p}_egress"
+                docker compose -p "rhythm-connector-$($manifest.id)" -f (Join-Path $folder $manifest.compose) up -d --build --wait
+                if ($LASTEXITCODE -ne 0) { throw "starting the provider failed ($LASTEXITCODE)" }
+            }
+            finally { $env:RHYTHM_CONNECTOR_HOST_TOKEN_FILE, $env:CONNECTOR_VERSION, $env:RHYTHM_INTERNAL_NETWORK, $env:RHYTHM_EGRESS_NETWORK = $saved }
+            engine-cli connector register $manifest.id --service $manifest.service --port $manifest.port --version $manifest.version
+        }
+        else { compose --profile cli run --rm cli connector @rest; exit $LASTEXITCODE }
+    }
     { $_ -in 'help', '-h', '--help' } { Get-Content $PSCommandPath -TotalCount 3 | Select-Object -Skip 1 | ForEach-Object { $_ -replace '^# ?', '' }; engine-cli help }
     default { compose --profile cli run --rm cli $command @rest; exit $LASTEXITCODE }
 }

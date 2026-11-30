@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import App from "../src/App";
@@ -101,14 +101,45 @@ it("opens a dashboard entry through the existing full-screen sandbox", async () 
   const frame = await screen.findByTitle("Sample training week dashboard");
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms");
   expect(frame.closest(".full-screen")).toHaveClass("native-reader");
+  // Reading, nothing but the page and its freshness line: the gear sits at the top, above the page,
+  // and unfolds the switch in place.
+  expect(screen.queryByRole("switch", { name: "Allow edits" })).toBeNull();
+  const edit = screen.getByRole("button", { name: "Dashboard settings" });
+  expect(edit.closest(".dashboard-top")).not.toBeNull();
+  expect(
+    edit.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  const user = userEvent.setup();
+  await user.click(edit);
   const allow = screen.getByRole("switch", { name: "Allow edits" });
   expect(allow).toHaveAccessibleDescription(/training log/i);
   expect(allow).toHaveAttribute("aria-checked", "false");
-  const user = userEvent.setup();
   await user.click(allow);
   await waitFor(() => expect(allow).toHaveAttribute("aria-checked", "true"));
-  await user.click(allow);
-  await waitFor(() => expect(allow).toHaveAttribute("aria-checked", "false"));
+  const hidden = vi.spyOn(document, "hidden", "get");
+  try {
+    for (let pass = 0; pass < 2; pass++) {
+      hidden.mockReturnValue(true);
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(document.documentElement).toHaveClass("privacy-curtain");
+      expect(frame.isConnected).toBe(true);
+      expect(document.querySelector("main.boot")).toBeNull();
+      hidden.mockReturnValue(false);
+      await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+      await waitFor(() => expect(document.documentElement).not.toHaveClass("privacy-curtain"));
+      expect(screen.getByTitle("Sample training week dashboard")).toBe(frame);
+      expect(allow).toHaveAttribute("aria-checked", "true");
+    }
+  } finally { hidden.mockRestore(); }
+  // Folded away again, the button still says edits are on.
+  await user.click(edit);
+  expect(
+    screen.getByRole("button", { name: "Dashboard settings, edits on" }),
+  ).toHaveClass("edits-on");
+  await user.click(edit);
+  const reopened = screen.getByRole("switch", { name: "Allow edits" });
+  await user.click(reopened);
+  await waitFor(() => expect(reopened).toHaveAttribute("aria-checked", "false"));
   expect(
     screen.queryByRole("button", { name: "Exit full screen" }),
   ).not.toBeInTheDocument();

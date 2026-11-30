@@ -869,6 +869,66 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     ).toBeInTheDocument();
   });
 
+  // One way to trash a ticket (docs/dev/agent-team.md): a queue's row doesn't say it is a ticket, so the engine refuses a
+  // ticket something still works on in words that point to Delete, and the row stays for the person to open.
+  it("says in Rhythm's words why a ticket something works on isn't forgotten or marked wrong from a queue", async () => {
+    at(size);
+    const earlierChecked = (n: number): Contradiction => {
+      const k = conflict(n);
+      return { ...k, memory: k.conflict, conflict: k.memory };
+    };
+    const fake = fakeQueues({
+      copies: [copy(1)],
+      conflicts: [earlierChecked(10)],
+    });
+    const region = await opened(fake.client);
+    await section(region, /^Copies/);
+    const copies = await within(region).findByRole("list", {
+      name: "Possible copies",
+    });
+    const copyRow = (
+      await within(copies).findByText("DEMO: copy 1 of the Wendle rota.")
+    ).closest("li") as HTMLElement;
+    const forgetWords =
+      "This ticket has work going on: open it and choose Forget…, which deletes it as Projects does and ends that work first";
+    fake.refuseNext("forget", "refused", forgetWords);
+    await userEvent.click(
+      within(copyRow).getByRole("button", { name: /Forget this one/ }),
+    );
+    await userEvent.click(
+      within(copyRow).getByRole("button", { name: "Forget it" }),
+    );
+    expect(await within(region).findByText(forgetWords)).toBeInTheDocument();
+    expect(fake.asked("forget")).toHaveLength(1);
+    expect(
+      await within(copies).findByText("DEMO: copy 1 of the Wendle rota."),
+    ).toBeInTheDocument();
+
+    await section(region, /^Conflicts/);
+    const pairs = await within(region).findByRole("list", {
+      name: "Possible contradictions",
+    });
+    const pairRow = (
+      await within(pairs).findByText("DEMO: the bins go out on Tuesdays, 10.")
+    ).closest("li") as HTMLElement;
+    const wrongWords =
+      "This ticket has work going on: Delete it, or set it Cancelled, from its own view or on Projects, which ends that work first. Then mark it wrong if it still is";
+    fake.refuseNext("status", "refused", wrongWords);
+    await userEvent.click(
+      within(
+        within(pairRow).getByRole("group", { name: "The earlier memory" }),
+      ).getByRole("button", { name: /This one stands/ }),
+    );
+    await userEvent.click(
+      within(pairRow).getByRole("button", { name: "Mark the other wrong" }),
+    );
+    expect(await within(region).findByText(wrongWords)).toBeInTheDocument();
+    expect(fake.asked("status")).toHaveLength(1);
+    expect(
+      await within(pairs).findByText("DEMO: the bins go out on Tuesdays, 10."),
+    ).toBeInTheDocument();
+  });
+
   it("takes a question back with Escape before it closes the view", async () => {
     at(size);
     const fake = fakeQueues({ conflicts: [conflict(10)] });

@@ -4,7 +4,7 @@ import type { RegisterSWOptions } from "virtual:pwa-register";
 // new version over as soon as it's found: on opening, on coming back into
 // view, and hourly, so a screen left open updates too. The open copy still
 // runs the old code, so it reloads at a quiet moment: at once if nothing was
-// touched since it opened or it's out of view, otherwise after a minute with
+// touched since it opened, otherwise after a visible minute with
 // no tap or key and no text field or embedded frame (a dashboard being
 // edited) focused, or after a quarter of an hour with no tap or key at all.
 // A part the old copy hadn't loaded yet is gone once a new version is
@@ -29,6 +29,7 @@ export function keepUpToDate(register: Register, win: Window = window) {
   let lastInput = openedAt;
   let touched = false;
   let ready = false;
+  let hidden = doc.visibilityState === "hidden";
   let urgentUntil = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -49,11 +50,18 @@ export function keepUpToDate(register: Register, win: Window = window) {
     clearTimeout(timer);
     if (!ready) return;
     const now = Date.now();
+    // The next visibility event resumes a pending update. Time in another app
+    // cannot make a form or dashboard someone just used idle enough to reload.
+    if (doc.visibilityState === "hidden" && (touched || doc.documentElement?.hasAttribute("data-picking-file"))) return;
+    // A tab waiting for T3's single-use return must finish it on the current build.
+    if (doc.documentElement?.hasAttribute("data-t3-return")) {
+      timer = setTimeout(settle, recheckMs);
+      return;
+    }
     const idle = now - lastInput;
     if (
       now < urgentUntil ||
-      (doc.visibilityState === "hidden" &&
-        !doc.documentElement?.hasAttribute("data-picking-file")) ||
+      doc.visibilityState === "hidden" ||
       (!touched && now - openedAt < openingMs) ||
       (idle >= quietMs && (!focused() || idle >= focusGraceMs))
     ) {
@@ -74,6 +82,8 @@ export function keepUpToDate(register: Register, win: Window = window) {
     );
   }
   doc.addEventListener("visibilitychange", () => {
+    if (hidden && doc.visibilityState === "visible" && touched) lastInput = Date.now();
+    hidden = doc.visibilityState === "hidden";
     if (
       doc.visibilityState === "visible" &&
       Date.now() - lastCheck >= checkGapMs

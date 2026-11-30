@@ -10,7 +10,7 @@ namespace Knowledge.Cli;
 public static class TokenCommand
 {
     public const string TokenUsage =
-        "token create <name> [--person <id>] [--out <file>] [--role harness|ingest] [--plugin <name>] [--expires-at <UTC timestamp>] | token list | token revoke <name> | token revoke --all";
+        "token create <name> [--person <id>] [--out <file>] [--role harness|ingest|reader|work-hook] [--plugin <name>] [--project <shared collection UUID> | --read-as <harness name>] [--expires-at <UTC timestamp>] | token list | token revoke <name> | token revoke --all";
     public const string PersonUsage = "person list | person suspend <id> | person unsuspend <id> | person offboard <id>";
 
     internal static DateTimeOffset Expiry(string? value) =>
@@ -28,6 +28,13 @@ public static class TokenCommand
             case "create":
             {
                 var role = Option("--role") ?? "harness";
+                var readAs = Option("--read-as");
+                if (args.Contains("--read-as") && (string.IsNullOrWhiteSpace(readAs) || readAs.StartsWith("--", StringComparison.Ordinal)))
+                    throw new ArgumentException("--read-as requires the approved harness credential name");
+                Guid? readProject = null;
+                if (args.Contains("--project"))
+                    readProject = Guid.TryParseExact(Option("--project"), "D", out var project) && project != Guid.Empty ? project
+                        : throw new ArgumentException("--project needs the approved shared collection's UUID");
                 var plugin = Option("--plugin");
                 var person = Option("--person");
                 DateTimeOffset? expires = args.Contains("--expires-at") ? Expiry(Option("--expires-at")) : null;
@@ -38,12 +45,16 @@ public static class TokenCommand
                     : role == "ingest" && plugin is not null ? $"plugin:{plugin}"
                     : throw new ArgumentException(TokenUsage);
                 // By default the token goes to the install's secrets folder, where `rhythm up` and the docs look for it.
-                var output = Path.GetFullPath(Option("--out") ?? deploy.Secret(role == "ingest" ? $"plugin_{plugin}_token" : $"harness_{who}_token"));
-                await principals.Create(who, role, plugin, person, output, ct, expires);
+                var output = Path.GetFullPath(Option("--out") ?? deploy.Secret(role == "ingest" ? $"plugin_{plugin}_token" : $"{role}_{who}_token"));
+                await principals.Create(who, role, plugin, person, output, ct, expires, readProject, readAs);
                 // The person reads a harness token to give it to their client; a plugin's container reads its own.
                 Owners.Apply(output, Owners.Token(deploy, output));
-                o.WriteLine($"Token for {who} ({role}{(person is null ? role == "harness" ? ", household view" : "" : $", speaks for {person}")}) "
-                    + $"written to {deploy.Shown(output)}; it is shown to no one.");
+                if (role == "work-hook")
+                    o.WriteLine($"Work hook token for {who} ({(person is null ? "household view" : $"reads as {person}")}) written to {deploy.Shown(output)}; it is shown to no one. "
+                        + "It reads one project's open lane and one session's own claims with POST /work-hook, and nothing else (harness/hooks/work-hooks.md).");
+                else
+                    o.WriteLine($"Token for {who} ({role}{(person is null ? role == "harness" ? ", household view" : "" : $", speaks for {person}")}) "
+                        + $"written to {deploy.Shown(output)}; it is shown to no one.");
                 return 0;
             }
             case "list":
@@ -54,10 +65,12 @@ public static class TokenCommand
                 return 0;
             case "revoke" when args.Length == 2 && args[1] == "--all":
             {
-                // Capture tokens are named only on an install that has some, so with memory.capture never on this says what it said.
+                // Capture and work-hook tokens are named only on an install that has some, so one that never made either says what it said.
                 var capture = await principals.AnyCapture(ct);
+                var hook = await principals.AnyWorkHook(ct);
                 var revoked = await principals.RevokeAll(ct);
-                o.WriteLine($"Revoked {revoked} token(s): every {(capture ? "harness, plugin and capture" : "harness and plugin")} token and every viewer credential. Nothing turns them on again.");
+                string[] kinds = ["harness", "reader", "plugin", .. capture ? ["capture"] : Array.Empty<string>(), .. hook ? ["work-hook"] : Array.Empty<string>()];
+                o.WriteLine($"Revoked {revoked} token(s): every {string.Join(", ", kinds[..^1])} and {kinds[^1]} token and every viewer credential. Nothing turns them on again.");
                 o.WriteLine("Make new ones with ./rhythm token create <name> (delete the old token files first: a file is never overwritten)"
                     + (capture ? "; capture tokens with ./rhythm capture connect <name>, which keeps that connection's mirrors." : "."));
                 o.WriteLine($"The app's own token ({deploy.Shown(deploy.Secret("app_token"))}) is not one of them: the engine takes it from its file. "
@@ -85,6 +98,9 @@ public static class TokenCommand
         ({ } person, _) => $"{person} ({t.PersonStatus}: refused)",
         (null, "ingest") => $"plugin {t.Plugin}",
         (null, "capture") => "writes into Family",
+        (null, "work-hook") => "reads work briefs",
+        (null, "reader") when t.ReadAs is { } original => $"reads as {original}",
+        (null, "reader") => t.ReadProject is { } project ? $"reads collection {project:D}" : "read source removed",
         _ => "household view",
     };
 
