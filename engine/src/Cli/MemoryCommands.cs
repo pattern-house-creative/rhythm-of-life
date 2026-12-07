@@ -222,8 +222,8 @@ public static partial class MemoryCommands
     // terminal answers as before. Unlike remember and list they read rhythm.yaml, for that switch.
 
     public const string ReleaseUsage = "release --person <id> [<memory> [--revision <n>]] [--family|--private] [--reason <reason>] [--limit <1-50>] [--next <cursor>]";
-    public const string CapsuleUsage = "capsule --person <id> <memory> core identity|preferences|constraints|principles"
-        + " | project current-state|decisions|open-questions | none [--revision <n>] | capsule --person <id> [--family] [--project <slug>]";
+    public const string CapsuleUsage = "capsule --person <id> <memory> core identity|preferences|constraints|principles|agent-rules"
+        + " | project current-state|decisions|open-questions|charter | none [--revision <n>] | capsule --person <id> [--family] [--project <slug>]";
     public const string DeleteUsage = "delete-forever --person <id> [<memory>] [--limit <1-50>] [--next <cursor>]";
     public const string ForgetUsage = "forget --person <id> <memory> [--revision <n>]";
     public const string StatusUsage = "set-status --person <id> <memory> canonical|draft|deprecated [--revision <n>]";
@@ -387,7 +387,7 @@ public static partial class MemoryCommands
             3 when p.Words[1].Trim().ToLowerInvariant() is CapsuleSlots.Core or CapsuleSlots.Project => (p.Words[1].Trim().ToLowerInvariant(), p.Words[2].Trim().ToLowerInvariant()),
             _ => throw new ArgumentException(CapsuleUsage),
         };
-        if (capsule is not null && !CapsuleSlots.For(capsule).Contains(slot!)) throw new ArgumentException(CapsuleUsage);
+        if (capsule is not null && !CapsuleSlots.All(capsule).Contains(slot!)) throw new ArgumentException(CapsuleUsage);
         var id = MemoryId(p.Words[0], CapsuleUsage);
         var person = p.One("--person")!;
         var revision = Number(p, "--revision", 1, int.MaxValue);
@@ -451,7 +451,10 @@ public static partial class MemoryCommands
         var whose = scope == "shared" ? "Family's" : $"{person}'s own";
         var name = project is null ? $"{whose} core capsule" : $"the {Shown((string?)payload["project_id"] ?? project, 80)} project's capsule ({whose})";
         o.WriteLine($"{char.ToUpperInvariant(name[0])}{name[1..]}, as an AI client that reads it is served it: "
-            + $"{((bool)payload["complete"]! ? "complete" : "not complete")}, {(int)payload["char_count"]!} of {(int)payload["max_chars"]!} characters.");
+            + $"{((bool)payload["complete"]! ? "complete" : "not complete")}, "
+            + ((payload["charter_max_chars"] ?? payload["agent_rules_max_chars"]) is { } box
+                ? $"{(int)payload["char_count"]!} characters: the {(payload["charter_max_chars"] is null ? "standing rules for agents" : "charter")} in a box of its own of {(int)box}, the other slots within {(int)payload["max_chars"]!}."
+                : $"{(int)payload["char_count"]!} of {(int)payload["max_chars"]!} characters."));
         // The served text names each section's slot and words; the sections name the memory that fills each.
         var served = JsonNode.Parse((string)payload["text"]!)!["sections"]!.AsArray()
             .ToDictionary(s => (string)s!["slot"]!, s => (string)s!["content"]!, StringComparer.Ordinal);
@@ -460,8 +463,12 @@ public static partial class MemoryCommands
         var duplicates = payload["duplicate_slots"]!.AsArray().ToDictionary(d => (string)d!["slot"]!,
             d => string.Join(", ", d!["entry_ids"]!.AsArray().Select(e => (string)e!)), StringComparer.Ordinal);
         var invalid = payload["invalid_entries"]!.AsArray().Select(i => ((string)i!["slot"]!, (string)i["entry_id"]!, (string)i["reason"]!)).ToList();
-        foreach (var slot in CapsuleSlots.For(request.Kind))
+        foreach (var slot in CapsuleSlots.All(request.Kind))
         {
+            // A box (a project's charter, migration 130; the core's agent-rules, migration 145) is shown only when something is
+            // in its slot: a capsule with none reads as before.
+            if (CapsuleSlots.IsBox(slot) && !filled.ContainsKey(slot) && !duplicates.ContainsKey(slot) && !omitted.Contains(slot)
+                && !invalid.Any(i => i.Item1 == slot) && !waiting.Any(w => w.Slot == slot)) continue;
             if (filled.TryGetValue(slot, out var id) && served.TryGetValue(slot, out var words))
             {
                 o.WriteLine($"{slot}: {id}");
@@ -471,10 +478,13 @@ public static partial class MemoryCommands
                 o.WriteLine($"{slot}: left out, since more than one memory fills it ({both}): take all but one out of it "
                     + $"(./rhythm capsule --person {person} <memory> none).");
             else if (omitted.Contains(slot))
-                o.WriteLine($"{slot}: left out, since the slots before it took the capsule's {(int)payload["max_chars"]!} characters.");
+                o.WriteLine(CapsuleSlots.IsBox(slot) ? $"{slot}: left out, since it is longer than its own box's {CapsuleSlots.BoxMaxChars(request.Kind)} characters."
+                    : $"{slot}: left out, since the slots before it took the capsule's {(int)payload["max_chars"]!} characters.");
             else o.WriteLine($"{slot}: no memory fills it.");
             foreach (var (_, entry, reason) in invalid.Where(i => i.Item1 == slot))
-                o.WriteLine($"  {entry} is left out: {(reason == "empty-content" ? "it holds no words" : "it is too long for the capsule on its own")}.");
+                o.WriteLine($"  {entry} is left out: {(reason == "empty-content" ? "it holds no words"
+                    : CapsuleSlots.IsBox(slot) ? $"it is longer than its own box of {CapsuleSlots.BoxMaxChars(request.Kind)} characters"
+                    : "it is too long for the capsule on its own")}.");
             foreach (var w in waiting.Where(w => w.Slot == slot))
                 o.WriteLine($"  {w.Id} waits: " + (w.Held ? $"it is held for review, so its words are not shown here (./rhythm release --person {person} {w.Id})"
                     : w.Expired ? "it is past its validity"

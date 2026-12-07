@@ -467,6 +467,10 @@ public sealed class ConnectorDatabaseTests(DatabaseFixture fixture) : IClassFixt
         var status = JsonNode.Parse(await new Retrieval(new Database(fixture.Source, registry.Policies(config))).Status(app, default))!;
         var agent = status["connections"]!.AsArray().ToDictionary(c => (string)c!["connector"]!);
         Assert.Equal("unauthorized", (string?)agent["drive"]!["health"]!["state"]);
+        // It names the engine as the app does, and its schema and when it started.
+        Assert.Equal((ModelStatus.Version, ModelStatus.Build, ModelStatus.Schema, ModelStatus.Started),
+            ((string)status["engine"]!["version"]!, (string)status["engine"]!["build"]!, (int)status["engine"]!["schema"]!, (DateTimeOffset)status["engine"]!["started"]!));
+        Assert.InRange(ModelStatus.Started, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow);
         Assert.Equal("ingest-only", (string?)agent["cgm"]!["health"]!["state"]);
         foreach (var secret in new[] { FakeGoogle.ReadRefresh, FakeGoogle.EditRefresh, TestSecrets.ClientJson })
             Assert.DoesNotContain(secret, status.ToJsonString(), StringComparison.Ordinal);

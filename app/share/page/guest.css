@@ -1,0 +1,428 @@
+@font-face {
+  font-family: "Manrope Variable";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2")
+    format("woff2-variations");
+}
+@font-face {
+  font-family: "DM Sans Variable";
+  font-style: normal;
+  font-weight: 100 1000;
+  font-display: swap;
+  src: url("@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2")
+    format("woff2-variations");
+}
+/* The guest page: the app's look (the tokens of src/index.css this page uses, under the same
+   names), phone first. A slim bar, the shared page edge to edge, one line of status. On a computer
+   the page sits centred on the app's dark surface, and a layout's other parts show where they are,
+   not shared. */
+:root {
+  --ui-sky: #0b1015;
+  --ui-night: #101a22;
+  --ui-surface: #17252e;
+  --ui-raised: #20303b;
+  --ui-edge: #435a64;
+  --ui-edge-strong: #8eafa9;
+  --ui-line: #415560;
+  --ui-line-strong: #678490;
+  --ui-divider: rgb(89 118 126 / 0.31);
+  --ui-ink: #eef4f3;
+  --ui-soft: #b8c8cc;
+  --ui-faint: #9cafb5;
+  --ui-mint: #a4daca;
+  --ui-mint-fill: #244039;
+  --ui-mint-edge: #6a9589;
+  --ui-focus: #b5e7da;
+  --ui-font: "DM Sans Variable", system-ui, sans-serif;
+  --ui-display: "Manrope Variable", "DM Sans Variable", system-ui, sans-serif;
+  --ui-text-meta: 12px;
+  --ui-text-small: 13px;
+  --ui-text-body: 14px;
+  --ui-text-title: 15px;
+  --ui-text-lead: 16px;
+  --ui-radius-control: 8px;
+  --ui-radius-panel: 10px;
+  --ui-radius-card: 14px;
+  --ui-focus-ring: 2px solid var(--ui-focus);
+  --ui-focus-offset: 3px;
+  --ui-target: 44px;
+
+  font-family: var(--ui-font);
+  color: var(--ui-ink);
+  background: var(--ui-sky);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  color-scheme: dark;
+  accent-color: var(--ui-mint);
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--ui-sky);
+}
+button,
+input,
+select {
+  font: inherit;
+}
+a {
+  color: var(--ui-mint);
+}
+:is(button, a, input, select):focus-visible {
+  outline: var(--ui-focus-ring);
+  outline-offset: var(--ui-focus-offset);
+}
+
+.guest {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  height: 100dvh;
+  min-height: 0;
+}
+
+/* The bar. */
+.guest-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 48px;
+  padding: 0 4px 0 16px;
+  background: var(--ui-night);
+  border-bottom: 1px solid var(--ui-divider);
+}
+.guest-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font: 600 var(--ui-text-title) / 1.3 var(--ui-display);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guest-icon {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--ui-target);
+  min-height: var(--ui-target);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
+  color: var(--ui-soft);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.guest-icon:hover {
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+.guest-icon[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+.guest-menu {
+  position: relative;
+}
+.guest-menu [role="menu"] {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 10;
+  min-width: 200px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-panel);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+}
+.guest-menu [role="menuitem"] {
+  display: block;
+  width: 100%;
+  min-height: var(--ui-target);
+  padding: 12px;
+  border: 0;
+  border-radius: var(--ui-radius-control);
+  background: transparent;
+  color: var(--ui-ink);
+  font-size: var(--ui-text-body);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.guest-menu [role="menuitem"]:hover,
+.guest-menu [role="menuitem"]:focus-visible {
+  background: var(--ui-raised);
+}
+
+/* The first visit's line, and About this share. */
+.guest-welcome {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 2px 4px 2px 16px;
+  background: var(--ui-mint-fill);
+  border-bottom: 1px solid var(--ui-mint-edge);
+  font-size: var(--ui-text-small);
+}
+.guest-welcome > span {
+  flex: 1 1 auto;
+}
+.guest-about {
+  flex: none;
+  padding: 12px 16px;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-divider);
+  color: var(--ui-soft);
+  font-size: var(--ui-text-body);
+}
+.guest-about h2 {
+  margin: 0 0 8px;
+  color: var(--ui-ink);
+  font: 600 var(--ui-text-lead) var(--ui-display);
+}
+.guest-about h2:focus {
+  outline: none;
+}
+.guest-about p {
+  margin: 0 0 8px;
+  max-width: 70ch;
+}
+
+/* Buttons that say what they do. */
+.guest-note button,
+.guest-about button {
+  min-height: var(--ui-target);
+  padding: 0 16px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+.guest-note button:hover,
+.guest-about button:hover {
+  border-color: var(--ui-edge-strong);
+}
+
+/* The shared page, and what isn't shared. */
+.guest-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.guest-note {
+  margin: auto;
+  padding: 24px 16px;
+  max-width: 46ch;
+  color: var(--ui-soft);
+  text-align: center;
+}
+.guest-note p {
+  margin: 0 0 12px;
+}
+.guest-main > .guest-note[role="alert"] {
+  margin: 0;
+  max-width: none;
+  padding: 8px 16px;
+  color: var(--ui-ink);
+  text-align: left;
+}
+.guest-controls {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 16px;
+  color: var(--ui-soft);
+  font-size: var(--ui-text-small);
+}
+.guest-controls label,
+.guest-controls label > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.guest-controls :is(select, input, button) {
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-raised);
+  color: var(--ui-ink);
+}
+.guest-controls button {
+  min-width: 36px;
+  cursor: pointer;
+}
+.guest-alone,
+.guest-grid,
+.guest-part-page {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.guest-part-other {
+  display: none;
+}
+.guest-also {
+  flex: none;
+  margin: 0;
+  padding: 6px 16px 0;
+  color: var(--ui-faint);
+  font-size: var(--ui-text-meta);
+}
+/* The changes made in the guest's name on this visit: outside the page, newest first, a few lines
+   high. */
+.guest-changes {
+  flex: none;
+  padding: 6px 16px;
+  border-top: 1px solid var(--ui-divider);
+  font-size: var(--ui-text-small);
+}
+.guest-changes h2 {
+  margin: 0 0 4px;
+  color: var(--ui-soft);
+  font: 600 var(--ui-text-meta) / 1.4 var(--ui-font);
+}
+.guest-changes ol {
+  max-height: 4.8em;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.guest-changes li {
+  display: flex;
+  gap: 8px;
+  color: var(--ui-ink);
+  line-height: 1.6;
+}
+.guest-change-at {
+  flex: none;
+  color: var(--ui-faint);
+  font-variant-numeric: tabular-nums;
+}
+.guest-change-unsure {
+  color: var(--ui-soft);
+}
+.guest-status {
+  flex: none;
+  min-height: 30px;
+  margin: 0;
+  padding: 6px 16px;
+  border-top: 1px solid var(--ui-divider);
+  color: var(--ui-faint);
+  font-size: var(--ui-text-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.guest-status:empty {
+  display: none;
+}
+
+/* The root's list of shares. */
+.guest-listing {
+  width: min(720px, 100%);
+  margin: 0 auto;
+  padding: 16px;
+  overflow: auto;
+}
+.guest-who {
+  margin: 0 0 12px;
+  color: var(--ui-faint);
+  font-size: var(--ui-text-small);
+}
+.guest-shares {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guest-shares a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: var(--ui-target);
+  padding: 12px 16px;
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-surface);
+  color: var(--ui-ink);
+  text-decoration: none;
+}
+.guest-shares a:hover {
+  border-color: var(--ui-edge-strong);
+}
+.guest-share-title {
+  font: 600 var(--ui-text-title) / 1.3 var(--ui-display);
+}
+.guest-share-meta {
+  color: var(--ui-faint);
+  font-size: var(--ui-text-small);
+}
+
+/* A computer: the page centred at a reader's width on the dark surface, and a layout as laid out,
+   its other parts in their places, not shared. The app's own phone break (PageFrame.css). */
+@media (min-width: 761px) and (min-height: 501px) {
+  .guest-main {
+    padding: 16px;
+  }
+  .guest-alone {
+    width: min(1200px, 100%);
+    margin: 0 auto;
+  }
+  .guest-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-template-rows: repeat(12, minmax(0, 1fr));
+    gap: 12px;
+    width: min(1400px, 100%);
+    margin: 0 auto;
+  }
+  .guest-part-other {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-height: 0;
+    padding: 8px;
+    overflow: hidden;
+    border: 1px dashed var(--ui-line);
+    border-radius: var(--ui-radius-card);
+    background: var(--ui-night);
+    color: var(--ui-faint);
+    font-size: var(--ui-text-small);
+    text-align: center;
+  }
+  .guest-part-name {
+    color: var(--ui-soft);
+    font-weight: 600;
+  }
+  .guest-also {
+    display: none;
+  }
+}

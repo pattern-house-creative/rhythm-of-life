@@ -25,7 +25,16 @@ import type {
   MemoryReply,
   TrashedMemory,
 } from "../src/memories";
+import {
+  addIt,
+  addWords,
+  backToList,
+  memorySteps,
+  openMore,
+  openSave,
+} from "./memoryReach";
 import { record } from "./synthetic";
+import { fromView, openView } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -494,9 +503,7 @@ async function opened(
       {...extra}
     />,
   );
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Memories" }),
-  );
+  await userEvent.click(await fromView("Memories"));
   return {
     view,
     region: await screen.findByRole("region", { name: "Memories" }),
@@ -510,6 +517,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const { rerender } = render(
       <Explorer {...props} knowledge={controller(page)} />,
     );
+    await openView();
     expect(
       screen.queryByRole("button", { name: "Memories" }),
     ).not.toBeInTheDocument();
@@ -552,6 +560,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       await within(region).findByText("No memories yet."),
     ).toBeInTheDocument();
     const box = within(region).getByLabelText("Save a memory");
+    openSave();
     await userEvent.type(
       box,
       "DEMO: the Wendle gate code changes on Mondays. #wendle",
@@ -584,7 +593,8 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
         /the Wendle gate code changes on Mondays/,
       ),
     ).toBeInTheDocument();
-    // A new text is a new request, under a new key.
+    // A new text is a new request, under a new key. A tap on Save folded a phone's form.
+    openSave();
     await userEvent.type(box, "DEMO: and on Fridays.");
     await userEvent.click(within(region).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fake.asked("capture")).toHaveLength(3));
@@ -642,15 +652,13 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     });
 
     await userEvent.click(
-      within(region).getByRole("button", { name: "Add an update" }),
+      within(region).getByRole("button", { name: addWords }),
     );
     await userEvent.type(
       within(region).getByLabelText("What changed"),
       "Alex takes Fridays.",
     );
-    await userEvent.click(
-      within(region).getByRole("button", { name: "Add update" }),
-    );
+    await userEvent.click(within(region).getByRole("button", { name: addIt }));
     expect(
       await within(region).findByText(
         /\[Update 2026-11-02\]: Alex takes Fridays\./,
@@ -658,6 +666,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     ).toBeInTheDocument();
     expect(fake.asked("append")[0]).toMatchObject({ expected: 2 });
 
+    await openMore();
     fireEvent.change(within(region).getByLabelText("Status"), {
       target: { value: "canonical" },
     });
@@ -743,6 +752,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
         name: /old Wendle shed key/,
       }),
     );
+    await openMore();
     await userEvent.click(
       await within(region).findByRole("button", { name: /Forget/ }),
     );
@@ -770,6 +780,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     });
     // Right after a restore, undo says what it would not do instead of undoing the change before the trip.
     await userEvent.click(within(region).getByRole("button", { name: "Open" }));
+    await openMore();
     await userEvent.click(
       await within(region).findByRole("button", { name: /Undo last change/ }),
     );
@@ -886,15 +897,13 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       2,
     );
     await userEvent.click(
-      within(region).getByRole("button", { name: "Add an update" }),
+      within(region).getByRole("button", { name: addWords }),
     );
     await userEvent.type(
       within(region).getByLabelText("What changed"),
       "And at noon.",
     );
-    await userEvent.click(
-      within(region).getByRole("button", { name: "Add update" }),
-    );
+    await userEvent.click(within(region).getByRole("button", { name: addIt }));
     expect(
       await within(region).findByText(/here it is as it is now/),
     ).toBeInTheDocument();
@@ -930,9 +939,7 @@ it("opens at the native memory chosen on the map", async () => {
       knowledge={controller(page, { memories: fake.client })}
     />,
   );
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Memories" }),
-  );
+  await userEvent.click(await fromView("Memories"));
   const region = await screen.findByRole("region", { name: "Memories" });
   expect(
     await within(region).findByText(
@@ -1123,6 +1130,7 @@ describe.each(["phone", "desktop"] as const)(
           name: /gardens at the Wendle plot/,
         }),
       );
+      await openMore();
       const pick = await within(region).findByLabelText("Capsule slot");
       expect(pick).toHaveValue("none");
       expect(
@@ -1181,7 +1189,7 @@ describe.each(["phone", "desktop"] as const)(
 
       // A draft waits for its confirmation, and a memory in no project has no project capsule to offer.
       await userEvent.click(
-        within(region).getByRole("button", { name: "Back to the list" }),
+        within(region).getByRole("button", { name: backToList }),
       );
       await userEvent.click(
         await within(region).findByRole("button", {
@@ -1385,8 +1393,9 @@ describe.each(["phone", "desktop"] as const)(
           name: /Alex's Medlar Lane note/,
         }),
       );
+      await openMore();
       const actions = await within(region).findByRole("group", {
-        name: "This memory",
+        name: memorySteps(size),
       });
       expect(
         within(actions).queryByRole("button", { name: /Share with Family/ }),
@@ -1444,8 +1453,9 @@ describe.each(["phone", "desktop"] as const)(
           name: /Medlar Lane gate code note/,
         }),
       );
+      await openMore();
       const actions = await within(region).findByRole("group", {
-        name: "This memory",
+        name: memorySteps(size),
       });
       await userEvent.click(
         within(actions).getByRole("button", { name: "History" }),
@@ -1489,8 +1499,9 @@ describe.each(["phone", "desktop"] as const)(
       await userEvent.click(
         await within(region).findByRole("button", { name: /Larrow shed key/ }),
       );
+      await openMore();
       let actions = await within(region).findByRole("group", {
-        name: "This memory",
+        name: memorySteps(size),
       });
       expect(
         within(actions).queryByRole("button", { name: /Make private/ }),
@@ -1534,7 +1545,9 @@ describe.each(["phone", "desktop"] as const)(
       );
 
       // Back to its author's own, which a refusal first stops in the engine's words.
-      actions = within(region).getByRole("group", { name: "This memory" });
+      actions = within(region).getByRole("group", {
+        name: memorySteps(size),
+      });
       await userEvent.click(
         within(actions).getByRole("button", { name: "Make private…" }),
       );
@@ -1580,25 +1593,27 @@ describe.each(["phone", "desktop"] as const)(
 
       // A held memory waits for its release, and a Family memory no person wrote has no one to be private to.
       await userEvent.click(
-        within(region).getByRole("button", { name: "Back to the list" }),
+        within(region).getByRole("button", { name: backToList }),
       );
       await userEvent.click(
         await within(region).findByRole("button", { name: /Held for review/ }),
       );
+      await openMore();
       actions = await within(region).findByRole("group", {
-        name: "This memory",
+        name: memorySteps(size),
       });
       expect(
         within(actions).queryByRole("button", { name: /Share with Family/ }),
       ).not.toBeInTheDocument();
       await userEvent.click(
-        within(region).getByRole("button", { name: "Back to the list" }),
+        within(region).getByRole("button", { name: backToList }),
       );
       await userEvent.click(
         await within(region).findByRole("button", { name: /Larrow rota/ }),
       );
+      await openMore();
       actions = await within(region).findByRole("group", {
-        name: "This memory",
+        name: memorySteps(size),
       });
       expect(
         within(actions).queryByRole("button", {
@@ -1647,23 +1662,30 @@ describe.each(["phone", "desktop"] as const)(
       at(size);
       const fake = engine(seed());
       const { region } = await opened(fake);
-      // The row's time stands on its own (the list's right edge); its metadata says the rest.
-      expect(await item(region, /on Tuesdays/)).toHaveTextContent(
-        /Confirmed · Family · replaced$/,
-      );
-      expect(await item(region, /ferry ran until October/)).toHaveTextContent(
-        / · ended$/,
-      );
-      expect(await item(region, /tea rota/)).toHaveTextContent(
-        / · flagged for a check$/,
-      );
-      expect(await item(region, /on Wednesdays now/)).not.toHaveTextContent(
-        /replaced|ended|flagged/,
-      );
-      // Marked wrong: its status says so already.
-      expect(await item(region, /hall is booked/)).toHaveTextContent(
-        /^.*Marked wrong · Family$/,
-      );
+      if (size === "phone") {
+        // A phone's row is its words and one line, the day here; whether it is still true shows once it is open, as below.
+        expect((await item(region, /on Tuesdays/)).textContent).toMatch(
+          /on Tuesdays\.2 Nov( 2026)?$/,
+        );
+      } else {
+        // The row's time stands on its own (the list's right edge); its metadata says the rest.
+        expect(await item(region, /on Tuesdays/)).toHaveTextContent(
+          /Confirmed · Family · replaced$/,
+        );
+        expect(await item(region, /ferry ran until October/)).toHaveTextContent(
+          / · ended$/,
+        );
+        expect(await item(region, /tea rota/)).toHaveTextContent(
+          / · flagged for a check$/,
+        );
+        expect(await item(region, /on Wednesdays now/)).not.toHaveTextContent(
+          /replaced|ended|flagged/,
+        );
+        // Marked wrong: its status says so already.
+        expect(await item(region, /hall is booked/)).toHaveTextContent(
+          /^.*Marked wrong · Family$/,
+        );
+      }
 
       // Replaced: no longer true, and the way to what replaced it.
       await userEvent.click(await item(region, /on Tuesdays/));
@@ -1684,7 +1706,7 @@ describe.each(["phone", "desktop"] as const)(
 
       // Ended, replaced by nothing.
       await userEvent.click(
-        within(region).getByRole("button", { name: "Back to the list" }),
+        within(region).getByRole("button", { name: backToList }),
       );
       await userEvent.click(await item(region, /ferry ran until October/));
       expect(await within(region).findByRole("note")).toHaveTextContent(
@@ -1693,7 +1715,7 @@ describe.each(["phone", "desktop"] as const)(
 
       // Flagged: built on a memory marked wrong since, and the way to it, which says what marked wrong means.
       await userEvent.click(
-        within(region).getByRole("button", { name: "Back to the list" }),
+        within(region).getByRole("button", { name: backToList }),
       );
       await userEvent.click(await item(region, /tea rota/));
       const flagged = await within(region).findByRole("note");
@@ -1800,6 +1822,7 @@ describe.each(["phone", "desktop"] as const)(
       await within(region).findByText(
         "DEMO: the Pellow choir rehearses on Wednesdays now.",
       );
+      await openMore();
       // A change whose cascade did nothing: as before.
       fireEvent.change(within(region).getByLabelText("Status"), {
         target: { value: "draft" },

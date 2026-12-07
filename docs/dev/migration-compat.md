@@ -18,6 +18,14 @@ files and belong to that install's private overlay (open question Q-013).
 - **Line endings.** Checksums include them. `.gitattributes` stores every text file with LF, as the originals were.
 - **Byte-identical migrations:** 002, 003, 004, 005, 006, 007, 009. Their checksums match an existing install's.
 
+## Upgrading a development build to alpha.6
+
+All migrations in public alpha.5 are byte-identical in alpha.6. Some pre-release builds contained different
+comments in migrations 127, 139, 143, 144 and 146–151. Operators upgrading an install that already
+applied one of those development versions must include the trusted original file's checksum in their
+private compatibility file. Follow [Moving an existing install onto this repository](#moving-an-existing-install-onto-this-repository-milestone-4).
+The SQL executed by these migrations is identical. An install upgrading from public alpha.5 needs no extra mapping.
+
 ## What changed (same schema, neutral text)
 
 | Migration | Change | Schema effect |
@@ -314,6 +322,147 @@ and refuses, changing nothing, when `dispatch_candidates` no longer has 117's cl
 118. An engine of the release before reads the candidates through the same name and hands the bugs together too, but
 may close a lead with nothing left before it hands them; nothing needs pausing.
 
+## 120 `page_limit` (new)
+
+A dashboard page may hold 2,000,000 characters, up from 300,000 (`DashboardDraft.MaxHtml`, the app's `maxPage`): one
+check replaced and one function replaced, no table. `dashboard_versions`' check on its page, which 013 wrote inline
+(`length(html) BETWEEN 1 AND 300000`), is found by what it says, whatever its name, and replaced by
+`dashboard_versions_html_check`, `length(html) BETWEEN 1 AND 2000000`; adding it reads every saved version once, and each
+keeps its whole page. `studio_change` is replaced with 075's body, line for line, but for its one bound on an update's
+draft: 075 refused a payload whose text was over 350000 characters (the page and 50,000 for the rest), so a page with
+many quotes or line ends, which that text writes as two characters each, was refused below the page limit; now the
+page is held to 2,000,000 characters, as a saved version's, and everything else in the payload to 075's 350000, so no
+draft 075 took is refused. Its search path is pinned again and public execution revoked, as 076 left it. No data step:
+its NOTICE says how many versions are saved, the longest page among them in characters, and how many Studio drafts are
+open. It checks that 075 has run (`studio_sessions` and `studio_change` exist), that `dashboard_versions` has exactly one
+check on its page and that it is 013's (300000), and that `studio_change` has 075's bound; it refuses, changing nothing,
+otherwise, a second run included. An engine of the release before refuses a page over 300,000 characters itself and
+never sends one; nothing needs pausing.
+
+## 121 `waiting_behind` (new)
+
+Approved tickets that wait on other tickets go to their prerequisites' lead with them ([dispatch.md](dispatch.md#tickets-that-wait-on-others)):
+one function added, no table, no row changed. The engine hands such a ticket through `dispatch_hand`, as every hand goes,
+and tells its lead when it can start with `dispatch_follow`'s `unblocked` notice, which reads the approval's `blocked_at`;
+`dispatch_mark_waiting(principal, connection)`, `SECURITY DEFINER`, takes only the engine's own login (role system;
+another is refused, SQLSTATE 42501) and gives `blocked_at` (now, once) to each approval in force handed to an open lead
+of that T3 whose ticket is Ready, in no lane and waiting on an open work item; it answers how many it marked. The engine
+calls it each pass before `dispatch_follow` and after it hands tickets. Its search path is pinned and public execution
+revoked. No data step: its NOTICE says how many handed tickets not started wait on other work now (the engine's next pass
+marks each) and how many approved tickets with no lead wait. It checks that 106 has run (`dispatch_follow` and
+`work_approvals.blocked_at` exist) and refuses, changing nothing, when its function exists already; it needs nothing of
+117-120. An engine of the release before never calls it, and reads `blocked_at` only through `dispatch_follow`, which
+tells the lead `unblocked` for a marked ticket in its own words; nothing needs pausing. It follows 120 (the page
+limit), which it does not need.
+
+## 123 `settled_lead` (new)
+
+A lead whose T3 thread is settled takes work while it holds an unfinished ticket ([dispatch.md](dispatch.md#leads)): one
+view made again, no table, no row changed. `dispatch_routable_leads` is 106's view line for line but for a running lead
+whose thread is settled, which stays in it while an approval in force handed to it names a ticket that is not Done or
+Cancelled (the test `Dispatcher.CloseFinished` keeps a lead open by). Archived, gone, not observed in the last five
+minutes, cancelled or rolled back, in another T3 project, and settled with no unfinished ticket stay out as before. The
+view is dropped and made again rather than replaced: 106 made it over `dispatch_leads.*`, and 107 and 110 added columns
+since, which `CREATE OR REPLACE VIEW` cannot put before `observed_status`; it now carries those columns too. The engine
+reads it by name and by column, and no view or function reads it. No data step: its NOTICE says how many running leads
+whose thread is settled hold an unfinished ticket (they take work again) and how many hold none (they stay out). It
+checks that 106 has run (the view exists) and refuses, changing nothing, when the view reads approvals already (it has
+run) or is not 106's. It needs nothing of 107-122. An engine of the release before reads the same view by the same
+columns, so it routes and hands work to such a lead too, with its old refusal words; nothing needs pausing.
+
+## 124 `dashboard_snapshots` (new)
+
+A still snapshot saved in the app is noted in its dashboard's share's history ([sharing.md](sharing.md#snapshots-design-67)):
+one check replaced and one function added, no table, no row changed. `dashboard_share_history`'s check on `event`, which
+122 wrote inline, is found by what it says, whatever its name and whichever way the catalog prints its list, and written
+again as `dashboard_share_history_event_check` with every event it took and `snapshot_made`, so an event a migration
+before it added is kept; adding it reads every history row once. `share_snapshot(principal, dashboard, version, format,
+width)`, `SECURITY DEFINER`, takes only the app's own login (as 122's owner functions; another is refused, SQLSTATE
+42501), refuses a version not of the dashboard, a format other than `png` or `pdf` and a width other than `phone` or
+`desktop`, and notes `{title, version, format, width}` in the history of the dashboard's share that has not ended, if
+there is one, answering `{recorded}`. Its search path is pinned and public execution revoked. No data step: its NOTICE
+says how many shares are live or waiting now. It checks that 122 has run and that the history has exactly one check on
+`event` taking `made` and `ended`, and refuses, changing nothing, otherwise, a second run included. Only an app of this
+release calls it, so no `snapshot_made` is noted before the app is upgraded (an app of the release before refuses a
+history holding an event it doesn't know): upgrade the engine, then the app; nothing needs pausing. It needs nothing of
+123.
+
+## 125 `guest_changes` (new)
+
+A shared dashboard's guests may make its declared writes when a person turns that on for the share
+([sharing.md](sharing.md#guest-changes-migration-125)): one column, one table, one check replaced, two functions replaced,
+new functions and one trigger; no existing row changes. `dashboard_shares.changes_version` (null, off, on every existing
+share) is the switch. `dashboard_share_writes` keeps each guest request once (its primary key the guest's login and the
+page's request id, with a Sheet or Doc change's declaration, subject and `unknown_at` while it is pending) and joins
+`checked_tables()`, so the engine's login reads it and changes it only through the functions. `dashboard_share_history`'s
+event check, found by what it says rather than by name, is written again with every event it already takes (another
+migration's too, `snapshot_made` from the dashboard snapshots' whichever ran first) and `changes_on`, `changes_off`,
+`change_begun`, `changed` and `change_undone`; every existing row passes it. `share_json` is replaced with 122's body line
+for line plus `changes` (`share_changes_json`, with the unsettled Sheet and Doc changes), and 015's
+`dashboard_write_json` with its body as it was plus `by: "guest"` on a write a share's guest made. New:
+`share_changes_problem`, `share_edits_allowed`, `share_title_fit` (a title cut to fit 200 UTF-16 units),
+`share_changes_json`, `share_write_file`, `share_write_outcome`, `share_guest_summary`,
+`share_reader`, `share_guest_write`, `share_guest_written`, `share_guest_pending` (invoker helpers), `share_changes` and
+`share_history_page` (the app login's alone; 122's `share_history` stays as it was), the door's `share_door_changes`,
+`share_door_write`, `share_door_write_log`, `share_door_write_start`, `share_door_write_record`, `share_door_write_failed`
+and `share_door_write_unknown` (the share-door login's alone; each that writes opens with `principal_has_role`, and a log
+write and a change's start lock the share's row `FOR SHARE` first), and `dashboard_share_change_undone`, a trigger after
+`dashboard_writes.undone_at` is set that adds `change_undone` to the history of the share whose guest made that write.
+Every one has its search path pinned and public execution revoked. No data step: its NOTICE counts the shares, none with
+guest changes on. It checks that 122 has run (`dashboard_shares` and `share_door_open` exist) and that one history check
+on the event is there, naming 122's events, and refuses, changing nothing, when it has run in part (the column, the
+table, `share_changes`, `share_door_write`, or a guest change's event in that check). An engine of the release before
+never sets the switch or calls the door's write functions, reads `share_json` and a write's JSON through the same names
+(the extra members are ignored), and undoes a write as before (the trigger only adds a history row for a guest's); an app of the release before
+shows shares as before; nothing needs pausing. It needs nothing of 123.
+
+## 126 `family_sign_in` (new, provisional number)
+
+Signing in to the app per person ([../security.md](../security.md#signing-in)): screen logins, the shared AI account's
+token and its per-adult logins, screen codes, and the guest door's owner side for a signed-in adult. Its number is
+provisional: the family accounts work has two lanes, and the one merged second takes the next number. Three columns on
+`principals`, all false or null on every existing row: `screen` (an `app` login with no person, for a shared screen's
+session), `shared_account` (a harness token with no person, for a household's shared AI account) and `delegate_of` (a
+per-adult login of such a token: role `harness`, bound to that adult, holding no token), each with a check that keeps
+it to its own kind, and a trigger (`principal_kind_unchanged`) that refuses changing what a login is after it is made.
+`principals_one_app`, the index that keeps one enabled `app` login with no person (the shared token's), is made again
+leaving screens out; `principals_one_delegate` keeps one enabled login per token and adult. `viewer_codes.person_id`
+may now be null for a screen code, which names its screen in the new `screen_name`, never both. Functions replaced in
+place, signatures kept and search paths pinned again: `admin_audit_principals`, `screen_login_is`, `share_owner` (a
+signed-in adult's session, an `app` login bound to a current person within its 30 days, now manages shares, never a
+screen's), `share_for_owner`, `share_make`, `share_list`, `share_history`, `share_notes` (122), `share_history_page`
+(125) and `share_snapshot` (124), each answering a share whose dashboard's subject the caller does not read as one that
+does not exist (with memory scopes off, every one is read, as before). New: `share_visible`. The guest door's functions
+are untouched. It checks that 122, 124 and 125 have run and refuses, changing nothing, when it has run in part (any of
+the three columns). No data step: its NOTICE counts the viewer sessions enabled now, none changed. An engine of the
+release before never sets the new columns or makes a screen code, reads `principals` and `viewer_codes` as before, and
+answers every share as before (it has no signed-in sessions while `app.viewers` is off, its only accepted value); an
+app of the release before shows everything as before; nothing needs pausing.
+
+## 127 `family_levels` (new, provisional number)
+
+Private, Household and Shared with guests, with memory scopes on ([memory.md](memory.md),
+[sharing.md](sharing.md), [family-accounts.md](family-accounts.md) section 7). Its number is provisional, as 126's is.
+Two new tables, both empty and both joining `checked_tables()`: `dashboard_household_shares` (one row per dashboard
+whose owner shared one version with the Household) and `private_moves` (a memory or dashboard made someone's Private,
+its title kept 14 days for the others' notices). Functions replaced in place, signatures kept and search paths pinned
+again: `save_dashboard` (099; with scopes on a person's new dashboard lands in their scope unless its writes name the
+household's log or it is marked the household's), `dashboard_version_readable`, `dashboard_readable` and
+`read_dashboards` (027; a version read through its Household share), `dashboard_json` (099; the level, its owner, the
+Household share and the move), `share_door_open` (122), `share_guest_write` and `share_reader()` (125).
+The guest door resolves the reader from the share's maker. `save_dashboard_layout` checks the arranger before
+returning a layout, including on a stale edit. `write_dashboard_log`, `share_door_write_log` and `share_door_write_start`
+keep the app and door entry checks and use the same dashboard write rules. New: `person_reader` and
+`person_reader_of` (a person's own login that holds no token, the terminal's kind, made when first needed),
+`share_dashboard_household`, `make_dashboard_private`, `make_memory_private`, `make_memory_mine`,
+`private_move_notices` and their helpers. A nullable `dashboards.private_by` records a new Private landing or move
+for the switch-off check. Existing rows keep a null mark. A Household share stores the version's approved layout.
+With memory scopes off every replaced function answers as the one before, nothing lands differently and no row is
+written. It checks that 125 and 126 have run and refuses, changing nothing, when it has run in part (either table,
+`person_reader` or `make_dashboard_private`). No data step and no row changed. An engine of the release before reads
+dashboards through the same names (the extra members are ignored) and never calls the new functions; an app of the
+release before shows no level and offers no step; nothing needs pausing.
+
 ## Moving an existing install onto this repository (milestone 4)
 
 Done from that install's private overlay, never from this repository:
@@ -365,3 +514,272 @@ It preserves the function's pinned search path and revokes public execute. One N
 Three nullable columns on `dispatch_leads` record the selected target name, option and pool revision before a launch.
 `dispatch_settings.refused_options` starts empty and resets on each pool save. Keeping refusals separately lets a
 full-size pool record one for each target. Existing leads need no backfill.
+
+## 129 `usage_limit_recovery`
+
+Migration 129 adds a nullable last-try time to each model limit and preserves its observation
+time when a completed turn ends it early. The two dispatch functions reconcile limits with
+observed T3 turns and reserve a retry across concurrent processes. Existing moves scheduled for
+a predicted usage reset become eligible for one scheduling pass under the current pool and pins.
+
+## 130 `grill_charter`
+
+Migration 130 requires 078. It gives a project's capsule a fourth slot, `charter`: memories' project-slot check is
+dropped and made again under the name `memories_project_slot` with `charter` among a project's slots, and
+`set_memory_capsule` is replaced in place (078's body, with `charter` in its check and its refusal's words; same
+arguments). It adds `grill_instructions`, the grill's stored words, one row per change, with no row at first, so the
+shipped default is in force. No existing row changes and no project's capsule reads differently until a memory is put
+into a charter slot. One NOTICE counts the projects whose capsule has a slot filled.
+
+## 132 `protected_charter` (new, provisional number)
+
+Migration 132 requires 130 and 131, and refuses in its own words before them, and when run a second time. It protects
+the memory in a project's charter box (docs/security.md, A project's charter). It adds two nullable columns to
+`principals`, `marked_at` and `marked_client`, with no login marked, and a trigger that writes an admin audit row for
+each mark and unmark (`principals_mark_audit`); the tables `charter_suggestions`,
+`charter_notices` and `charter_notices_seen`, empty; and the trigger `memory_events_charter_guard`, which refuses a
+change of a charter by an AI client's login that is not marked and notes every other change for its person.
+`memory_event_channel_hold` is replaced in place (045's body, with a marked login's change of a charter decided as a
+person's own write is). `dispatch_set_rules` is dropped and made again with a ninth argument, `p_client` (default
+null), so a marked login may set a project's ship rule and permission mode; any other AI client's login is refused as
+before, in the same words. It adds `suggest_charter`, `apply_charter_suggestion`, `dismiss_charter_suggestion`,
+`see_charter_notice`, `principal_marked`, `memory_in_charter` and `memory_charter_voice`, and puts the three tables in
+`checked_tables()`. No memory or project changes. One NOTICE counts the charters in a project's box and says no login
+is marked. From then on, an AI client's change of a charter answers `suggested` until the operator marks a login.
+
+## 133 `charter_reader_suggests` (new, provisional number)
+
+Migration 133 requires 132, and refuses in its own words before it, and when run a second time (it finds
+`suggest_charter` no longer as 132 left it). It replaces `suggest_charter` in place, same arguments: 132's body line
+for line, with the lock that `memory_for_change` took written out (the memory's `resources` row, then the memory, both
+`FOR UPDATE`, and the same re-check under the lock, answering an unknown memory as before), and without its refusal of a
+login that may not change the memory. So storing a suggestion needs only that the login reads the charter; applying one
+still runs the ordinary writers under the applying person's rights. It stays SECURITY DEFINER, its search path is
+pinned again, and PUBLIC may not execute it. No table, row or other function changes, and nothing is backfilled.
+
+## 134 `goal_good_to_go` (new, provisional number)
+
+Migration 134 requires 133, and refuses in its own words before it ("Migration 134 follows 133 (a reader suggests):
+upgrade to it first") and when run a second time, or after part of it ran ("Migration 134 has run already, or in part:
+tell the maintainers"). It makes Good to go on a goal (docs/dev/dispatch.md, Goals). `work_approvals` takes the source
+`goal`, a withdrawal of the way `goal` (each check rebuilt from the names it takes now, with the new one added, as 117
+did) and a nullable column `goal`, set exactly when the source is `goal`, with an index of a goal's pieces.
+`work_agent_filings` takes two nullable columns, `goal` and `serves` (the done-line a piece names, as the goal held it).
+It adds `work_done_lines`, `work_goal`, `work_goal_item`, `charter_hard_rules_of`, `charter_hard_rules`,
+`work_goal_cover` and `work_goal_stop`, and two triggers, `work_goal_approval` on `work_approvals` and
+`work_goal_finished` on `memory_work`. `dispatch_ineligible`, `dispatch_claim_guard` and `work_board_choice` are patched in
+place, one clause at a time, each anchor checked to occur once, so every earlier change to their bodies stays.
+`work_agent_file` is dropped and made again with two more arguments, `p_goal` and `p_line` (default null), so every
+earlier caller's arguments mean what they did; it stays the only SECURITY DEFINER among them and checks its caller as
+117's did. `work_agent_filed_waiting` leaves out a piece that names a done-line. Every function it adds or replaces has
+its search path pinned, and PUBLIC may not execute it. No existing row changes: every approval and filing keeps its
+values, with `goal` and `serves` null, and no notice is written and no ticket moves when it runs, so dispatch need not
+be paused. One NOTICE counts the open milestones that are goals and those that are not, the goals already approved, the
+approvals in force by source, and the projects whose charter has a Hard rules section.
+
+## 135 `goal_checker` (new, provisional number)
+
+Migration 135 requires 134, and refuses in its own words before it ("Migration 135 follows 134 (Good to go on a goal):
+upgrade to it first") and when run a second time, or after part of it ran ("Migration 135 has run already, or in part:
+tell the maintainers"). It adds the fresh checker (docs/dev/dispatch.md, The checker). `work_receipts` takes the source
+`checker` (its check rebuilt from the names it takes now, with the new one added), and `dispatch_log` the events `look`,
+`check`, `dispute`, `checker` and `looked` (before the rule it has now, as 131 did). Two new checked tables,
+`work_goal_looks` and `work_goal_findings`, are written only through five SECURITY DEFINER functions that check their
+caller is the engine's own login (`work_goal_look_ask`, `work_goal_look_launch`, `work_goal_look_follow`,
+`work_goal_look_report` and `work_goal_finding_dispute`). It adds the readers `work_goal_look_now`, `work_goal_look_clear`,
+`work_goal_passed`, `work_goal_piece_held` and `work_goal_piece_waits`, the helpers `work_goal_look_lead`,
+`work_goal_look_notice`, `work_goal_look_supersede` and `work_goal_card`, and five triggers: `work_goal_look_open` and
+`work_goal_look_stop` on `work_approvals`, `work_goal_look_finished` on `memory_work`, `work_goal_look_guard` on
+`memory_work_claims` and `work_goal_look_settled` on `work_receipts`. No existing function body is replaced. Every function
+it adds has its search path pinned, and PUBLIC may not execute it. No existing row changes: no look is made for a goal
+approved already, so it goes on as before, and no notice is written and no ticket moves when it runs, so dispatch need
+not be paused. One NOTICE counts the open goals, those approved already (kept with no look) and the open checks under
+Needs you.
+
+## 136 `grill_ideas` (new, provisional number)
+
+Migration 136 requires 135, and refuses in its own words before it ("Migration 136 follows 135 (the fresh checker):
+upgrade to it first") and when run a second time, or after part of it ran ("Migration 136 has run already, or in part:
+tell the maintainers"). It starts the grill from the ideas inbox and keeps its verdicts (docs/dev/grill.md, An idea from
+the ideas inbox), and approves a bug a person reports themselves (docs/dev/dispatch.md, A bug a person reports). One new
+checked table, `grill_verdicts`, is written only by `grill_verdict_keep`, a SECURITY DEFINER function that checks its
+caller (a harness or app login) and refuses what `grill_verdict_refusal` (also a definer) refuses. It adds the readers
+`work_idea_of`, `work_idea`, `grill_verdicts_of`, `idea_grill_refusal` and `work_reported_by`, and one trigger,
+`work_owner_report` on `memory_events` (event `work_set`). `work_approvals` takes the source `reported` (its check rebuilt
+from the names it takes now, with the new one added, as 134 did). No existing function body is replaced. Every function
+it adds has its search path pinned, and PUBLIC may not execute it. No existing row changes: no bug filed before it is
+approved, and no notice is written and no ticket moves when it runs, so dispatch need not be paused. One NOTICE counts
+the ideas in the inbox, the open bugs in projects a T3 dispatches (left as they are) and the logins marked as speaking for
+their person, whose bug reports approve themselves from then on.
+
+## 137 `goal_learn` (new, provisional number)
+
+Migration 137 requires 136, and refuses in its own words before it ("Migration 137 follows 136 (from the ideas inbox):
+upgrade to it first") and when run a second time, or after part of it ran ("Migration 137 has run already, or in part:
+tell the maintainers"). It asks the Learn question when the owner closes a goal (docs/dev/dispatch.md, Closing a goal: the
+Learn question). One new checked table, `goal_learnings`, is written only by `goal_learn`, a SECURITY DEFINER function
+that refuses every login but the app's and what `goal_learn_refusal` refuses; for a no or a partly it inserts a suggestion
+into 132's `charter_suggestions` (replacing one waiting for the same project, as a newer suggestion does). It adds the
+readers `charter_with_learned`, `goal_learn_title`, `goal_learn_charter`, `goal_learn_refusal` and `goal_learn_state`, and
+no trigger. No existing function body is replaced. Every function it adds has its search path pinned, and PUBLIC may not
+execute it. No existing row changes: no suggestion is made until the owner answers, and no notice is written and no
+ticket moves when it runs, so dispatch need not be paused. A goal closed before it, in a project with a charter, asks its
+question under Needs you on Agent Team (starter version 26) and on Projects from then on. One NOTICE counts the goals, those Done in a project with a charter (whose question
+waits from then on) and the charter suggestions waiting, which it leaves as they are.
+
+## 138 `claim_recovery` (new, provisional number)
+
+Migration 138 requires 137, and refuses in its own words before it ("Migration 138 follows 137 (the Learn question):
+upgrade to it first") and when run a second time, or after part of it ran ("Migration 138 has run already, or in part:
+tell the maintainers"). It lets a lead end a claim no live thread can use (docs/dev/dispatch.md, Recovering a claim). It
+adds no table. It adds `dispatch_thread_live` and `dispatch_claim_recovery`, two readers, and `dispatch_recover_claim`, a
+SECURITY DEFINER function that refuses every login but dispatch's own (the engine, once T3 showed the call in the lead's
+own run) and every claim but one under the ticket's grant in force whose thread is the lead's own, has stopped, or was
+never found while nothing else of its lane or the lead's children may still be working. `dispatch_log`'s event check
+takes `recover` (rebuilt from the names it takes now, with the new one added, as 131 did). No existing function body is
+replaced. Every function it adds has its search path pinned, and PUBLIC may not execute it. No existing row changes: no
+claim ends and no ticket moves when it runs, so dispatch need not be paused. One NOTICE counts the live dispatched claims
+and those whose lead may now end them, each way.
+
+## 139 `locked_vault` (new, provisional number)
+
+Migration 139 requires 138, and refuses in its own words before it ("Migration 139 follows 138 (claim recovery): upgrade
+to it first") and when run a second time, or after part of it ran ("Migration 139 has run already, or in part: tell the
+maintainers"). It adds locked things (docs/security.md, Locked things; docs/dev/family-accounts.md section 7). Four new
+checked tables, `vault_recovery_keys` (the household's recovery public key), `vault_keys` (one vault per person: the
+passphrase's PBKDF2 settings, the vault key wrapped under it and to the recovery key, and a SHA-256 check of the key),
+`vault_items` (what is locked: owner, kind, size, dates and ciphertext) and `vault_recoveries` (a recovery waiting at
+most 24 hours), are written only by its SECURITY DEFINER functions (`vault_status`, `vault_setup`, `vault_passphrase`,
+`vault_list`, `vault_item`, `vault_lockable`, `vault_lock_memory`, `vault_lock_document`, `vault_original_named`, `vault_remove`,
+`vault_recover_people`, `vault_recover_start`, `vault_recover_issue`, `vault_recover_take`, `vault_recover_finish`), each
+refusing every login but a person's own signed-in session (`vault_person`), and the recovery steps every one but a
+Family admin's. A trigger function, `vault_audit`, writes the setup audit for the first, second and fourth table, never a
+key or a code. `checked_tables()` is rebuilt with the four added, as 137 did. No existing function body is replaced.
+Every function it adds has its search path pinned, and PUBLIC may not execute it. No existing row changes and nothing is
+locked when it runs, so nothing need be paused. One NOTICE says the tables were added, empty.
+
+## 143 `archive_finished_leads` (new, provisional number)
+
+Migration 143 requires 142, and refuses in its own words before it ("Migration 143 follows 142 (dispatch supervision):
+upgrade to it first") and when run a second time, or after part of it ran ("Migration 143 has run already, or in part:
+tell the maintainers"). It lets automatic archive find the completed sessions of closed leads
+(docs/dev/dispatch.md, Proactive supervision). `dispatch_hygiene` takes `kind` (`read`, the default, for every row already
+there; or `listed`, a finished session listed for a person with its reason). A new reader, `dispatch_archive_sessions`,
+gives every unarchived session of a closed lead's tree its hold and reason, and `dispatch_archive_candidates` is dropped
+and made again over it, with the columns it had and `parent_thread`; no view or function reads either. No function or
+table is replaced and no row moves: nothing is archived or listed when it runs, so dispatch need not be paused, and an
+engine of the release before reads the new candidates view by its old columns. One NOTICE counts the sessions of closed
+leads eligible now, for a person to review, waiting and protected.
+
+## 144 `archive_gone_tickets` (new, provisional number)
+
+Migration 144 requires 143, and refuses in its own words before it ("Migration 144 follows 143 (archive finished leads):
+upgrade to it first") and when run a second time ("Migration 144 has run already: tell the maintainers"). It remakes
+`dispatch_archive_sessions` in place (`CREATE OR REPLACE VIEW`, the same columns in the same order), so
+`dispatch_archive_candidates` over it stays as it is. One hold changes (docs/dev/dispatch.md, Proactive supervision): a
+session tied to a ticket that is gone (no longer listed as work: forgotten, trashed, marked wrong, past its validity, or
+its record missing) goes to review with its own reason, where 143 protected it as held, private or in another project
+and never showed it; a ticket that still exists and is private, held or in another project keeps the session protected.
+Unfinished work and an unverified closing report are read over the tickets still listed. No table or function changes
+and no row moves: nothing is archived or listed when it runs, so dispatch need not be paused, and an engine of the
+release before reads the view by the same columns. One NOTICE counts the sessions of closed leads eligible now, for a
+person to review (and how many of those are tied to a deleted or ended ticket), waiting and protected.
+
+## 145 `standing_rules` (new, provisional number)
+
+Migration 145 requires 144, and refuses in its own words before it ("Migration 145 follows 144 (archive gone tickets):
+upgrade to it first") and when run a second time, or after part of it ran ("Migration 145 has run already, or in part:
+tell the maintainers"). It adds the owner's standing rules for agents (docs/security.md, The standing rules for agents;
+docs/dev/dispatch.md, Standing rules): a core capsule slot, `agent-rules`, for one Family memory. `memories`' unnamed
+check of the core slots is dropped (it refuses unless it finds exactly one) and made again as `memories_core_slot` with
+`agent-rules` added, beside a new `memories_agent_rules_household` (a memory in that slot is the household's).
+`set_memory_capsule` (130's) and `memory_charter_voice` (132's) are replaced in place with the same arguments.
+`charter_suggestions` takes `slot` (`charter`, the default for every row already there, or `agent-rules`), its
+`project_id` may be null only for `agent-rules`, and one suggestion waits for that slot (a partial unique index).
+`suggest_charter` (133's) and `apply_charter_suggestion` (132's) are replaced in place with the same arguments, the slot
+carried; `dismiss_charter_suggestion` is unchanged. It adds the readers `memory_in_agent_rules`, `standing_rules` and
+`suggestion_slot`, and one trigger on `memory_events`, `memory_events_agent_rules_guard`, 132's guard for the new slot.
+Every function it adds or replaces has its search path pinned, and PUBLIC may not execute it. No memory moves: the slot
+is empty until the owner applies a suggestion or puts a memory there in the app, so no agent is given standing rules
+until then. No notice is written and no ticket moves, so dispatch need not be paused. An engine of the release before
+reads every charter suggestion as before, but would list one for the new slot without a project: roll the engine with
+the migration. One NOTICE counts the memories in the slot and the charter suggestions kept.
+
+## 146 `team_records` (new, provisional number)
+
+Migration 146 requires 145, and refuses in its own words before it ("Migration 146 follows 145 (standing rules): upgrade
+to it first") and when run a second time, or after part of it ran ("Migration 146 has run already, or in part: tell the
+maintainers"). It makes a Family work item a team record with per-person scopes on (docs/security.md, Household tickets
+are team records): any login that reads Family may change its words and tags, append to it, change its work fields and
+link from it. It adds `memory_team_record`, `memory_for_team_change` and `dispatch_work_for_team_change`, and replaces
+five functions in place, one line each, from their current definitions (`pg_get_functiondef`), refusing to run if that
+line is not there exactly once: `update_memory`, `append_memory`, `update_memory_work`, `link_memories` and
+`infer_memory_links`, all with the same arguments, so every caller is answered as before. `memory_for_change`,
+`memory_may_change`, the claim writers and 132's and 145's guards on `memory_events` are untouched. Every function it
+adds has its search path pinned, and PUBLIC may not execute it. No row changes and no ticket moves, so dispatch need not
+be paused. An engine of the release before runs against it unchanged (the functions keep their arguments and answers);
+only who is refused changes. One NOTICE counts the Family work items that are team records and how many a person wrote.
+A later migration that replaces one of the five functions from its text must keep the new line.
+
+## 147 `star_record` (new, provisional number)
+
+Migration 147 requires 047's search vector and guard, and refuses in its own words before them ("The star record
+migration follows 047 (search vector): upgrade to it first") and when run a second time ("The star record migration has
+run already: tell the maintainers"). It adds `resources.relationship_record`, a stored generated column: the row's
+`relationship_snapshot` without `Embedding`, `MapEmbedding` and `MapEmbeddingModel`, null for a row with no snapshot,
+which every read of the map but a rebuild's with vectors reads (docs/dev/performance.md, What a dashboard read asks the
+map). PostgreSQL computes it at every insert and update, after the BEFORE triggers, so every writer of a snapshot (the
+engine's star saves, 009's trigger that marks a record Unavailable, a quarantine restore) keeps it in step and none
+names it. `guard_memory_resources` (047's) is replaced in place, line for line, with the new column left out of its
+whole-row comparison as `search_english` is; its search path is pinned and PUBLIC may not execute it. Adding the column
+rewrites `resources` once under its lock (well under a second at a few thousand rows). No record changes and no ticket
+moves, so dispatch need not be paused. An engine of the release before runs against it unchanged (it never names the
+column); this release's engine reads the column, so it needs the migration. A later migration that replaces
+`guard_memory_resources` must keep the column out of the comparison, and one that copies whole `resources` rows must
+leave the generated column out.
+
+## 148 `supervision_retired` (new, provisional number)
+
+Migration 148 requires 147, and refuses in its own words before it ("Migration 148 follows 147 (star record): upgrade
+to it first") and when run a second time ("Migration 148 has run already: tell the maintainers"). It adds one event
+name, `supervision_retired`, to `dispatch_log_event_check`, as 141 and 142 added theirs: the check is read, dropped and
+made again with the name in front of every name it allowed. The minute pass writes that event when it retires a
+supervision review the orchestrator's account move left unanswerable (docs/dev/dispatch.md, Proactive supervision). No
+table, view or function changes, no row changes, no notice, and no ticket moves, so dispatch need not be paused. An
+engine of the release before runs against it unchanged (it never writes the name); this release's engine writes it, so
+it needs the migration.
+
+## 149 `public_release_calls` (new, provisional number)
+
+Migration 149 requires 148, and refuses in its own words before it ("Migration 149 follows 148 (supervision retired):
+upgrade to it first") and when run a second time, or after part of it ran ("Migration 149 has run already, or in part:
+tell the maintainers"). It adds the public release calls (see Public release calls in docs/dev/work-layer.md): the readers `release_code_ticket`, `release_call`, `release_call_word`, `release_calls_on`,
+`release_call_required`, `release_call_needed`, `release_call_open`, `release_call_how` and `release_call_done_refusal`;
+`release_call_set` and `release_call_owner_reason`; the trigger `memory_release_call` on an update of `memories.tags`
+(`release_call_tags`), which keeps one call tag of the three; `work_owner_state` and `work_owner_close` with a `call`
+argument, the older signatures now calling them with none; and `dispatch_release_calls`, the supervision backstop
+(docs/dev/dispatch.md, Release calls backstop). It patches `work_report` (two lines) and `update_memory_work` (one line)
+in place from their current definitions (`pg_get_functiondef`), refusing to run if an anchor is not there exactly once
+("Migration 149 found an unexpected <function>: tell the maintainers"). Every function it adds or changes has its search
+path pinned, and PUBLIC may not execute it. No row changes, nothing is backfilled and no ticket moves, so dispatch need
+not be paused; nothing is gated until a project's Decisions note says `Public release calls v1: on`. One NOTICE counts
+the opted-in projects and their Done code tickets with no call or a pending one. An engine of the release before runs
+against it unchanged (its owner writes call the older signatures, refused only on Done of a code ticket with no call in
+an opted-in project); this release's engine passes the call, so it needs the migration. A later migration that
+replaces `work_report` or `update_memory_work` from its text must keep the lines this one adds.
+
+## 150 `team_record_unlink` (new, provisional number)
+
+Migration 150 follows 149 (public release calls); it needs only 148 and 146, and refuses in its own words before
+148 ("Migration 150 follows 148 (supervision retired): upgrade to it first") and when run a second time, or after part
+of it ran ("Migration 150 has run already, or in part: tell the maintainers"). It lets a login remove a `depends_on`
+link from a Family work item that is a team record for it (migration 146; docs/security.md, Household tickets are team
+records; team dependency removal). It adds `memory_team_unlink(uuid,made_links,boolean)` and replaces `memory_link_may_remove`
+(052, as 062 replaced it) in place, one line, from its current definition (`pg_get_functiondef`), refusing to run if
+that line is not there exactly once; its arguments, its answer for every other link and the refusal's words are
+unchanged. `unlink_memories` and the `connections` read both call it, so neither changes. Both functions have their
+search path pinned, and PUBLIC may not execute them. No row changes and no ticket moves, so dispatch need not be paused;
+a ticket whose last open `depends_on` link a client removes starts under its approval at dispatch's next pass, as when
+its prerequisite is finished. An engine of the release before runs against it unchanged (only who is refused changes).
+One NOTICE counts the `depends_on` links from a Family work item that it opens. A later migration that replaces
+`memory_link_may_remove` from its text must keep the new line.

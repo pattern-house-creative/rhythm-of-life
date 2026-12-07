@@ -7,7 +7,7 @@
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
         <intent><action android:name="android.intent.action.DIAL" /><data android:scheme="tel" /></intent>
     </queries>
-    <application android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:label="${launcherLabel}" android:icon="@drawable/rhythm_mark"
+    <application android:name=".LauncherApplication" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:label="${launcherLabel}" android:icon="@drawable/rhythm_mark"
         android:theme="@android:style/Theme.Material.NoActionBar" android:usesCleartextTraffic="false"
         android:supportsRtl="true">
         <service android:name=".LauncherListener" android:exported="false"
@@ -23,10 +23,19 @@
             android:taskAffinity="${applicationId}.capture" android:excludeFromRecents="true"
             android:launchMode="singleTop" android:theme="@style/QuickCaptureOverlay"
             android:windowSoftInputMode="adjustResize" />
-        <!-- The dashboard reader has a task of its own, so Home and app switches leave it in Recents. One at most;
-             Back finishes it and takes it out of Recents. Turning the phone keeps its page; it never outlives a restart. -->
+        <!-- The reader has a task for each open page (OpenPages.kt): one card in Recents per page, until it is swiped
+             away. Opening a page that has one brings it forward. Turning the phone keeps its page; no card outlives a
+             restart. 50 is the most cards Android keeps for one activity (16 unless told otherwise). -->
         <activity android:name=".ReaderActivity" android:exported="false"
-            android:taskAffinity="${applicationId}.reader" android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.reader" android:launchMode="standard"
+            android:documentLaunchMode="intoExisting" android:maxRecents="50"
+            android:autoRemoveFromRecents="true" android:persistableMode="persistNever"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale"
+            android:theme="@style/PageReader" android:windowSoftInputMode="adjustResize" />
+        <!-- Locked things (VaultActivity.kt): the APK's own page and vault code. Out of Recents, never restored, and
+             ended when left, so its key goes with it. -->
+        <activity android:name=".VaultActivity" android:exported="false" android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.vault" android:launchMode="singleTask"
             android:autoRemoveFromRecents="true" android:persistableMode="persistNever"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale"
             android:theme="@style/DashboardReader" android:windowSoftInputMode="adjustResize" />

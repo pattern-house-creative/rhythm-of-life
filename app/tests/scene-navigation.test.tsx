@@ -142,7 +142,7 @@ it("drifts back to the ambient sky after two idle minutes, but not while typing 
   vi.useFakeTimers();
   // Input re-arms the idle timer on the fake clock.
   fireEvent.pointerMove(window);
-  within(explorer).getByRole("textbox", { name: "Search knowledge" }).focus();
+  within(explorer).getByRole("textbox", { name: "Search the sky" }).focus();
   act(() => {
     vi.advanceTimersByTime(idleReturnMs + 50);
   });

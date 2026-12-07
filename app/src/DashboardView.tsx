@@ -11,7 +11,17 @@ import { createPortal } from "react-dom";
 import { Check, ChevronUp, RefreshCw } from "lucide-react";
 import { DashboardActions, type DashboardScreen } from "./DashboardActions";
 import { EditSheet } from "./DashboardEdits";
-import type { Dashboard, DashboardWriteRecord } from "./dashboards";
+import { LevelBadge, LevelSheet } from "./DashboardLevel";
+import { levelDone } from "./levelWords";
+import { ShareItem } from "./ShareSheet";
+import { SnapshotItem } from "./SnapshotSheet";
+import { useSharing } from "./sharingStore";
+import type {
+  Dashboard,
+  DashboardSummary,
+  DashboardWriteRecord,
+  LevelStep,
+} from "./dashboards";
 import type { GraphSession } from "./liveGraph";
 import {
   arrangeable,
@@ -37,6 +47,7 @@ import { FreshnessPhrases } from "./FreshnessPhrases";
 import type { WriteAnswer } from "./PageFrame";
 import { PartsGrid } from "./PartsGrid";
 import type { GridChange, GridOutcome } from "./PartsGrid";
+import { useColumnPlace } from "./useColumnPlace";
 import { useDashboardVersion } from "./useDashboardVersion";
 import "./DashboardView.css";
 import { useDashboardSelection } from "./dashboardControls";
@@ -48,7 +59,12 @@ const when = (iso: string) =>
 
 type Notice =
   | { kind: "done" | "undone"; write: DashboardWriteRecord }
-  | { kind: "failed"; reason: string };
+  | { kind: "failed"; reason: string }
+  | { kind: "said"; text: string };
+type LevelFields = Pick<
+  DashboardSummary,
+  "level" | "owner" | "household" | "moved" | "readAs" | "privateMove"
+>;
 
 // What a host draws in a dashboard's native parts (App.tsx, parts/nativeParts.tsx): each part in
 // its cell, with "Show everything" for a focused map wherever the dashboard is arranged, and a
@@ -96,6 +112,11 @@ export default function DashboardView({
   starTitle,
   toolbar,
   fullHeader,
+  openShare: shareHere,
+  focusAsk,
+  away = false,
+  stays = false,
+  resting = false,
 }: {
   id: string;
   session: Pick<
@@ -108,6 +129,7 @@ export default function DashboardView({
     | "dashboardAllowEdits"
     | "dashboardLayout"
     | "dashboards"
+    | "dashboardLevel"
   >;
   // A page asked to open a star; the app decides whether it can.
   onOpenStar: (graphId: string) => void;
@@ -119,6 +141,17 @@ export default function DashboardView({
   // External header slots keep the actions beside the host navigation.
   fullHeader?: HTMLElement | null;
   toolbar?: DashboardToolbar;
+  // Share in the settings menu, for a host that offers it without a toolbar (full screen): opens Settings → Sharing at
+  // a share. A toolbar's screen may offer it too (DashboardScreen.openShare).
+  openShare?: (share: string) => void;
+  // The Dashboards reader's panes (DashboardBrowser.tsx): raised to have the page take a focus held for this dashboard
+  // since it opened, and whether its pane is a tab out of sight (PageFrame).
+  focusAsk?: number;
+  away?: boolean;
+  // The launcher's reader, whose page stays through a read that fails (useDashboardVersion).
+  stays?: boolean;
+  // Out of sight on a phone, where it stays open: its feeds are not read until it shows again (useDashboardVersion).
+  resting?: boolean;
 }) {
   const {
     dashboard,
@@ -133,7 +166,9 @@ export default function DashboardView({
     now,
     arrangement,
     show,
-  } = useDashboardVersion(id, session);
+    retry,
+    trying,
+  } = useDashboardVersion(id, session, stays, resting);
   // The frame (dashboard and version) that has drawn.
   const [drawnFrame, setDrawnFrame] = useState<string | null>(null);
   // The versions, unfolded in place above the status line while choosing.
@@ -152,12 +187,18 @@ export default function DashboardView({
   const [edits, setEdits] = useState<{ key: string; on: boolean } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [pending, setPending] = useState(false);
+  // The level as a step here left it, for this version, until the dashboard is read again.
+  const [levelNow, setLevelNow] = useState<{
+    key: string;
+    fields: LevelFields;
+  } | null>(null);
   // How the grid is drawn in its box: as saved, or folded.
   const [fold, setFold] = useState<Fold>("saved");
   const writing = useRef(false);
   const frameKey = dashboard ? `${dashboard.id}:${dashboard.version}` : null;
   const drawn = frameKey !== null && drawnFrame === frameKey;
   const controls = useDashboardSelection(dashboard, drawn);
+  const around = useColumnPlace(id, drawn);
   // Per version: a newer one drawn in its place asks again.
   const editsOn =
     edits?.key === frameKey ? edits.on : (dashboard?.editsAllowed ?? false);
@@ -339,8 +380,69 @@ export default function DashboardView({
     }
   };
   const writable = !!dashboard?.writes.length;
+  // With memory scopes on, every dashboard carries its level (family-accounts.md section 7); a step
+  // here shows until the dashboard is read again, which the step asks for.
+  const levelled: (Dashboard & LevelFields) | null | undefined =
+    dashboard && levelNow?.key === frameKey
+      ? { ...dashboard, ...levelNow.fields }
+      : dashboard;
+  const stepLevel = async (to: "household" | "private", version?: number) => {
+    if (!dashboard || !session.dashboardLevel || writing.current) return;
+    writing.current = true;
+    setPending(true);
+    const key = frameKey!;
+    let step: LevelStep;
+    try {
+      step = await session.dashboardLevel(dashboard.id, to, version, undefined,
+        to === "private" ? levelled?.privateMove?.endingGuestShares : undefined);
+    } catch {
+      step = {
+        ok: false,
+        reason:
+          "The change may have been made: the answer didn't arrive. Look at the dashboard before trying again.",
+      };
+    }
+    setNotice(
+      step.ok
+        ? { kind: "said", text: levelDone(step) }
+        : { kind: "failed", reason: step.reason },
+    );
+    if (step.ok) {
+      // Read again for the level as the engine has it now (the Household's version and any waiting).
+      const again = session.dashboard
+        ? await session
+            .dashboard(dashboard.id, dashboard.version)
+            .catch(() => null)
+        : null;
+      const fields: LevelFields = again
+        ? {
+            level: again.level,
+            owner: again.owner,
+            household: again.household,
+            moved: again.moved,
+            privateMove: again.privateMove,
+            readAs: again.readAs,
+          }
+        : { level: step.level.level, owner: step.level.owner, privateMove: undefined };
+      setLevelNow({ key, fields });
+    }
+    setPending(false);
+    writing.current = false;
+  };
+  // Share beside Allow edits, only while sharing is on and only where the host offers it.
+  const openShare = shareHere ?? toolbar?.screen?.openShare;
+  const sharing = useSharing(!!openShare);
+  const shareable = !!openShare && sharing.phase === "on" && !!dashboard;
+  // Snapshot beside it wherever the host offers Share, whether or not sharing is on: a snapshot shares nothing itself.
+  const snapshotable = !!openShare && !!dashboard;
   const settings =
-    canMark || writable || toolbar?.screen || toolbar?.onReader ? (
+    canMark ||
+    !!levelled?.level ||
+    writable ||
+    shareable ||
+    snapshotable ||
+    toolbar?.screen ||
+    toolbar?.onReader ? (
       <DashboardActions
         id={id}
         screen={toolbar?.screen}
@@ -355,6 +457,30 @@ export default function DashboardView({
             on={editsOn}
             disabled={pending || !session.dashboardAllowEdits}
             onAllow={(on) => void allow(on)}
+          />
+        )}
+        {openShare && sharing.phase === "on" && dashboard && (
+          <ShareItem
+            dashboard={dashboard}
+            sharing={sharing}
+            openShare={openShare}
+          />
+        )}
+        {snapshotable && dashboard && (
+          <SnapshotItem
+            dashboard={dashboard}
+            data={current?.read ?? null}
+            edits={editsOn}
+            controls={controls.controls}
+            values={controls.selection.values}
+            sharing={sharing}
+          />
+        )}
+        {levelled?.level && (
+          <LevelSheet
+            dashboard={levelled}
+            step={session.dashboardLevel ? stepLevel : undefined}
+            disabled={pending}
           />
         )}
         {canMark && (
@@ -384,14 +510,26 @@ export default function DashboardView({
     return (
       <>
         {hostSettings}
-        <p
-          className="dashboard-status"
-          aria-busy={dashboard === undefined || undefined}
-        >
-          {dashboard === undefined
-            ? "Opening this dashboard…"
-            : "This dashboard is unavailable right now. Try again later."}
-        </p>
+        {dashboard === undefined ? (
+          <p className="dashboard-status" aria-busy="true">
+            Opening this dashboard…
+          </p>
+        ) : (
+          <div className="dashboard-status dashboard-unavailable">
+            <div role="status">
+              <h2>Dashboard unavailable</h2>
+              <p>It may have been deleted, or it can’t be read right now.</p>
+            </div>
+            {/* Busy, not disabled: the keyboard stays on it while the answer comes. */}
+            <button
+              type="button"
+              aria-disabled={trying || undefined}
+              onClick={() => trying || retry()}
+            >
+              {trying ? "Trying…" : "Try again"}
+            </button>
+          </div>
+        )}
       </>
     );
   const feeds = current?.read ? Object.entries(current.read.feeds) : [];
@@ -456,7 +594,7 @@ export default function DashboardView({
           This dashboard’s feeds are unavailable right now. Try again later.
         </p>
       ) : null}
-      <PageFrame
+      {!(dashboard.readScope && current && !current.read) && <PageFrame
         dashboard={dashboard}
         data={current?.read ?? null}
         edits={editsOn}
@@ -471,7 +609,11 @@ export default function DashboardView({
         onWrite={onWrite}
         selection={controls.selection}
         onSelectionDrawn={controls.acknowledge}
-      />
+        tilt
+        keep
+        focusAsk={focusAsk}
+        away={away}
+      />}
     </>
   );
   const top = (
@@ -503,7 +645,7 @@ export default function DashboardView({
     </>
   );
   return (
-    <div className="dashboard-view">
+    <div className="dashboard-view" ref={around}>
       {controls.ui}
       {hostSettings}
       {fullHeader !== undefined
@@ -552,6 +694,8 @@ export default function DashboardView({
         >
           {notice.kind === "failed" ? (
             notice.reason
+          ) : notice.kind === "said" ? (
+            notice.text
           ) : notice.kind === "undone" ? (
             <>Undone: {notice.write.summary}</>
           ) : (
@@ -678,6 +822,7 @@ export default function DashboardView({
             <span className="version-day">· {day(dashboard.savedAt)}</span>
             <ChevronUp size={13} aria-hidden="true" />
           </button>
+          {levelled?.level && <LevelBadge dashboard={levelled} />}
           <button
             className="icon-button"
             aria-label="Read the feeds again"

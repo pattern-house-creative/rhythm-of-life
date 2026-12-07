@@ -67,16 +67,22 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
     // a change to the quarantine changes this list in the same commit:
     // - every token is disabled, and who each one is stays (its name, role, plugin, hash and the person it is bound to);
     //   the engine's own principals keep theirs enabled;
-    // - old grants are removed (checked on their own);
+    // - old grants, ticket-scoped worker bindings and their claims are removed (checked on their own).
+    //   The action audit and ordinary claims survive intact;
     // - a snapshot row is blanked until the next rebuild (status, title, text and metadata, with the stored text
     //   vector 047 keeps of its title and text, and of its snapshot the four display fields 009's trigger writes:
-    //   Title, Url, References and Status) and keeps its id, subject, scope, provider, catalog id, source id and the
-    //   rest of its snapshot, the Scope and RetrievedAt that decide who reads it included;
+    //   Title, Url, References and Status, in the record 147 keeps beside it too) and keeps its id, subject, scope,
+    //   provider, catalog id, source id and the rest of its snapshot, the Scope and RetrievedAt that decide who reads it
+    //   included;
     // - its passages go with its status (005's trigger) until the index job makes them again; a memory's stay;
     // - a link the engine found to it keeps its ends and type, its evidence gone until the rebuild checks it (009's trigger);
     // - an unfinished sync job waits for review;
     // - a viewer session's one-time code not used yet is removed (028); a used one stays with the principal it made;
+    // - a vault recovery still waiting is removed (139), with a vault_recovery_ended row in the setup audit (checked on its
+    //   own); the household's recovery public key, each vault's wrapped keys and every locked thing's ciphertext stay;
     // - the admin audit (037) gains a row for each token disabled, as the system's job restore, and keeps every row it had;
+    // - every dashboard share not ended yet ends, as restored, with an ended row in its history (122); its people and the
+    //   rest of its history stay, its guests' logins disabled with every token;
     // - a memory in the trash gets the trash's retention again from the restore (14 days, or what it had left if longer),
     //   so the first daily purge never deletes what the restore brought back (038); one trashed more than 351 days before
     //   the restore is dated 351 days before it, so 025's bound of 365 days leaves it the 14 (its audit row keeps when).
@@ -85,9 +91,16 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
     {
         ["principals"] = "SELECT CASE WHEN t.role<>'system' THEN to_jsonb(t)-'enabled' ELSE to_jsonb(t) END FROM principals t",
         ["grants"] = "SELECT NULL::jsonb WHERE false",
+        ["vault_recoveries"] = "SELECT NULL::jsonb WHERE false",
+        ["dispatch_work_bindings"] = "SELECT NULL::jsonb WHERE false",
+        ["memory_work_claims"] = """
+            SELECT to_jsonb(c) FROM memory_work_claims c WHERE NOT EXISTS(SELECT 1 FROM dispatch_work_actions a
+              WHERE a.operation='claim_work' AND a.ticket=c.memory_id AND a.claim_id=c.claim_id)
+            """,
         ["resources"] = $"""
-            SELECT CASE WHEN {Blanked("t")} THEN to_jsonb(t)-ARRAY['status','title','content','search_english','metadata','relationship_snapshot']
-              || jsonb_build_object('relationship_snapshot',t.relationship_snapshot-ARRAY['Title','Url','References','Status'])
+            SELECT CASE WHEN {Blanked("t")} THEN to_jsonb(t)-ARRAY['status','title','content','search_english','metadata','relationship_snapshot','relationship_record']
+              || jsonb_build_object('relationship_snapshot',t.relationship_snapshot-ARRAY['Title','Url','References','Status'],
+                'relationship_record',t.relationship_record-ARRAY['Title','Url','References','Status'])
               ELSE to_jsonb(t) END FROM resources t
             """,
         ["resource_chunks"] = $"SELECT to_jsonb(t) FROM resource_chunks t WHERE NOT EXISTS(SELECT 1 FROM resources r WHERE r.id=t.resource_id AND {Blanked("r")})",
@@ -99,15 +112,17 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
         ["viewer_codes"] = "SELECT to_jsonb(t) FROM viewer_codes t WHERE t.used_at IS NOT NULL",
         ["admin_events"] = "SELECT to_jsonb(t) FROM admin_events t WHERE t.job IS DISTINCT FROM 'restore'",
         ["memory_trash"] = "SELECT to_jsonb(t)-ARRAY['purge_after','trashed_at'] FROM memory_trash t",
+        ["dashboard_shares"] = "SELECT to_jsonb(t)-ARRAY['ended_at','ended_why'] FROM dashboard_shares t",
+        ["dashboard_share_history"] = "SELECT to_jsonb(t) FROM dashboard_share_history t WHERE t.detail->>'why' IS DISTINCT FROM 'restore'",
     };
 
-    // The tables the fixture leaves empty on purpose: the old grants, compared on their own; and job state that names no
+    // The tables the fixture leaves empty on purpose: the old grants and a waiting vault recovery, compared on their own; and job state that names no
     // one's record (the index job's progress and its rows with no passages, the map's refresh requests). Every other
     // table must hold rows before the backup, so the comparison proves something for each, and a table a later migration
     // adds fails the test until the fixture seeds it.
     // The work layer's records (102) are written only by its checked functions and by an upgrade's carry-over, and this
     // install was never upgraded across it: WorkLayerTests covers them.
-    static readonly string[] LeftEmpty = ["dispatch_claim_threads", "embedding_backfill", "grants", "no_passages", "relationship_refresh_requests", "work_agent_filings", "work_approvals", "work_grills", "work_lanes", "work_receipts"];
+    static readonly string[] LeftEmpty = ["charter_notices", "charter_notices_seen", "charter_suggestions", "dispatch_claim_threads", "dispatch_work_bindings", "embedding_backfill", "goal_learnings", "grants", "grill_verdicts", "no_passages", "relationship_refresh_requests", "vault_recoveries", "work_agent_filings", "work_goal_findings", "work_goal_looks", "work_grills", "work_lanes", "work_receipts"];
 
     // Every table of the schema as one JSON text, rows in a fixed order; for the quarantined tables, what a restore keeps.
     static async Task<SortedDictionary<string, string>> Tables(NpgsqlDataSource source)
@@ -193,7 +208,7 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
             var captureToken = File.ReadAllText(Path.Combine(folder, "capture"));
             var mirrored = (await new MemoryStore(source).Capture(feed, new("DEMO: a fictional tracker item.", Mirror: "restore:item/1"), "restore-feed", null, default)).Id;
             var appToken = Principals.NewToken();
-            await principals.SyncApp(appToken, default);
+            var appPrincipal = (await principals.SyncApp(appToken, default))!.Value;
             await principals.System(Principals.GraphName, default);
             var project = Guid.NewGuid();
             await MemoryRows.Run(source, """
@@ -297,6 +312,31 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
             // run, a dashboard of each with a log write in Alex's name, a pin of each and Family's corner card.
             var alexDashboard = await Dashboard(source, "alex", alexClient, "rhythm:alex:steps");
             var familyDashboard = await Dashboard(source, "household", harness, "rhythm:household:notes");
+            // The household dashboard Alex takes private and then shares back at version 1. The restore must keep both
+            // the record of her move and the household's approved version and layout.
+            var movedDashboard = await Dashboard(source, "alex", alexClient, "rhythm:household:notes");
+            await MemoryRows.Run(source, """
+                UPDATE dashboards SET private_by='move' WHERE id=@board;
+                INSERT INTO private_moves(kind,dashboard_id,person_id,principal_id,title)
+                  VALUES('dashboard',@board,'alex',@alex,'DEMO dashboard');
+                INSERT INTO dashboard_household_shares(dashboard_id,person_id,approved_version,shared_by,layout)
+                  SELECT @board,'alex',1,@alex,layout FROM dashboard_layout(@board,1);
+                """, ("alex", alexClient), ("board", movedDashboard));
+            // A share of Family's dashboard with one made-up guest (122), live until the restore, which ends it: a restore never
+            // brings back a share or a person ended or removed since. Its guest's login is disabled with every token.
+            var shared = Guid.Parse((string)(await new ShareStore(source).Make(appPrincipal, familyDashboard, 1, ["guest@example.invalid"], "Alex",
+                DateTimeOffset.UtcNow.AddDays(30), default))["id"]!);
+            // A change that guest made (125): their log entry, recorded as their own login, and its request, done. A restore
+            // keeps both as they were; the guest's login is disabled with the share's end.
+            await MemoryRows.Run(source, """
+                WITH g AS (SELECT x.id AS person,x.guest FROM dashboard_share_people x WHERE x.share_id=@share),
+                w AS (INSERT INTO dashboard_writes(id,dashboard_id,version,name,kind,target,summary,after,written_by,subject_id)
+                  SELECT gen_random_uuid(),@family,1,'log','log','{"subject":"household"}','DEMO guest entry','{"text":"DEMO"}',g.guest,'household'
+                  FROM g RETURNING id,written_by)
+                INSERT INTO dashboard_share_writes(guest,request,share_id,person,dashboard_id,version,name,ask,state,write_id,answer,done_at)
+                  SELECT g.guest,gen_random_uuid(),@share,g.person,@family,1,'log',repeat('a',64),'done',w.id,'{"ok":true}',now()
+                  FROM g JOIN w ON w.written_by=g.guest
+                """, ("share", shared), ("family", familyDashboard));
             await MemoryRows.Run(source, """
                 INSERT INTO insights(id,kind,title,summary,why_it_matters,next_step,points,evidence_level,limitations,stars,sources,
                   generated_by,generated_at,sources_as_of,saved_by,subject_id,scope,sources_checked)
@@ -351,6 +391,17 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                 INSERT INTO viewer_codes(code_hash,person_id,created_at,expires_at,used_at,principal_id) VALUES
                   ('demo-used-code-hash','alex',now(),now()+interval '30 minutes',now(),@viewer),
                   ('demo-unused-code-hash','alex',now(),now()+interval '30 minutes',NULL,NULL);
+                -- Alex's vault (139): the household's recovery public key, her wrapped keys, a locked note's ciphertext (made-up
+                -- bytes of the formats' lengths) and a recovery waiting for her, which the quarantine ends.
+                INSERT INTO vault_recovery_keys(id,public_key,made_by)
+                  VALUES('00000000-0000-4000-8000-0000000000e1',jsonb_build_object('kty','EC','crv','P-256','x',repeat('A',43),'y',repeat('B',43)),'alex');
+                INSERT INTO vault_keys(person_id,iterations,salt,wrapped,key_check,recovery_key,recovery_wrapped)
+                  VALUES('alex',600000,decode(repeat('5a',16),'hex'),decode('01'||repeat('ab',60),'hex'),decode(repeat('c3',32),'hex'),
+                    '00000000-0000-4000-8000-0000000000e1',decode('01'||repeat('7e',125),'hex'));
+                INSERT INTO vault_items(id,person_id,kind,size,ciphertext,created_at,updated_at)
+                  VALUES('00000000-0000-4000-8000-0000000000e2','alex','note',41,decode('01'||repeat('9f',40),'hex'),now(),now());
+                INSERT INTO vault_recoveries(person_id,iterations,package,made_by,expires_at)
+                  VALUES('alex',600000,decode('01'||repeat('3d',76),'hex'),@viewer,now()+interval '1 hour');
                 INSERT INTO job_cursors(job,scope,cursor,finished_night) VALUES('demo-walk','','{"after":3}','2026-10-20'),('demo-walk','alex','{"seen":2}',NULL);
                 INSERT INTO connector_definitions(id,name,version,protocols,protocol,endpoint,descriptor)
                   VALUES('demo-board','Demo board','1.0.0','{1}',1,'http://connector-demo-board:8080','{"connector":{"id":"demo-board"}}');
@@ -371,6 +422,8 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                     '{"address":"https://t3.example.invalid/mcp","access":"operate","signIn":1,"projects":{"proj-demo":{"collection":"demo"}}}','{demo}');
                 INSERT INTO agent_threads(connection_id,thread_id,project_id,collection,title,status)
                   VALUES('00000000-0000-4000-8000-0000000000c3','thread-demo','proj-demo','demo','DEMO session','running');
+                INSERT INTO dispatch_hygiene(connection_id,thread_id,checked_at,reason)
+                  VALUES('00000000-0000-4000-8000-0000000000c3','thread-demo',now(),'The session still holds work.');
                 INSERT INTO agent_turns(connection_id,run_id,thread_id,ordinal,status)
                   VALUES('00000000-0000-4000-8000-0000000000c3','run-demo','thread-demo',1,'running');
                 INSERT INTO agent_actions(id,connection_id,verb,target,fingerprint,sign_in,principal_id,state)
@@ -379,21 +432,38 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                 """, ("bins", bins), ("p", harness));
             // Dispatch (106): the T3's settings, a lead, a notice and a decision in the log. The history 102, 105 and 106 kept went
             // with migration 109, which this database has run (FinishMigrationTests restores a dump made before 109 instead).
+            var workStore = new MemoryStore(source);
+            var assigned = await workStore.CreateWork(alexClient, new("DEMO: paint the gate.", [], "shared", Project: "demo"),
+                "task", "ready", null, null, MemoryLogins.Mcp, default);
+            var ticket = assigned.Write.Id;
+            await workStore.ClaimWork(alexClient, ticket, null, "Demo worker", assigned.Write.Revision, MemoryLogins.Mcp, default);
             await MemoryRows.Run(source, """
                 INSERT INTO dispatch_settings(connection_id,mode,orchestrator,project_rules)
                   SELECT '00000000-0000-4000-8000-0000000000c3','paused','thread-demo',jsonb_build_object(id::text,'{"ship":false}'::jsonb) FROM memory_projects LIMIT 1;
                 INSERT INTO dispatch_leads(id,connection_id,project_id,title,thread,state,source)
-                  SELECT '00000000-0000-4000-8000-0000000000d3','00000000-0000-4000-8000-0000000000c3',id,'DEMO lead','thread-demo','running','orchestrator' FROM memory_projects LIMIT 1;
+                  SELECT '00000000-0000-4000-8000-0000000000d3','00000000-0000-4000-8000-0000000000c3',project_id,'DEMO lead','thread-demo','running','orchestrator' FROM memories WHERE id=@ticket;
                 INSERT INTO dispatch_log(event,kind,connection_id,ticket,lead,to_role,revision,summary,key)
                   VALUES('review','notice','00000000-0000-4000-8000-0000000000c3',@bins,'00000000-0000-4000-8000-0000000000d3','lead',1,'DEMO review','demo-notice-key');
                 INSERT INTO dispatch_log(event,kind,connection_id,decision,actor,choice,result)
                   VALUES('route','decision','00000000-0000-4000-8000-0000000000c3',gen_random_uuid(),'thread-demo','{"op":"route"}','{}');
+                -- The live assignment and the audit of its claim have different restore lifetimes.
+                INSERT INTO work_approvals(ticket,project_id,grant_id,source,item_revision,lead,handed_at)
+                  SELECT m.id,m.project_id,gen_random_uuid(),'owner',m.revision,l.id,now()
+                  FROM memories m JOIN dispatch_leads l ON l.project_id=m.project_id WHERE m.id=@ticket;
+                INSERT INTO dispatch_work_bindings(id,approval,lead,t3_project,worker,target)
+                  SELECT gen_random_uuid(),id,lead,'proj-demo','thread-worker','demo-target' FROM work_approvals WHERE ticket=@ticket;
+                INSERT INTO dispatch_work_actions(nonce,transaction_id,ticket,binding,grant_id,worker,worker_run,principal_id,
+                  operation,claim_id,revision_before,revision_after,request_hash,answer)
+                  SELECT gen_random_uuid(),pg_current_xact_id(),a.ticket,b.id,a.grant_id,b.worker,'run-demo',c.claimed_by,
+                    'claim_work',c.claim_id,1,a.item_revision,sha256('demo'::bytea),'{"ok":true}'::jsonb
+                  FROM work_approvals a JOIN dispatch_work_bindings b ON b.approval=a.id
+                  JOIN memory_work_claims c ON c.memory_id=a.ticket WHERE a.ticket=@ticket;
                 -- The model pool's records (105): a limit and a move, written here as its functions would.
                 INSERT INTO model_limits(connection_id,instance,model,until,until_from,set_by)
                   VALUES('00000000-0000-4000-8000-0000000000c3','acct-a','model-one',now()+interval '1 hour','owner','owner');
                 INSERT INTO model_moves(connection_id,thread,role,why,to_instance,to_model,state,key)
                   VALUES('00000000-0000-4000-8000-0000000000c3','thread-demo','worker','owner','acct-b','model-two','done','owner:restore-demo');
-                """, ("bins", bins));
+                """, ("bins", bins), ("ticket", ticket));
             await MemoryRows.Run(source, """
                 INSERT INTO handoff_pickups(memory_id,state,how,revision,by_label,connection_id,thread_id,until)
                   VALUES(@bins,'picked_up','t3',1,'DEMO session','00000000-0000-4000-8000-0000000000c3','thread-demo',now()+interval '1 day');
@@ -419,6 +489,10 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                 INSERT INTO dashboard_deletions(dashboard_id,title,test,deleted_by)
                 VALUES(gen_random_uuid(),'DEMO removed dashboard',true,@p)
                 """, ("p", harness));
+            // The grill's stored words (130): the operator's change survives a backup and restore.
+            await MemoryRows.Run(source, """
+                INSERT INTO grill_instructions(words,changed_by,reason) VALUES('DEMO: Ask one question at a time.',@p,'DEMO shorter grill')
+                """, ("p", harness));
             var readerProject = (await new MemoryStore(source).CreateProject(alexClient, new("Restore reader samples", Scope: "shared"),
                 MemoryLogins.Mcp, default)).Project.Id;
             await principals.Create("restore-reader", "reader", null, null, Path.Combine(folder, "reader"), default, readProject: readerProject);
@@ -434,6 +508,9 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
             Assert.Contains(alexDashboard.ToString(), before["dashboards"]);
             Assert.Contains("\"sources_checked\": [\"fx-restore-drive\"]", before["insights"]);
             Assert.Equal(1L, await MemoryRows.Scalar(source, "SELECT count(*) FROM grants"));
+            Assert.Equal(1L, await MemoryRows.Scalar(source, "SELECT count(*) FROM vault_recoveries"));
+            Assert.Equal(1L, await MemoryRows.Scalar(source, "SELECT count(*) FROM dispatch_work_bindings"));
+            Assert.Equal(1L, await MemoryRows.Scalar(source, "SELECT count(*) FROM memory_work_claims WHERE memory_id=@t", ("t", ticket)));
             // The tokens anyone was given that are enabled now, which the quarantine disables and the admin audit records.
             var given = (long)(await MemoryRows.Scalar(source,
                 "SELECT count(*) FROM principals WHERE enabled AND (role IN ('harness','reader','ingest','legacy','capture') OR role='app' AND person_id IS NOT NULL)"))!;
@@ -456,6 +533,20 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                 // map's star for a memory as every other, with its passage and the evidence of the link found to it; the
                 // memory's own row, text and passage are not in it; the unfinished sync job waits for review.
                 Assert.Equal(0L, await MemoryRows.Scalar(restored, "SELECT count(*) FROM grants"));
+                // A vault recovery waiting at the backup is ended, and the setup audit says the restore ended it; Alex's vault
+                // and her locked note's ciphertext are back as they were (Same, above).
+                Assert.Equal(0L, await MemoryRows.Scalar(restored, "SELECT count(*) FROM vault_recoveries"));
+                Assert.Equal(1L, await MemoryRows.Scalar(restored,
+                    "SELECT count(*) FROM admin_events WHERE event='vault_recovery_ended' AND job='restore' AND detail->>'step'='restore'"));
+                Assert.Equal(0L, await MemoryRows.Scalar(restored, "SELECT count(*) FROM dispatch_work_bindings"));
+                Assert.Equal(0L, await MemoryRows.Scalar(restored, "SELECT count(*) FROM memory_work_claims WHERE memory_id=@t", ("t", ticket)));
+                // The share is ended by the restore, its history says so, and its guest's login is disabled.
+                Assert.Equal("restored ended", await MemoryRows.Scalar(restored,
+                    "SELECT s.ended_why||' '||(share_json(s.id)->>'state') FROM dashboard_shares s WHERE s.id=@s", ("s", shared)));
+                Assert.Equal(1L, await MemoryRows.Scalar(restored,
+                    "SELECT count(*) FROM dashboard_share_history WHERE share_id=@s AND event='ended' AND detail->>'why'='restore'", ("s", shared)));
+                Assert.Equal(0L, await MemoryRows.Scalar(restored,
+                    "SELECT count(*) FROM dashboard_share_people x JOIN principals p ON p.id=x.guest WHERE x.share_id=@s AND p.enabled", ("s", shared)));
                 foreach (var blanked in new[] { star, drive })
                     Assert.Equal("revoked Unavailable ", await MemoryRows.Scalar(restored, "SELECT status||' '||title||' '||content FROM resources WHERE id=@id", ("id", blanked)));
                 // A blanked row's stored text vector (047) follows its blanked words: none of the old ones is searchable.
@@ -497,7 +588,7 @@ public sealed class MemoryRestoreTests(DatabaseFixture fixture) : IClassFixture<
                 // token's principal, which no one is given, is not recorded.
                 Assert.Equal(given, await MemoryRows.Scalar(restored,
                     "SELECT count(*) FROM admin_events WHERE event='token_disabled' AND channel='system' AND job='restore' AND actor_id IS NULL"));
-                Assert.Equal(given, await MemoryRows.Scalar(restored, "SELECT count(*) FROM admin_events WHERE job='restore'"));
+                Assert.Equal(given + 1, await MemoryRows.Scalar(restored, "SELECT count(*) FROM admin_events WHERE job='restore'"));
                 Assert.Equal(true, await MemoryRows.Scalar(restored, "SELECT enabled FROM principals WHERE role='system' AND name=@n", ("n", Principals.GraphName)));
                 // The app's token comes back from its file at the engine's start, as before; nothing else does: not the
                 // viewer credential, an app principal too, nor the tokens bound to people.

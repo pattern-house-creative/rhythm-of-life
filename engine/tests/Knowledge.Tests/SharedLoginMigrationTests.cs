@@ -47,7 +47,11 @@ public sealed class SharedLoginMigrationTests
         var config = TestSettings.Use();
         await new Principals(source).Install(config, default);
         var house = await Scoped.Principal(source, "shared-house", "harness");
-        var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+        // The household's app login as SyncApp makes one, written directly: this database stops before migration 126,
+        // whose screen column today's SyncApp reads.
+        var app = Guid.NewGuid();
+        await MemoryRows.Run(source, "INSERT INTO principals(id,name,token_hash,role) VALUES(@id,'app',@h,'app')",
+            ("id", app), ("h", Hashing.Hash(Principals.NewToken())));
         var ticket = (await new MemoryStore(source).CreateWork(house, new("DEMO: try it on a phone", Project: "demo-app"), "task", "ready", null, null,
             MemoryLogins.Mcp, default)).Write;
         var check = Guid.NewGuid();

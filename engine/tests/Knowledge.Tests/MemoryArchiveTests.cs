@@ -17,6 +17,27 @@ namespace Knowledge.Tests;
 // its own throwaway installs on the test server. Fictional people only: alex, sam and the household; every text is DEMO.
 public sealed class MemoryArchiveTests
 {
+    [PostgresFact] public async Task CollectionPrivacyTests_owner_can_restore_the_retained_settings_without_publishing_an_alias()
+    {
+        await using var source = await Install.Make();
+        await using var target = await Install.Make();
+        var p = (await source.Store.CreateProject(source.Who.Alex,
+            new("DEMO archive shelf", Description: "DEMO original description", Aliases: ["archive-private-alias"]), MemoryLogins.Mcp, default)).Project;
+        async Task Move(Install db, string scope)
+        {
+            var preview = await db.Store.CollectionPrivacy(db.Who.Alex, p.Id, scope, null, null, MemoryLogins.Mcp, default);
+            await db.Store.CollectionPrivacy(db.Who.Alex, p.Id, scope, (string)preview["basis"]!, [], MemoryLogins.Mcp, default);
+        }
+        await Move(source, "shared");
+        Assert.DoesNotContain("archive-private-alias", await source.Export("sam"));
+        Assert.Equal(1, (await target.Import(await source.Export("alex"), "alex", family: true)).Count("project", "added"));
+        Assert.DoesNotContain("archive-private-alias", await target.Export("sam"));
+        await Move(target, "private");
+        var restored = Assert.Single(await target.Store.Projects(target.Who.Alex, new(Name: p.Slug), default));
+        Assert.Equal("DEMO original description", restored.Description);
+        Assert.Contains("archive-private-alias", restored.Aliases);
+    }
+
     static readonly MemoryCall Terminal = new("cli", "DEMO terminal");
 
     // An install of its own: migrated, started with `people`, its recorded mode set, and Family as the switch's first

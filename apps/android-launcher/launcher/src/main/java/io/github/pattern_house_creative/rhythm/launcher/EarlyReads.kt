@@ -28,20 +28,40 @@ internal object EarlyReads {
     /** How long an answer may wait for its page. A page asks within a second or two of its read. */
     const val FRESH_MS = 15_000L
     private const val INSTANCE = "/api/instance"
+    private const val CARD_PAGE = "/launcher-card.html"
     /** How long a page waits for a read still in flight before it reads for itself. */
     private const val WAIT_MS = 30_000L
 
-    internal class Answer(val type: String, val body: ByteArray, val at: Long)
-    private class Read(val origin: String, val future: CompletableFuture<Answer?>, val started: Long)
+    internal class Answer(val type: String, val body: ByteArray, val at: Long, val viewer: ByteArray,
+        val headers: Map<String, String> = emptyMap())
+    /** A launcher page read ahead: its content type, body and the headers it keeps (HouseholdClient.pageHeaders). */
+    internal class Page(val type: String, val body: ByteArray, val headers: Map<String, String>)
+    private class Read(val origin: String, val started: Long) {
+        val future = CompletableFuture<Answer?>()
+        val taken = java.util.concurrent.atomic.AtomicBoolean(false)
+    }
 
     private val reads = ConcurrentHashMap<String, Read>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     internal var clock: () -> Long = SystemClock::elapsedRealtime
+    // Compare the WebView's current cookie jar without keeping cookie contents in the read cache.
+    internal var cookiesFor: (String) -> String? = { origin ->
+        runCatching { withWebProvider { android.webkit.CookieManager.getInstance().getCookie(origin) }.orEmpty() }.getOrNull()
+    }
+    private fun viewer(cookies: String): ByteArray =
+        java.security.MessageDigest.getInstance("SHA-256").digest(cookies.toByteArray(Charsets.UTF_8))
     /** One read: its content type and body when the household answered 200 with JSON, else null. */
-    internal var fetch: suspend (origin: String, path: String) -> Pair<String, ByteArray>? = { origin, path -> HouseholdClient(origin).early(path) }
+    internal var fetch: suspend (origin: String, path: String, cookies: String) -> Pair<String, ByteArray>? =
+        { origin, path, cookies -> HouseholdClient(origin).early(path, cookies) }
+    /** A page's own document: 200 HTML that sets no cookie, else null (HouseholdClient.earlyPage). */
+    internal var fetchPage: suspend (origin: String, path: String, cookies: String) -> Page? =
+        { origin, path, cookies -> HouseholdClient(origin).earlyPage(path, cookies) }
 
-    /** A read made ahead of a page, and the one its answer leads to (a version's data, once the version is known). */
-    internal class Ahead(val path: String, val next: ((ByteArray) -> String?)? = null)
+    /**
+     * A read made ahead of a page, and the one its answer leads to (a version's data, once the version is known).
+     * [page]: the page's own document rather than one of its reads.
+     */
+    internal class Ahead(val path: String, val page: Boolean = false, val next: ((ByteArray) -> String?)? = null)
     /** The version a dashboard read names, or null. */
     internal var versionOf: (ByteArray) -> Int? = { body ->
         runCatching { org.json.JSONObject(body.toString(Charsets.UTF_8)).getJSONObject("dashboard").getInt("version") }
@@ -51,8 +71,13 @@ internal object EarlyReads {
     /** One page's reads ahead: the page they belong to ("card:<id>" or "reader:<id>") and the reads. */
     internal class Plan(val page: String, val reads: List<Ahead>)
 
-    /** What a card for [dashboard] asks for first: the household's settings, the latest version, then its preview data. */
-    fun cardReads(dashboard: String) = Plan("card:$dashboard", dashboardReads(dashboard, "&data=1&preview=1"))
+    /**
+     * What a card for [dashboard] asks for first: the card page itself, the household's settings, the latest version, then
+     * its preview data. With the page read here too, a card that opens as Home starts needs no connection of its own
+     * before it draws: its scripts and styles come from the WebView's cache.
+     */
+    fun cardReads(dashboard: String) =
+        Plan("card:$dashboard", listOf(Ahead(CARD_PAGE, page = true)) + dashboardReads(dashboard, "&data=1&preview=1"))
     /** What the reader asks for first for [dashboard]: the settings, the latest version, then all of its data. */
     fun readerReads(dashboard: String) = Plan("reader:$dashboard", dashboardReads(dashboard, "&data=1"))
     // The addresses the pages' own reads use (apiClient.ts dashboardPath), so an answer read here matches the page's ask.
@@ -78,7 +103,7 @@ internal object EarlyReads {
         val id = runCatching { java.net.URLDecoder.decode((card ?: reader)!!.groupValues[1].replace("+", "%2B"), "UTF-8") }.getOrNull()
             ?.takeIf { it.isNotBlank() && it.length <= 1000 && it.none { c -> c < ' ' } } ?: return null
         return when {
-            card != null && page == "/launcher-card.html" -> cardReads(id)
+            card != null && page == CARD_PAGE -> cardReads(id)
             reader != null && page == "/$LAUNCHER_READER" -> readerReads(id)
             else -> null
         }
@@ -88,20 +113,31 @@ internal object EarlyReads {
     /** Starts each of [plan]'s reads not in flight or answered recently for its page, and each read an answer leads to. */
     fun start(origin: String, plan: Plan?) {
         if (plan == null || householdOrigin(origin) != origin) return
+        startReads(origin, plan)
+    }
+
+    @Synchronized private fun startReads(origin: String, plan: Plan) {
         val now = clock()
         for (read in plan.reads) {
             val key = key(origin, plan.page, read.path)
             val kept = reads[key]
             if (kept != null && (!kept.future.isDone || kept.future.getNow(null)?.let { now - it.at < FRESH_MS } == true)) continue
-            val flight = Read(origin, CompletableFuture(), now)
+            val flight = Read(origin, now)
             reads[key] = flight
             scope.launch {
-                val answer = try { fetch(origin, read.path)?.let { (type, body) -> Answer(type, body, clock()) } }
+                // CookieManager may initialize WebView on first use. Keep it off Home's UI thread.
+                val cookies = cookiesFor(origin)
+                val answer = try { cookies?.let { sent ->
+                    if (read.page) fetchPage(origin, read.path, sent)?.let { Answer(it.type, it.body, clock(), viewer(sent), it.headers) }
+                    else fetch(origin, read.path, sent)?.let { (type, body) -> Answer(type, body, clock(), viewer(sent)) }
+                } }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
                 // What it leads to is asked for before the page can see this answer, so the page's next ask finds it.
-                if (answer != null && reads[key] === flight)
-                    read.next?.invoke(answer.body)?.let { start(origin, Plan(plan.page, listOf(Ahead(it)))) }
-                flight.future.complete(answer)
+                synchronized(this@EarlyReads) {
+                    if (answer != null && reads[key] === flight)
+                        read.next?.invoke(answer.body)?.let { startReads(origin, Plan(plan.page, listOf(Ahead(it)))) }
+                    flight.future.complete(answer.takeIf { reads[key] === flight })
+                }
                 if (answer == null) reads.remove(key, flight)
                 // An answer no page took in time is let go, so a large read is not held for nothing.
                 else { kotlinx.coroutines.delay(FRESH_MS); reads.remove(key, flight) }
@@ -112,19 +148,26 @@ internal object EarlyReads {
     /** The answer read ahead for the GET of [url] by the page at [pageUrl] on [origin], at most once; null: the page reads it. */
     fun take(origin: String, pageUrl: String, url: String, method: String): WebResourceResponse? {
         val answer = answer(origin, pageUrl, url, method) ?: return null
-        return WebResourceResponse(answer.type.substringBefore(';').trim(), "utf-8", 200, "OK",
-            mapOf("Content-Type" to answer.type, "Cache-Control" to "private, no-store, max-age=0"),
+        val charset = Regex("charset=\"?([A-Za-z0-9._-]{1,40})", RegexOption.IGNORE_CASE).find(answer.type)?.groupValues?.get(1) ?: "utf-8"
+        return WebResourceResponse(answer.type.substringBefore(';').trim(), charset, 200, "OK",
+            answer.headers + mapOf("Content-Type" to answer.type, "Cache-Control" to "private, no-store, max-age=0"),
             ByteArrayInputStream(answer.body))
     }
 
     internal fun answer(origin: String, pageUrl: String, url: String, method: String): Answer? {
         if (method != "GET" || !sameOrigin(origin, url)) return null
         val page = planFor(origin, pageUrl)?.page ?: return null
-        val read = reads.remove(key(origin, page, url.removePrefix(origin).substringBefore('#'))) ?: return null
+        val key = key(origin, page, url.removePrefix(origin).substringBefore('#'))
+        val read = reads[key] ?: return null
+        if (!read.taken.compareAndSet(false, true)) return null
         val answer = try {
             read.future.get(maxOf(0L, read.started + WAIT_MS - clock()), TimeUnit.MILLISECONDS)
-        } catch (_: Exception) { null } ?: return null
-        return answer.takeIf { clock() - it.at < FRESH_MS }
+        } catch (_: Exception) { null }
+        val viewer = answer?.let { cookiesFor(origin)?.let(::viewer) }
+        return synchronized(this) {
+            val current = reads.remove(key, read)
+            answer?.takeIf { current && viewer != null && it.viewer.contentEquals(viewer) && clock() - it.at < FRESH_MS }
+        }
     }
 
     private val homeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -132,8 +175,10 @@ internal object EarlyReads {
     fun firstHome() = homeStarted.compareAndSet(false, true)
 
     /** Forgets every read for [origin] (all of them without one). */
-    fun forget(origin: String? = null) {
-        reads.entries.removeIf { origin == null || it.value.origin == origin }
+    @Synchronized fun forget(origin: String? = null) {
+        for ((key, read) in reads) {
+            if ((origin == null || read.origin == origin) && reads.remove(key, read)) read.future.complete(null)
+        }
     }
 
     internal fun pending() = reads.keys.toSet()

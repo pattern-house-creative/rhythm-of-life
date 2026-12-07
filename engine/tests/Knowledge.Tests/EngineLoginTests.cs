@@ -162,9 +162,16 @@ public sealed class EngineLoginTests(DatabaseFixture fixture) : IClassFixture<Da
     // that they were brought back, which makes every step wait, and deletes and moves nothing (OffboardingTests).
     // The work layer's minute pass (102) is one too: work_issue_standing approves only what a project's rule the operator set
     // lists, under the native owner and the generation read, and work_lane_observe adds only the threads seen on a lane's branch.
-    static readonly string[] Jobs = ["prune_memory_requests", "prune_recall_log", "purge_memory_trash", "memory_staleness_pass", "prune_made_links",
+    // Dashboard sharing's two triggers (122) have no caller either: dashboard_share_version_saved, on a dashboard's new version,
+    // only adds version_held to that dashboard's live shares' history; dashboard_share_deleted, before a dashboard's delete,
+    // ends only that dashboard's shares and disables their guests' logins (ShareTests). Every share function that writes
+    // checks its caller (app for the owner's, share-door for the door's). Guest changes' trigger (125) has none either:
+    // dashboard_share_change_undone, after a write's Undo, only adds change_undone to the history of the share whose guest
+    // made that write (ShareWriteTests).
+    static readonly string[] Jobs =["prune_memory_requests", "prune_recall_log", "purge_memory_trash", "memory_staleness_pass", "prune_made_links",
         "memory_insight_accrue", "offboard_close", "dispatch_auto_approve", "work_lane_observe"];
-    static readonly string[] Triggers = ["offboarding_returned"];
+    static readonly string[] Triggers = ["offboarding_returned", "dashboard_share_version_saved", "dashboard_share_deleted", "dashboard_share_change_undone",
+        "memory_event_charter_guard"];
     static readonly string[] Operator = ["import_memory", "import_memory_commitment", "import_memory_decision", "import_memory_due", "import_memory_standing", "import_memory_work", "import_memory_link",
         "import_memory_project", "import_second_brain_link", "import_second_brain_memory", "import_second_brain_project", "disconnect_capture",
         "offboard_person", "offboard_trash"];

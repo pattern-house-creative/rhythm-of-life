@@ -57,6 +57,7 @@ public sealed partial class AgentTeam
                 ["limit"] = limit is null ? null : new JsonObject
                 {
                     ["until"] = T3Runtime.Instant(limit.Until), ["untilText"] = ModelPool.Clock(limit.Until, runtime.Zone, now), ["from"] = limit.UntilFrom,
+                    ["observedAt"] = T3Runtime.Instant(limit.ObservedAt), ["observedText"] = ModelPool.Clock(limit.ObservedAt, runtime.Zone, now),
                 },
                 // T3 refused a launch on it for its options: every pick passes it over until the pool is saved again.
                 ["passedOver"] = pool.PassedOver.TryGetValue(t.Name, out var passed)
@@ -67,7 +68,9 @@ public sealed partial class AgentTeam
         string? on = null;
         if (k.Orchestrator is { } thread && await runtime.Agents.Thread(k.Connection, thread, ct) is { } seen)
             on = ModelPool.TargetOf(pool, seen.Provider, seen.Model)?.Name;
-        on ??= ModelPool.Pick(pool, offer, limits, "orchestrator", pool.Orchestrator is { } pin ? Pin.Parse(pin, bare: true) : null, now).Target?.Name;
+        var bootstrap = ModelPool.Pick(AccountRouting.Scope(pool,offer,null,"orchestrator"),offer,limits,"orchestrator",
+            Pin.Parse(pool.Orchestrator,bare:true),now);
+        on ??= bootstrap.Target?.Name;
         // Work waits for usage when every target a lead or a worker may use is out: the earliest time one comes back.
         DateTimeOffset? waits = null;
         foreach (var role in new[] { "lead", "worker" })
@@ -76,7 +79,8 @@ public sealed partial class AgentTeam
         {
             ["connection"] = k.Connection.ToString("D"), ["auto"] = pool.Auto, ["revision"] = revision, ["targets"] = targets,
             ["reserveInstances"] = new JsonArray([.. pool.ReserveInstances.Select(i => (JsonNode)i)]),
-            ["orchestrator"] = pool.Orchestrator, ["orchestratorOn"] = on,
+            ["orchestrator"] = pool.Orchestrator, ["orchestratorOn"] = on, ["routing"] = pool.Routing?.DeepClone(),
+            ["bootstrap"] = bootstrap.Target is { } b ? Dispatcher.DelegateTarget(b) : null, ["bootstrapReason"] = bootstrap.Reason,
             ["offer"] = new JsonArray([.. (offer.Known ? offer.Instances! : []).Select(i => (JsonNode)new JsonObject
             {
                 ["instance"] = i.Id, ["label"] = i.Label, ["family"] = ModelPool.Family(i.Driver), ["usable"] = i.Usable,
@@ -88,6 +92,7 @@ public sealed partial class AgentTeam
                 ["target"] = l.Model == "*" ? null : pool.Targets.FirstOrDefault(t => t.Instance == l.Instance && t.Model == l.Model)?.Name,
                 ["instance"] = l.Instance, ["instanceLabel"] = offer.Known ? offer.Instance(l.Instance)?.Label : null, ["model"] = l.Model,
                 ["until"] = T3Runtime.Instant(l.Until), ["untilText"] = ModelPool.Clock(l.Until, runtime.Zone, now), ["from"] = l.UntilFrom, ["setBy"] = l.SetBy,
+                ["observedAt"] = T3Runtime.Instant(l.ObservedAt), ["observedText"] = ModelPool.Clock(l.ObservedAt, runtime.Zone, now),
             })]),
             ["moves"] = new JsonArray([.. (await Moves(readable, (await new ConnectorStore(source).Connections(ct))
                 .Where(c => readable is null || readable.Contains(c.Subject)).ToDictionary(c => c.Id), k.Connection, RecentMoves, ct)).Select(m => (JsonNode)m.Item)]),
@@ -293,10 +298,11 @@ public sealed partial class AgentTeam
         var all = await store.AllSettings(ct);
         var pools = new Dictionary<Guid, IReadOnlyList<string>>();
         var allowed = new Dictionary<Guid, string?>();
+        var catalogs = new Dictionary<Guid, JsonObject>();
         foreach (var p in projects.OfType<JsonObject>())
         {
             var slug = (string)p["slug"]!;
-            var (id, keeper, resting) = await RulesHome(slug, all, readable, ct);
+            var (id, keeper, resting) = await RulesHome(source, slug, all, readable, ct);
             var rules = id is { } pid && keeper is not null ? keeper.ProjectRules[pid.ToString("D")] as JsonObject : null;
             string? reason;
             IReadOnlyList<string> targets = [];
@@ -310,15 +316,32 @@ public sealed partial class AgentTeam
                 // Only the T3 that dispatches the project takes its rules from a page (dispatch_page_project).
                 reason ??= await store.PageProject(id!.Value, keeper.Connection, ct);
                 if (!pools.TryGetValue(keeper.Connection, out targets!))
-                    pools[keeper.Connection] = targets = [.. (await new ModelStore(source).KeptPool(keeper.Connection, ct)).Pool.Targets.Select(t => t.Name)];
+                {
+                    var (pool, offer, _) = await new ModelStore(source).KeptPool(keeper.Connection, ct);
+                    pools[keeper.Connection] = targets = [.. pool.Targets.Select(t => t.Name)];
+                    if (pool.Routing is not null) catalogs[keeper.Connection] = new JsonObject
+                    {
+                        ["pools"] = pool.Routing["pools"]?.DeepClone(), ["defaultPool"] = pool.Routing["defaultPool"]?.DeepClone(),
+                        ["revision"] = pool.Revision, ["accounts"] = offer.Json()["providers"]?.DeepClone()
+                    };
+                }
+            }
+            JsonNode? DisplayRole(string role)
+            {
+                if (resting is not null || reason == Unseen) return null;
+                if (rules?[role+"Route"] is JsonObject row) return row.DeepClone();
+                return (string?)rules?[role] is { } pin ? new JsonObject { ["source"]="legacy", ["mode"]="auto", ["legacyPin"]=pin } : AccountRouting.DefaultRow();
             }
             p["rules"] = new JsonObject
             {
                 ["ship"] = (bool?)rules?["ship"] == true,
                 ["autoApprove"] = new JsonArray([.. (rules?["autoApprove"] as JsonArray ?? []).Select(t => (JsonNode?)t?.DeepClone())]),
-                ["lead"] = (string?)rules?["lead"], ["mode"] = (string?)rules?["mode"],
+                ["lead"] = (string?)rules?["lead"], ["worker"] = (string?)rules?["worker"], ["mode"] = (string?)rules?["mode"],
                 ["editable"] = new JsonObject { ["ok"] = reason is null, ["reason"] = reason },
                 ["targets"] = new JsonArray([.. targets.Select(t => (JsonNode)t)]),
+                ["routing"] = keeper is not null && resting is null && reason != Unseen ? catalogs.GetValueOrDefault(keeper.Connection)?.DeepClone() : null,
+                ["leadRoute"] = DisplayRole("lead"),
+                ["workerRoute"] = DisplayRole("worker"),
             };
         }
     }
@@ -327,13 +350,15 @@ public sealed partial class AgentTeam
     // that keeps its rules: the one whose rules name it, else the one that dispatches it, else the only T3 with dispatch
     // settings (null when there is none or several). A project held for review or archived changes no rule from a page,
     // and Resting says why in words true of it.
-    async Task<(Guid? Project, DispatchSettings? Keeper, string? Resting)> RulesHome(string slug, IReadOnlyList<DispatchSettings> all,
+    internal static async Task<(Guid? Project, DispatchSettings? Keeper, string? Resting)> RulesHome(NpgsqlDataSource source, string slug, IReadOnlyList<DispatchSettings> all,
         IReadOnlySet<string>? readable, CancellationToken ct)
     {
-        await using var cmd = Command("""
+        await using var cmd = source.CreateCommand("""
             SELECT id,held,status FROM memory_projects WHERE slug=@slug AND (@all OR subject_id=ANY(@subjects))
             ORDER BY (status='active' AND NOT held) DESC,(subject_id='household') DESC,created_at LIMIT 1
-            """, readable);
+            """);
+        cmd.Parameters.AddWithValue("all", readable is null);
+        cmd.Parameters.AddWithValue("subjects", (readable ?? new HashSet<string>()).ToArray());
         cmd.Parameters.AddWithValue("slug", slug);
         Guid id; string? resting;
         await using (var r = await cmd.ExecuteReaderAsync(ct))
@@ -377,14 +402,28 @@ public sealed partial class AgentTeam
     // savedAt as the page read it (null when none was saved). Only where page settings allow it.
     async Task<JsonObject> Pool(Guid principal, JsonElement change, IReadOnlySet<string>? readable, CancellationToken ct)
     {
-        DashboardWriter.Only(change, "connection", "revision", "pool");
+        DashboardWriter.Only(change, "connection", "revision", "pool", "search");
         var k = await Settings(change, readable, ct);
         if (await new DispatchStore(source).PageAllowed(principal, k.Connection, ct) is { } reason) throw new DashboardWriteRefused(reason);
+        if (DashboardWriter.Text(change,"search",120) is { } query && !string.IsNullOrWhiteSpace(query))
+        {
+            if (await new ConnectorStore(source).Connection(k.Connection,ct) is not { Live:true } live)
+                throw new DashboardWriteRefused("The T3 connection is unavailable.");
+            try { await runtime.DiscoverModels(live,query,ct); }
+            catch (ConnectorRefused e) { throw new DashboardWriteRefused(e.Message); }
+            return Done("pool","confirmed","Connected model catalog refreshed.");
+        }
         if (!change.TryGetProperty("revision", out var rev) || rev.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             throw new DashboardWriteRefused("revision is the pool's revision this page read (models.revision), or null when none was saved.");
         var expected = rev.ValueKind == JsonValueKind.String ? rev.GetString() : null;
         if (!change.TryGetProperty("pool", out var given) || given.ValueKind != JsonValueKind.Object)
             throw new DashboardWriteRefused("pool is the pool as rhythm dispatch pool set reads it: {targets, reserveInstances, orchestrator}.");
+        if (given.TryGetProperty("pools",out _))
+        {
+            try { await new ModelStore(source).SaveRouting(principal,k.Connection,null,null,JsonNode.Parse(given.GetRawText())!.AsObject(),expected,true,ct); }
+            catch (ConnectorRefused e) { throw new DashboardWriteRefused(e.Message); }
+            return Done("pool","confirmed","Account pools and orchestrator saved.");
+        }
         IReadOnlyList<PoolTarget> targets; IReadOnlyList<string> reserve; string? orchestrator;
         try { (targets, reserve, orchestrator) = ModelPool.Parse(given.GetRawText()); }
         catch (FormatException e) { throw new DashboardWriteRefused($"Nothing was saved: {e.Message}"); }
@@ -455,12 +494,13 @@ public sealed partial class AgentTeam
             new JsonObject { ["connection"] = k.Connection.ToString("D"), ["target"] = name, ["until"] = T3Runtime.Instant(set) });
     }
 
-    // A project's ship rule or its leads' pin, from a page ({project, ship?, lead?}): dispatch_set_rules as an app login,
-    // which takes them only where page settings allow it, and never auto-approval or the permission mode. lead is
-    // model:<target> (falls back), model-require:<target> (only it, and waits), or "" for the pool's order.
+    // A project's ship rule, its leads' pin or its workers' pin, from a page ({project, ship?, lead?, worker?}):
+    // dispatch_set_rules as an app login, which takes them only where page settings allow it, and never auto-approval or
+    // the permission mode. lead and worker are each model:<target> (falls back), model-require:<target> (only it, and
+    // waits), or "" for the pool's order.
     async Task<JsonObject> Rules(Guid principal, JsonElement change, IReadOnlySet<string>? readable, CancellationToken ct)
     {
-        DashboardWriter.Only(change, "project", "ship", "lead");
+        DashboardWriter.Only(change, "project", "ship", "lead", "worker", "role", "policy", "revision");
         var slug = DashboardWriter.Text(change, "project", 64) is { } s && Regex.IsMatch(s, "^[a-z0-9][a-z0-9-]{0,63}$") ? s
             : throw new DashboardWriteRefused("project is the project's slug, as the feed gives it.");
         bool? ship = change.TryGetProperty("ship", out var sh) ? sh.ValueKind switch
@@ -468,35 +508,93 @@ public sealed partial class AgentTeam
             JsonValueKind.True => true, JsonValueKind.False => false,
             _ => throw new DashboardWriteRefused("ship is true or false."),
         } : null;
-        string? lead = change.TryGetProperty("lead", out var ld) ? ld.ValueKind == JsonValueKind.String ? ld.GetString()
-            : throw new DashboardWriteRefused("lead is model:<target>, model-require:<target>, or \"\" for the pool's order.") : null;
-        if (ship is null && lead is null) throw new DashboardWriteRefused("Change ship or lead.");
+        string? PinText(string name) => change.TryGetProperty(name, out var v) ? v.ValueKind == JsonValueKind.String ? v.GetString()
+            : throw new DashboardWriteRefused($"{name} is model:<target>, model-require:<target>, or \"\" for the pool's order.") : null;
+        var lead = PinText("lead");
+        var worker = PinText("worker");
+        if (ship is null && lead is null && worker is null && !change.TryGetProperty("policy",out _)) throw new DashboardWriteRefused("Change ship, lead or worker.");
         var store = new DispatchStore(source);
-        var (project, keeper, resting) = await RulesHome(slug, await store.AllSettings(ct), readable, ct);
+        var (project, keeper, resting) = await RulesHome(source, slug, await store.AllSettings(ct), readable, ct);
         if (project is null) throw new DashboardWriteRefused("That project isn't here.");
         if (resting is not null) throw new DashboardWriteRefused(resting);
         if (keeper is null) throw new DashboardWriteRefused(NoDispatch);
         if (!await Sees(keeper.Connection, readable, ct)) throw new DashboardWriteRefused(Unseen);
-        Pin? pin = null;
-        if (lead is { Length: > 0 })
+        if (change.TryGetProperty("policy",out var policy))
         {
-            pin = Pin.Parse(lead) is { } p && (lead.StartsWith(Pin.Prefer, StringComparison.Ordinal) || lead.StartsWith(Pin.Requires, StringComparison.Ordinal)) ? p
-                : throw new DashboardWriteRefused("lead is model:<target>, model-require:<target>, or \"\" for the pool's order.");
-            var (pool, _, _) = await new ModelStore(source).KeptPool(keeper.Connection, ct);
-            if (ModelPool.Resolve(pool.Targets, pin.Name) is null) throw new DashboardWriteRefused($"{pin.Name} names no target or family of the pool.");
+            if (policy.ValueKind != JsonValueKind.Object || ship is not null || lead is not null || worker is not null)
+                throw new DashboardWriteRefused("Save one role at a time.");
+            try { await new ModelStore(source).SaveRouting(principal,keeper.Connection,project,DashboardWriter.Text(change,"role",10),
+                JsonNode.Parse(policy.GetRawText())!.AsObject(),DashboardWriter.Text(change,"revision",80),true,ct); }
+            catch (ConnectorRefused e) { throw new DashboardWriteRefused(e.Message); }
+            return Done("rules","confirmed","Role accounts and model saved.");
         }
-        await using (var cmd = source.CreateCommand("SELECT dispatch_set_rules(@p,@c,@project,@ship,NULL,@lead,NULL)"))
+        if (keeper.ModelPool?["routing"] is not null && (bool?)keeper.ModelPool["legacyImport"] != true && (lead is not null || worker is not null))
+            throw new DashboardWriteRefused("Choose accounts and model in the role row.");
+        Pool? pool = null;
+        async Task<Pin?> Checked(string name, string? text)
+        {
+            if (text is not { Length: > 0 }) return null;
+            var pin = Pin.Parse(text) is { } p && (text.StartsWith(Pin.Prefer, StringComparison.Ordinal) || text.StartsWith(Pin.Requires, StringComparison.Ordinal)) ? p
+                : throw new DashboardWriteRefused($"{name} is model:<target>, model-require:<target>, or \"\" for the pool's order.");
+            pool ??= (await new ModelStore(source).KeptPool(keeper.Connection, ct)).Pool;
+            return ModelPool.Resolve(pool.Targets, pin.Name) is null ? throw new DashboardWriteRefused($"{pin.Name} names no target or family of the pool.") : pin;
+        }
+        var leadPin = await Checked("lead", lead);
+        var workerPin = await Checked("worker", worker);
+        await using (var cmd = source.CreateCommand("SELECT dispatch_set_rules(@p,@c,@project,@ship,NULL,@lead,NULL,@worker)"))
         {
             cmd.Parameters.AddWithValue("p", principal); cmd.Parameters.AddWithValue("c", keeper.Connection); cmd.Parameters.AddWithValue("project", project.Value);
             cmd.Parameters.Add(new("ship", NpgsqlTypes.NpgsqlDbType.Boolean) { Value = (object?)ship ?? DBNull.Value });
             cmd.Parameters.Add(new("lead", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)lead ?? DBNull.Value });
+            cmd.Parameters.Add(new("worker", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)worker ?? DBNull.Value });
             try { await cmd.ExecuteNonQueryAsync(ct); }
             catch (PostgresException e) { throw new DashboardWriteRefused(e.MessageText); }
         }
         var said = new List<string>();
         if (ship is { } on) said.Add(on ? $"{slug}: its lead may now merge and deploy without asking." : $"{slug}: you merge and deploy; its lead asks you.");
-        if (lead is not null) said.Add(pin is null ? $"{slug}: its leads run on the pool's order."
-            : pin.Require ? $"{slug}: its leads run on {pin.Name} only, and wait for it." : $"{slug}: its leads run on {pin.Name}, falling back.");
+        static string Runs(string slug, string who, Pin? pin) => pin is null ? $"{slug}: its {who} run on the pool's order."
+            : pin.Require ? $"{slug}: its {who} run on {pin.Name} only, and wait for it." : $"{slug}: its {who} run on {pin.Name}, falling back.";
+        if (lead is not null) said.Add(Runs(slug, "leads", leadPin));
+        if (worker is not null) said.Add(Runs(slug, "workers", workerPin) + (workerPin is null ? "" : " A ticket's own pin still comes first."));
         return Done("rules", "confirmed", string.Join(" ", said), new JsonObject { ["project"] = slug });
+    }
+
+    // The two switches a grill sets on its owner's go (migration 132; the set_project_rules tool): a project's ship rule and
+    // its leads' permission mode, from a chat on a login marked as speaking for its person, on the T3 that keeps the
+    // project's rules. Any other AI client's login is refused both, before anything is read; the database refuses it too
+    // (dispatch_set_rules). The rules event says by owner_chat, with the client's label.
+    public const string NotMarked = "A project's ship rule and permission mode are set on its owner's word, through a login marked as speaking for them, or by the owner on Projects or the engine's host: this login is not marked";
+
+    internal static async Task<(Guid Project, string Slug, JsonObject Rules)> ChatRules(NpgsqlDataSource source, Guid principal, string slug, bool? ship,
+        string? mode, string? client, CancellationToken ct)
+    {
+        await using (var marked = source.CreateCommand("SELECT principal_marked(@p,@client)"))
+        {
+            marked.Parameters.AddWithValue("p", principal);
+            marked.Parameters.Add(new("client", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)client ?? DBNull.Value });
+            if (await marked.ExecuteScalarAsync(ct) is not true) throw new MemoryRefused("forbidden", NotMarked);
+        }
+        if (ship is null && mode is null) throw new MemoryRefused("invalid", "Name ship, mode or both.");
+        if (!Regex.IsMatch(slug, "^[a-z0-9][a-z0-9-]{0,63}$")) throw new MemoryRefused("invalid", "project is a project's slug, from list_projects.");
+        var readable = await ConnectorStatus.Readable(source, principal, ct);
+        var (project, keeper, resting) = await RulesHome(source, slug, await new DispatchStore(source).AllSettings(ct), readable, ct);
+        if (project is null) throw new MemoryRefused("invalid", "No project by that slug that you read: list_projects names them.");
+        if (resting is not null) throw new MemoryRefused("invalid", resting);
+        if (keeper is null) throw new MemoryRefused("invalid", NoDispatch);
+        if (readable is not null && (await new ConnectorStore(source).Connection(keeper.Connection, ct) is not { } owner || !readable.Contains(owner.Subject)))
+            throw new MemoryRefused("forbidden", Unseen);
+        await using var cmd = source.CreateCommand("SELECT dispatch_set_rules(@p,@c,@project,@ship,NULL,NULL,@mode,NULL,@client)::text");
+        cmd.Parameters.AddWithValue("p", principal);
+        cmd.Parameters.AddWithValue("c", keeper.Connection);
+        cmd.Parameters.AddWithValue("project", project.Value);
+        cmd.Parameters.Add(new("ship", NpgsqlTypes.NpgsqlDbType.Boolean) { Value = (object?)ship ?? DBNull.Value });
+        cmd.Parameters.Add(new("mode", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)mode ?? DBNull.Value });
+        cmd.Parameters.Add(new("client", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)client ?? DBNull.Value });
+        try
+        {
+            var answer = JsonNode.Parse((string)(await cmd.ExecuteScalarAsync(ct))!)!.AsObject();
+            return (project.Value, slug, answer["rules"]!.AsObject());
+        }
+        catch (PostgresException e) when (MemoryStore.Refusal(e) is { } refused) { throw refused; }
     }
 }

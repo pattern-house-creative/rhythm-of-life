@@ -73,8 +73,8 @@ public sealed partial class AgentTeamDatabaseTests
             UPDATE dispatch_settings SET project_rules=(SELECT jsonb_build_object(p.id::text,'{"ship":true,"autoApprove":["bug"],"lead":"model:acct-a","mode":"auto"}'::jsonb)
               FROM memory_projects p WHERE p.slug='agent-demo' AND p.subject_id='household')
             """);
-        // The pool the engine keeps for this T3 (built from what it lists), whose targets a lead pin may name.
-        await new ModelStore(fixture.Source).Pool(s.Runtime, c, default);
+        // This project already has an account whose saved target the lead pin names.
+        await SelectDemoAccount(s, c);
         var project = (await Portfolio(s, null))["projects"]!.AsArray().Single(p => (string?)p!["slug"] == "agent-demo")!;
         var rules = project["rules"]!;
         Assert.Equal((true, "model:acct-a", "auto"), ((bool)rules["ship"]!, (string?)rules["lead"], (string?)rules["mode"]));

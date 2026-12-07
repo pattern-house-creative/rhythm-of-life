@@ -20,7 +20,7 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
     IRelationshipSuggestions? suggestions = null, RelationshipBudget? budget = null, RelationshipCatalog? scopes = null)
 {
     public const string Owner = "cross-source-v1";
-    internal sealed record Stored(Guid Id, DiscoveryRecord Record, string Version);
+    internal sealed record Stored(Guid Id, DiscoveryRecord Record, string Version, bool Moved = false);
     readonly RelationshipBudget limits = budget ?? RelationshipBudget.Default;
     // How many links the last rebuild left out past their scope's share (with scopes on, RelationshipDiscovery.Bounded),
     // for the rebuild's notes: a count only.
@@ -231,19 +231,21 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
     //   record is looked up by its own key first (OFFSET 0 keeps the planner from checking every candidate record instead).
     // `@catalog` is the catalog's own provider (CatalogStars.Provider); `k` is the row's star identity, read from its
     // snapshot once (Keys): its account, source id and when it was seen. `replaced` (SB-P4-11) serves a replaced memory's
-    // star too (MemoryStars.Served).
-    internal static string Served(string alias = "r", string k = "k", bool replaced = false)
+    // star too (MemoryStars.Served). `snapshot`: the row's record as SQL, when the statement has read it once already
+    // (LoadSql's `v.snap`); the row's own column otherwise. `memory`: a native star's memory as SQL, when the statement has
+    // worked it out once already (LoadSql's `i.mid`).
+    internal static string Served(string alias = "r", string k = "k", bool replaced = false, string? snapshot = null, string? memory = null)
     {
         var current = $"{alias}.status='current' AND ({alias}.authorized_until IS NULL OR {alias}.authorized_until>now())";
         return $"""
-            CASE WHEN {Database.ScopesOff} THEN {Database.Visible(alias)} AND ({alias}.provider<>'memory' OR {MemoryStars.Served(alias, replaced)})
+            CASE WHEN {Database.ScopesOff} THEN {Database.Visible(alias)} AND ({alias}.provider<>'memory' OR {MemoryStars.Served(alias, replaced, snapshot, memory)})
             ELSE {Newest(alias, k)}
               AND CASE WHEN {alias}.provider=@catalog AND starts_with({k}.account,'data:')
                 THEN {current} AND {Database.Allowed($"{alias}.subject_id", $"substr({k}.account,6)", $"{alias}.scope")}
               WHEN {alias}.provider=@catalog THEN {current} AND starts_with({k}.source,{alias}.subject_id||':')
                 AND EXISTS(SELECT 1 FROM (SELECT * FROM resources d WHERE d.subject_id={alias}.subject_id AND d.provider={k}.account
                   AND d.external_id=substr({k}.source,length({alias}.subject_id)+2) AND d.relationship_snapshot IS NULL OFFSET 0) d WHERE {Database.Visible("d")})
-              WHEN {alias}.provider='memory' THEN {current} AND {MemoryStars.Served(alias, replaced)}
+              WHEN {alias}.provider='memory' THEN {current} AND {MemoryStars.Served(alias, replaced, snapshot, memory)}
               ELSE {Database.Visible(alias)} END
             END
             """;
@@ -271,9 +273,9 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
           CASE WHEN {Database.ScopesOff} THEN NULL ELSE (r.relationship_snapshot->>'RetrievedAt')::timestamptz END AS seen OFFSET 0) j
         CROSS JOIN LATERAL (SELECT j.key->>'Account' AS account,j.key->>'ExternalId' AS source,j.seen) k
         """;
-    internal static string KeysOf(string k, string alias = "r") => $"""
-        CROSS JOIN LATERAL (SELECT CASE WHEN {Database.ScopesOff} THEN NULL ELSE {alias}.relationship_snapshot->'Key' END AS key,
-          CASE WHEN {Database.ScopesOff} THEN NULL ELSE ({alias}.relationship_snapshot->>'RetrievedAt')::timestamptz END AS seen OFFSET 0) {k}j
+    internal static string KeysOf(string k, string alias = "r", string? snapshot = null) => $"""
+        CROSS JOIN LATERAL (SELECT CASE WHEN {Database.ScopesOff} THEN NULL ELSE {snapshot ?? alias + ".relationship_snapshot"}->'Key' END AS key,
+          CASE WHEN {Database.ScopesOff} THEN NULL ELSE ({snapshot ?? alias + ".relationship_snapshot"}->>'RetrievedAt')::timestamptz END AS seen OFFSET 0) {k}j
         CROSS JOIN LATERAL (SELECT {k}j.key->>'Account' AS account,{k}j.key->>'ExternalId' AS source,{k}j.seen) {k}
         """;
 
@@ -286,7 +288,38 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
     internal static async Task<List<Stored>> Load(Guid principal, NpgsqlConnection c, NpgsqlTransaction? tx, bool vectors, CancellationToken ct,
         bool serving = false, bool replaced = false, bool work = false, bool checkCatalogDocuments = false)
     {
-        var snapshot = vectors ? "r.relationship_snapshot" : "r.relationship_snapshot - 'Embedding' - 'MapEmbedding' - 'MapEmbeddingModel'";
+        var truth = serving && replaced;
+        var worked = serving && work;
+        await using var cmd = Database.Command(c, tx, LoadSql(vectors, serving, replaced, work, checkCatalogDocuments),
+            ("principal", principal), ("catalog", CatalogStars.Provider));
+        var rows = new List<Stored>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var movedColumn = serving ? reader.GetOrdinal("moved_id") : -1;
+        while (await reader.ReadAsync(ct))
+        {
+            var moved = serving && !reader.IsDBNull(movedColumn);
+            var record = moved
+                ? MemoryStars.Moved(reader.GetGuid(movedColumn), reader.GetString(movedColumn + 1),
+                    reader.GetString(movedColumn + 2), reader.GetFieldValue<DateTimeOffset>(movedColumn + 3))
+                : JsonSerializer.Deserialize<DiscoveryRecord>(reader.GetString(1))!;
+            if (truth && !reader.IsDBNull(3)) record = record with { ReplacedBy = MemoryStars.Key(record.Key.Subject, reader.GetGuid(3)).GraphId };
+            if (worked && !reader.IsDBNull(truth ? 4 : 3)) record = record with { Work = MemoryWorkProps.From(reader.GetString(truth ? 4 : 3)) };
+            rows.Add(new(reader.GetGuid(0), record, reader.GetString(2), moved));
+        }
+        return rows;
+    }
+
+    // Read the stored record once per row. Normal map reads use the generated projection without
+    // embedding vectors. Rebuilds can request the original record. OFFSET 0 preserves the subquery
+    // so PostgreSQL can reuse the unpacked value for each field.
+    internal static string LoadSql(bool vectors, bool serving = false, bool replaced = false, bool work = false, bool checkCatalogDocuments = false)
+    {
+        var once = $"CROSS JOIN LATERAL (SELECT {(vectors ? "r.relationship_snapshot" : "r.relationship_record - '{}'::text[]")} AS snap OFFSET 0) v";
+        var servedSnapshot = serving ? "CASE WHEN moved.id IS NULL THEN s.relationship_snapshot END" : "s.relationship_snapshot";
+        // A reader's read works out each native star's memory once (`i.mid`, MemoryStars.MemoryId) and hands it to every
+        // check that asks for it (Served, ReplacedBy, Work and the moved join), which each worked it out again from the row,
+        // five times a memory star. OFFSET 0 keeps the planner from putting it back.
+        var memory = serving ? $"CROSS JOIN LATERAL (SELECT {MemoryStars.MemoryId("r")} AS mid OFFSET 0) i" : "";
         var truth = serving && replaced;
         // A reader served work items (`work`, 079) is told, on each such star's record, its memory's work properties, read
         // now (MemoryStars.Work); never stored, and without `work` the read is exactly as before.
@@ -297,36 +330,28 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
         var document = checkCatalogDocuments ? $"""
             AND (NOT {Database.ScopesOff} OR r.provider<>@catalog OR r.kind<>'document' OR EXISTS(
               SELECT 1 FROM resources d WHERE d.relationship_snapshot IS NULL AND d.subject_id=r.subject_id
-                AND d.provider=r.relationship_snapshot->'Key'->>'Account'
-                AND d.external_id=substr(r.relationship_snapshot->'Key'->>'ExternalId',length(r.subject_id)+2)
+                AND d.provider=v.snap->'Key'->>'Account'
+                AND d.external_id=substr(v.snap->'Key'->>'ExternalId',length(r.subject_id)+2)
                 AND {Database.Visible("d")}))
             """ : "";
         // At most the budget's most recently observed rows. A pass holds no more than the budget, so the latest pass is
         // always whole; the older rows past it are ones no pass has listed lately (an adapter turned off, a listing past
         // its cap), which no reader shows once their freshness lapses. Edges are retired only between rows in the working
         // set, so a row left out keeps its links. A reader's budget is counted over what it is served.
-        await using var cmd = Database.Command(c, tx, $"""
-            SELECT s.id,s.relationship_snapshot,s.version{(truth ? $",{MemoryStars.ReplacedBy("s")}" : "")}{(worked ? $",{MemoryStars.Work("s")}" : "")} FROM (
-              SELECT r.id,{snapshot} AS relationship_snapshot,r.xmin::text AS version{(truth || worked ? ",r.external_id" : "")} FROM resources r {(serving ? Keys : "")}
-              WHERE r.relationship_snapshot IS NOT NULL AND {(serving ? Served(replaced: replaced) : Database.Visible())} {document}
-                AND r.revision IS NOT DISTINCT FROM r.relationship_snapshot->>'Revision'
-                AND r.title=r.relationship_snapshot->>'Title'
-                AND r.scope=r.relationship_snapshot->>'Scope'
-                AND r.source_url IS NOT DISTINCT FROM r.relationship_snapshot->>'Url'
-                AND r.source_updated_at IS NOT DISTINCT FROM (r.relationship_snapshot->>'ModifiedAt')::timestamptz
-              ORDER BY (r.relationship_snapshot->>'RetrievedAt')::timestamptz DESC,r.id LIMIT {RelationshipDiscovery.MaximumRecords}) s
+        return $"""
+            SELECT s.id,{servedSnapshot},s.version{(truth ? $",{MemoryStars.ReplacedBy("s", "s.mid")}" : "")}{(worked ? $",{MemoryStars.Work("s", "s.mid")}" : "")}
+              {(serving ? ",moved.id AS moved_id,moved.subject_id,left(moved.content,2048),CASE WHEN moved.id IS NOT NULL THEN (s.relationship_snapshot->>'RetrievedAt')::timestamptz END" : "")} FROM (
+              SELECT r.id,v.snap AS relationship_snapshot,r.xmin::text AS version{(serving ? ",r.external_id,r.provider,r.subject_id,i.mid" : "")} FROM resources r {once} {(serving ? KeysOf("k", snapshot: "v.snap") : "")} {memory}
+              WHERE r.relationship_snapshot IS NOT NULL AND {(serving ? Served(replaced: replaced, snapshot: "v.snap", memory: "i.mid") : Database.Visible())} {document}
+                AND r.revision IS NOT DISTINCT FROM v.snap->>'Revision'
+                AND r.title=v.snap->>'Title'
+                AND r.scope=v.snap->>'Scope'
+                AND r.source_url IS NOT DISTINCT FROM v.snap->>'Url'
+                AND r.source_updated_at IS NOT DISTINCT FROM (v.snap->>'ModifiedAt')::timestamptz
+              ORDER BY (v.snap->>'RetrievedAt')::timestamptz DESC,r.id LIMIT {RelationshipDiscovery.MaximumRecords}) s
+            {(serving ? MemoryStars.MovedMemoryJoin("s.mid") : "")}
             ORDER BY s.id
-            """, ("principal", principal), ("catalog", CatalogStars.Provider));
-        var rows = new List<Stored>();
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            var record = JsonSerializer.Deserialize<DiscoveryRecord>(reader.GetString(1))!;
-            if (truth && !reader.IsDBNull(3)) record = record with { ReplacedBy = MemoryStars.Key(record.Key.Subject, reader.GetGuid(3)).GraphId };
-            if (worked && !reader.IsDBNull(truth ? 4 : 3)) record = record with { Work = MemoryWorkProps.From(reader.GetString(truth ? 4 : 3)) };
-            rows.Add(new(reader.GetGuid(0), record, reader.GetString(2)));
-        }
-        return rows;
+            """;
     }
 
     async Task<SourceCheck> Check(Guid principal, DiscoveryRecord record, CancellationToken ct)
@@ -389,6 +414,7 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
         while (await reader.ReadAsync(ct))
         {
             if (!visible.TryGetValue(reader.GetGuid(0), out var from) || !visible.TryGetValue(reader.GetGuid(1), out var to)) continue;
+            if (from.Moved || to.Moved) continue;
             var link = JsonSerializer.Deserialize<DiscoveredLink>(reader.GetString(2))!;
             if (link.SourceRevision != from.Record.Revision || link.TargetRevision != to.Record.Revision) continue;
             edges.Add(link);
@@ -442,10 +468,11 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
     // recent observation is kept: of those this reader is served with scopes off, of all of them with scopes on
     // (Served), so a reader who can't read the newer row is not served the older one instead.
     // `Stale` names the stars this reader is served that no refresh confirmed within `freshness` (rule 3), for the map to
-    // say why one asked about is not on it (P4); graph ids only.
+    // say why one asked about is not on it (P4); graph ids only. Without `links` the stars alone are read, the same ones,
+    // and no link: what a read that only asks which stars its reader is served needs (a dashboard's, at every read).
     async Task<(Dictionary<Guid, Stored> Fresh, List<DiscoveredLink> Links, HashSet<string> Stale)> Readable(Guid principal, TimeSpan freshness,
         IReadOnlySet<string> unavailableProviders, CancellationToken ct, Dictionary<string, DateTimeOffset>? added = null,
-        bool checkCatalogDocuments = false)
+        bool checkCatalogDocuments = false, bool links = true)
     {
         var cutoff = DateTimeOffset.UtcNow - freshness;
         await using var c = await db.Source.OpenConnectionAsync(ct);
@@ -459,22 +486,24 @@ public sealed class RelationshipEngine(Database db, IRelationshipSource source,
             .ToDictionary(s => s.Id);
         var confirmed = fresh.Values.Select(s => s.Record.Key.GraphId).ToHashSet(StringComparer.Ordinal);
         var stale = served.Select(s => s.Record.Key.GraphId).Where(id => !confirmed.Contains(id)).ToHashSet(StringComparer.Ordinal);
-        var links = await ReadEdges(principal, c, read, fresh, [.. served.Select(s => s.Id)], ct, added);
-        if (MadeLinks) links.AddRange(await ReadMade(c, read, fresh, links.Count, ct, added));
+        var found = links ? await ReadEdges(principal, c, read, fresh, [.. served.Select(s => s.Id)], ct, added) : [];
+        if (links && MadeLinks) found.AddRange(await ReadMade(c, read, fresh, found.Count, ct, added));
         await read.CommitAsync(ct);
-        return (fresh, links, stale);
+        return (fresh, found, stale);
     }
 
-    // The whole readable snapshot with each link's first-seen time, for bounded views built elsewhere.
-    public async Task<SnapshotView> View(Guid principal, TimeSpan freshness, IReadOnlySet<string> unavailableProviders, CancellationToken ct = default)
+    // The whole readable snapshot with each link's first-seen time, for bounded views built elsewhere; without `links`,
+    // its stars alone (Readable).
+    public async Task<SnapshotView> View(Guid principal, TimeSpan freshness, IReadOnlySet<string> unavailableProviders, CancellationToken ct = default,
+        bool links = true)
     {
         if (freshness <= TimeSpan.Zero) throw new ArgumentException("Invalid snapshot bounds");
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         operation.CancelAfter(limits.Operation);
         using var readBudget = DatabaseBudget(operation.Token);
         var added = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
-        var (fresh, links, _) = await Readable(principal, freshness, unavailableProviders, readBudget.Token, added);
-        return new(fresh.Values.Select(s => s.Record).ToArray(), links, added);
+        var (fresh, found, _) = await Readable(principal, freshness, unavailableProviders, readBudget.Token, added, links: links);
+        return new(fresh.Values.Select(s => s.Record).ToArray(), found, added);
     }
 
     // Scheduled-refresh snapshot read: no provider calls. A record is served only while a refresh

@@ -8,7 +8,7 @@ public sealed record AgentThread(Guid Connection, string Thread, string Project,
     string? Relationship, string? CreatedBy, string? CreationSource, string Status, string? Provider, string? Model, string? RuntimeMode,
     string? Branch, string? LatestRun, string? ActiveRun, bool Archived, DateTimeOffset? CreatedAt, DateTimeOffset? UpdatedAt,
     DateTimeOffset FirstSeenAt = default, DateTimeOffset ObservedAt = default, DateTimeOffset? GoneAt = null, bool Settled = false, string? CheckoutKey = null,
-    DateTimeOffset? SnoozedUntil = null, bool Read = false);
+    DateTimeOffset? SnoozedUntil = null, bool Read = false, string? FirstProvider = null, string? FirstModel = null, bool WorkerLaunchChecked = false);
 
 public sealed record AgentRun(Guid Connection, string Run, string Thread, int? Ordinal, string Status, string? Provider, string? Model,
     string? ExecutedModel, DateTimeOffset? RequestedAt, DateTimeOffset? StartedAt, DateTimeOffset? CompletedAt, DateTimeOffset ObservedAt = default);
@@ -48,15 +48,17 @@ public sealed class AgentStore(NpgsqlDataSource source)
         {
             var cmd = new NpgsqlBatchCommand("""
                 INSERT INTO agent_threads(connection_id,thread_id,project_id,collection,title,parent_thread_id,relationship,created_by,creation_source,
-                  status,provider,model,runtime_mode,branch,latest_run_id,active_run_id,archived,created_at,updated_at,settled,checkout_key)
-                VALUES(@c,@t,@p,@col,@title,@parent,@rel,@by,@src,@st,@prov,@model,@mode,@branch,@latest,@active,@arch,@created,@updated,@settled,nullif(@iso::text,''))
+                  status,provider,model,runtime_mode,branch,latest_run_id,active_run_id,archived,created_at,updated_at,settled,checkout_key,first_provider,first_model)
+                VALUES(@c,@t,@p,@col,@title,@parent,@rel,@by,@src,@st,@prov,@model,@mode,@branch,@latest,@active,@arch,@created,@updated,@settled,nullif(@iso::text,''),
+                  CASE WHEN @model IS NOT NULL THEN @prov END,CASE WHEN @prov IS NOT NULL THEN @model END)
                 ON CONFLICT(connection_id,thread_id) DO UPDATE SET project_id=excluded.project_id,collection=excluded.collection,title=excluded.title,
                   parent_thread_id=excluded.parent_thread_id,relationship=excluded.relationship,created_by=excluded.created_by,
                   creation_source=excluded.creation_source,status=excluded.status,provider=excluded.provider,model=excluded.model,
                   runtime_mode=excluded.runtime_mode,branch=coalesce(excluded.branch,agent_threads.branch),latest_run_id=excluded.latest_run_id,
                   active_run_id=CASE WHEN @read OR excluded.status NOT IN ('preparing','queued','starting','running','waiting') THEN excluded.active_run_id
                     ELSE agent_threads.active_run_id END,settled=excluded.settled,checkout_key=CASE WHEN @iso::text IS NULL THEN agent_threads.checkout_key ELSE nullif(@iso,'') END,archived=excluded.archived,created_at=excluded.created_at,updated_at=excluded.updated_at,
-                  observed_at=now(),gone_at=NULL
+                  observed_at=now(),gone_at=NULL,first_provider=coalesce(agent_threads.first_provider,excluded.first_provider),
+                  first_model=coalesce(agent_threads.first_model,excluded.first_model)
                 """);
             Add(cmd, "c", connection); Add(cmd, "t", t.Thread); Add(cmd, "p", t.Project); Add(cmd, "col", t.Collection); Add(cmd, "title", t.Title);
             Add(cmd, "parent", t.Parent); Add(cmd, "rel", t.Relationship); Add(cmd, "by", t.CreatedBy); Add(cmd, "src", t.CreationSource);
@@ -129,12 +131,13 @@ public sealed class AgentStore(NpgsqlDataSource source)
 
     const string ThreadColumns = """
         connection_id,thread_id,project_id,collection,title,parent_thread_id,relationship,created_by,creation_source,status,provider,model,
-        runtime_mode,branch,latest_run_id,active_run_id,archived,created_at,updated_at,first_seen_at,observed_at,gone_at,settled,checkout_key
+        runtime_mode,branch,latest_run_id,active_run_id,archived,created_at,updated_at,first_seen_at,observed_at,gone_at,settled,checkout_key,first_provider,first_model,worker_launch_checked
         """;
 
     static AgentThread ReadThread(NpgsqlDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3), S(r, 4), S(r, 5), S(r, 6),
         S(r, 7), S(r, 8), r.GetString(9), S(r, 10), S(r, 11), S(r, 12), S(r, 13), S(r, 14), S(r, 15), r.GetBoolean(16), T(r, 17), T(r, 18),
-        r.GetFieldValue<DateTimeOffset>(19), r.GetFieldValue<DateTimeOffset>(20), T(r, 21), r.GetBoolean(22), S(r, 23));
+        r.GetFieldValue<DateTimeOffset>(19), r.GetFieldValue<DateTimeOffset>(20), T(r, 21), r.GetBoolean(22), S(r, 23),
+        FirstProvider: S(r, 24), FirstModel: S(r, 25), WorkerLaunchChecked: r.GetBoolean(26));
 
     // The newest threads of these connections, by the runtime's last update.
     // One thread's state as a read of it shows now, between listings (an interrupt's readback).

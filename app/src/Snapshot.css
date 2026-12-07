@@ -1,0 +1,102 @@
+/* Snapshot, in a dashboard's settings menu beside Share (SnapshotSheet.tsx): it opens in place, as Share does, and the
+   menu widens while it holds the sheet so the preview reads. Nothing opens over the page. */
+.dashboard-settings-menu:has(.snapshot-sheet) {
+  width: min(24rem, calc(100% - 2 * var(--menu-inset, 0px)));
+  max-height: min(80dvh, 44rem);
+}
+.snapshot-widths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.snapshot-widths legend {
+  margin-bottom: 2px;
+  padding: 0;
+  font-weight: 500;
+  color: var(--ui-soft);
+}
+.snapshot-widths label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--ui-space-3);
+  background: var(--ui-night);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  color: var(--ui-ink);
+  cursor: pointer;
+}
+.snapshot-widths label:has(input:checked) {
+  background: var(--ui-mint-fill);
+  border-color: var(--ui-mint-edge);
+}
+.snapshot-widths input {
+  margin: 0;
+  accent-color: var(--ui-mint);
+}
+.snapshot-widths input:focus-visible {
+  outline: 2px solid var(--ui-focus);
+  outline-offset: 2px;
+}
+.snapshot-widths small {
+  color: var(--ui-faint);
+}
+.snapshot-controls label > span {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+.snapshot-controls output {
+  min-width: 3ch;
+  text-align: center;
+  color: var(--ui-ink);
+}
+/* The still frame while it draws: small, whole, in sight, and out of reach of a pointer or the focus. */
+.snapshot-stage {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--ui-night);
+  border-radius: var(--ui-radius-control);
+}
+.snapshot-stage-frame {
+  position: absolute;
+  top: 0;
+  display: flex;
+  transform-origin: top left;
+}
+.snapshot-stage-frame .dashboard-frame {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+.snapshot-made {
+  display: grid;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+.snapshot-made:focus {
+  outline: none;
+}
+.snapshot-preview {
+  max-height: min(50dvh, 28rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--ui-night);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+}
+.snapshot-preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.snapshot-sheet [role="alert"] {
+  color: var(--ui-alert);
+}

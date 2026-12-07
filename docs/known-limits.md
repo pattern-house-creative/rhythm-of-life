@@ -8,9 +8,9 @@ software stands.
 
 - **No outside security review.** The code has been reviewed by its authors only.
   [security.md](security.md) says what it protects and what it does not.
-- **No login, and the household shares everything.** This is the design, not a gap: whoever can reach
-  the app sees everything in the install. Decide who can reach it before you expose it
-  ([security.md](security.md#the-model-no-login-the-network-is-the-gate)).
+- **New installs start in household mode.** Anyone who can reach the app sees the household view until
+  you enable Private workspaces and require sign-in. Decide who can reach your install before you expose
+  it. [Security model](security.md#the-model-sign-in-at-home-the-network-is-still-the-gate)
 - **Alpha upgrades may need care.** Database migrations only go forward. Take a backup before every
   upgrade (`./rhythm upgrade` does), and read the [changelog](../CHANGELOG.md) first.
 
@@ -86,5 +86,8 @@ Only with `memory.tools: on`.
 - **A release of the Android launcher.** Its source is in [apps/android-launcher](../apps/android-launcher/README.md)
   as a development build: you build a debug APK yourself, it has been used on one phone, and it cannot
   sign in through a front door that sends you to another site.
-- **Per-person private memories in the app** (`app.viewers`) are built but refused by this version;
-  `memory.scopes` is off by default.
+- **Signing in to the app** (`app.viewers`) is off by default, and so is `memory.scopes`: until both are on, everyone
+  at the app sees the household view. Signing in is a session per browser or phone, opened with a one-time code; it is
+  no login against strangers, and the network or an access proxy still decides who reaches the app
+  ([security.md](security.md#signing-in)). A hosted front end has no sessions: with `required` it answers every data
+  route `401`, with `on` it serves the household view.

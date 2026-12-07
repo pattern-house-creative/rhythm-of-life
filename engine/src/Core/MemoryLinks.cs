@@ -42,7 +42,8 @@ public sealed record MemoryNeighbour(Guid Id, string Subject, string Scope, stri
 // whether the caller's own login or person made it (Mine), whether an import brought it (Imported: a made link with no
 // maker here, from a Second Brain export or another install's Rhythm export, its verification as the file gave it; a
 // person's confirmation raises that and leaves it imported, with no maker, 057) and whether the caller may unlink it (a made link: its maker,
-// or whoever may change its source end, either end for relates_to; never a supersede's, which unlink leaves; a
+// or whoever may change its source end, either end for relates_to; a depends_on link from a Family work item, whoever may
+// change that ticket's work fields, a team record's (migration 150); never a supersede's, which unlink leaves; a
 // suggestion: whoever may change either memory, which dismisses it); when it was made (or first found) and its confidence
 // (a suggestion's strength).
 public sealed record MemoryConnection(Guid? LinkId, bool Made, string Type, string Direction, string Verification, bool Mine, bool Imported,

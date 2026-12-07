@@ -328,8 +328,25 @@ fun webDestination(origin: String, tile: Tile, preview: Boolean = false): String
     else "$origin/$LAUNCHER_READER#rhythm-launcher=${if (tile.kind == TileKind.STAR) "star" else "dashboard"}:$encoded"
 }
 
-// The companion uses this capability flag to keep the copy-link UI on older launchers.
-internal const val LAUNCHER_READER = "launcher.html?openOriginal=1"
+// What this launcher does for its page, as the page reads it from its own address: openOriginal, it opens a tapped original
+// (an older one leaves the page its copy-link button); cards, it opens another dashboard or a star in a card of its own when
+// the page asks (CARD_ASK), where an older one has the page show it in its own place.
+internal const val LAUNCHER_READER = "launcher.html?openOriginal=1&cards=1"
+/** The reader's address before 0.1.38, which a card opened then still has in Recents. */
+private const val EARLIER_READER = "launcher.html?openOriginal=1"
+/** A card's page address as this launcher writes it. */
+internal fun currentReader(origin: String, url: String): String =
+    if (url.startsWith("$origin/$EARLIER_READER#")) "$origin/$LAUNCHER_READER" + url.removePrefix("$origin/$EARLIER_READER") else url
+
+/** The address a page asks with, for a card of its own (app/src/launcherCards.ts). It is taken here and never loaded. */
+internal const val CARD_ASK = "launcher.html?open=1"
+/** The tile [destination] asks a card for, a dashboard or a star, or null when it asks for none. */
+internal fun askedTile(origin: String, destination: String): Tile? {
+    val target = destination.removePrefix("$origin/$CARD_ASK#rhythm-launcher=").takeIf { it != destination } ?: return null
+    val kind = when (target.substringBefore(':')) { "dashboard" -> TileKind.DASHBOARD; "star" -> TileKind.STAR; else -> return null }
+    val id = try { java.net.URLDecoder.decode(target.substringAfter(':').replace("+", "%2B"), "UTF-8") } catch (_: IllegalArgumentException) { return null }
+    return Tile(kind, id).takeIf { id.isNotBlank() && id.length <= 1000 && id.none(Char::isISOControl) }
+}
 
 private val editorFile = Regex("/(?:document|spreadsheets|presentation)/d/[A-Za-z0-9_-]+(?:/.*)?")
 private val driveFile = Regex("/file/d/[A-Za-z0-9_-]+(?:/.*)?")

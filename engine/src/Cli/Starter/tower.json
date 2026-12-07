@@ -1,0 +1,43 @@
+{
+  "title": "Agents · Tower",
+  "description": "Agent Team as a tower of robots: answer questions and checks, close what waits in Review for you, steer agents, keep the model pool and pick up hand-offs.",
+  "feeds": [
+    { "name": "team", "kind": "team" },
+    { "name": "sessions", "kind": "sessions" },
+    {
+      "name": "work",
+      "kind": "memories",
+      "where": {
+        "work": true,
+        "state": ["ready", "active", "review"]
+      },
+      "limit": 200
+    },
+    {
+      "name": "milestones",
+      "kind": "memories",
+      "where": {
+        "work": true,
+        "workType": "feature",
+        "state": { "not": ["done", "cancelled"] },
+        "status": { "not": ["deprecated"] }
+      },
+      "limit": 60
+    }
+  ],
+  "writes": [
+    { "name": "steer", "kind": "session", "verb": "steer" },
+    { "name": "interrupt", "kind": "session", "verb": "interrupt" },
+    { "name": "model", "kind": "session", "verb": "model" },
+    { "name": "archive", "kind": "session", "verb": "archive" },
+    { "name": "fresh", "kind": "session", "verb": "fresh" },
+    { "name": "answer", "kind": "team", "verb": "answer" },
+    { "name": "dispatch", "kind": "team", "verb": "dispatch" },
+    { "name": "handoff", "kind": "team", "verb": "handoff" },
+    { "name": "pool", "kind": "team", "verb": "pool" },
+    { "name": "limit", "kind": "team", "verb": "limit" },
+    { "name": "rules", "kind": "team", "verb": "rules" },
+    { "name": "close", "kind": "team", "verb": "close" }
+  ],
+  "note": "Installed from Rhythm starter version 29. Agent Team's Tower, one of its views built from one shared core, with a View row to the others."
+}

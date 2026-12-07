@@ -78,6 +78,27 @@ export const when = (iso: string) => {
   }
 };
 
+// The day alone, as short as a row on a phone has it: "2 Nov", and its year only when that isn't this one ("2 Nov 2025").
+export const shortDay = (iso: string, now = new Date()) => {
+  const at = new Date(iso);
+  if (!Number.isFinite(at.getTime())) return "";
+  const said = (date: Date, parts: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-GB", {
+      ...parts,
+      timeZone: instanceTimeZone(),
+    }).format(date);
+  try {
+    const year = { year: "numeric" } as const;
+    return said(at, {
+      day: "numeric",
+      month: "short",
+      ...(said(at, year) === said(now, year) ? {} : year),
+    });
+  } catch {
+    return iso.slice(0, 10);
+  }
+};
+
 // The time of day an instant falls at, as the install's clocks read it: "14:30".
 export const clock = (iso: string) => {
   const at = new Date(iso);
@@ -142,8 +163,21 @@ export const dayOf = (iso: string) => {
   }
 };
 
+// With the levels on (memory scopes on and Make private offered, docs/dev/family-accounts.md section 7) a memory's scope
+// is named as the levels name it, Household or Private; otherwise as before, Family or a person's own. Set by the
+// Memories view once the facade says the engine takes Make private.
+let levelWords = false;
+export function setLevelWords(on: boolean) {
+  levelWords = on;
+}
 export const scopeName = (m: { scope: string; owner: string }) =>
-  m.scope === "shared" ? "Family" : `${personName(m.owner)}'s own`;
+  m.scope === "shared"
+    ? levelWords
+      ? "Household"
+      : "Family"
+    : levelWords
+      ? "Private"
+      : `${personName(m.owner)}'s own`;
 
 // Whose capsule, and which: the scope's core one, or its project's.
 export const whose = (m: { scope: string; owner: string }) =>

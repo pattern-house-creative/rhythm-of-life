@@ -28,10 +28,10 @@ adapters:
 Turning it off removes the app's upload button (the engine stops offering `app_upload_document`) and
 stops reading the folder; documents already saved stay.
 
-`owner` decides where the folder's files and the app's uploads land. Viewer sessions (`app.viewers`, off on every
-install and refused by this version) change that for one case: with memory scopes on, a document a session adds is
-its person's own unless they choose Family, which puts it in the household's whatever `owner` says
-([../security.md](../security.md#viewer-sessions)).
+`owner` decides where the folder's files and the app's uploads land. Signing in (`app.viewers`, off on every
+install until its operator sets it) changes that for one case: with memory scopes on, a document a signed-in person
+adds is their own unless they choose Family, which puts it in the household's whatever `owner` says
+([../security.md](../security.md#signing-in)).
 
 ## What happens to a file
 

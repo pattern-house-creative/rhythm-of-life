@@ -19,12 +19,13 @@ import type {
 //  - back from an open memory goes to the row that opened it, once its list is there again.
 // Nothing moves once a person has gone on somewhere else.
 
-// A control a keyboard reaches. Disabled ones are left in, since a step on its way disables its buttons only until it answers.
+// A control a keyboard reaches, so none in what is folded on a phone (memoryPhone.ts). Disabled ones are left in, since a step on its
+// way disables its buttons only until it answers.
 const controls =
   'button, a[href], input, select, textarea, summary, [tabindex="0"]';
 const reachable = (scope: Element) =>
   [...scope.querySelectorAll<HTMLElement>(controls)].filter(
-    (el) => el.getAttribute("tabindex") !== "-1",
+    (el) => el.getAttribute("tabindex") !== "-1" && !el.closest("[hidden]"),
   );
 const disabled = (el: HTMLElement) => el.matches(":disabled");
 const nameOf = (el: Element) =>
@@ -115,7 +116,7 @@ function focusRow(row: HTMLElement) {
 }
 
 // What a question takes focus on: a form its first field, the others themselves.
-function focusQuestion(question: HTMLElement) {
+export function focusQuestion(question: HTMLElement) {
   if (question.matches("form")) {
     const field = question.querySelector<HTMLElement>(
       "input:not(:disabled), select:not(:disabled), textarea:not(:disabled)",

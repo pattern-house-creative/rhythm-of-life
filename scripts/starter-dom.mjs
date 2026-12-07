@@ -1,10 +1,12 @@
 // A small document for the starter pages' tests (scripts/starter-pages.test.mjs): enough of the DOM the packaged pages
 // use (elements, text, attributes, classes, data-*, simple selectors, events, a select's value, Option, markup read and
-// written as innerHTML, boxes with no size, since nothing is laid out, a canvas whose 2D context records what is drawn,
-// and Element.animate finishing on the test's clock), a page loaded as the starter saves it (style.html, then the page),
-// the app's rhythm bridge as a stand-in that records every write, and timers and animation frames the test advances by
-// hand. It runs nothing from outside the page and opens nothing.
-import { readFileSync } from "node:fs";
+// written as innerHTML, boxes with no size unless a test says them, since nothing is laid out, a canvas whose 2D context records what is drawn,
+// and Element.animate finishing on the test's clock), a page loaded as the starter saves it (starter-page.mjs: a view of
+// Agent Team put into the shared core, its launcher marker, style.html, then the page),
+// the app's rhythm bridge as a stand-in that records every write and the page's asks for tilt, timers and animation
+// frames the test advances by hand, and ResizeObservers called when the test says the page resized. It runs nothing from
+// outside the page and opens nothing.
+import { starterPage } from "./starter-page.mjs";
 
 const VOID = new Set(["meta", "input", "br", "img", "link", "hr", "source"]);
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " };
@@ -258,9 +260,15 @@ class Element extends Node {
     const attrs = [...this.attrs].map(([k, v]) => ` ${k}="${escape(v, true)}"`).join("");
     return VOID.has(this.localName) && !this.namespaceURI ? `<${this.localName}${attrs}>` : `<${this.localName}${attrs}>${this.innerHTML}</${this.localName}>`;
   }
-  // Nothing is laid out: every box is empty, at the top left, as a browser gives one for an element it doesn't show.
+  // Nothing is laid out: every box is empty, at the top left, as a browser gives one for an element it doesn't show; a test
+  // that needs boxes says them (document.boxOf: an element's {x, y, width, height}, or nothing).
   getBoundingClientRect() {
-    return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    const { x, y, width, height } = this.ownerDocument.boxOf?.(this) || { x: 0, y: 0, width: 0, height: 0 };
+    return { x, y, left: x, top: y, right: x + width, bottom: y + height, width, height };
+  }
+  // The document keeps which element has which pointer.
+  setPointerCapture(id) {
+    this.ownerDocument.captured = [this, id];
   }
   // Nothing scrolls: the document keeps the element last brought into view.
   scrollIntoView() {
@@ -384,24 +392,24 @@ function parse(document, html, root = document.body) {
   return { scripts, styles };
 }
 
-// A starter page as the starter saves it, in a document `width` wide: the app's bridge records each write and answers
-// it with `reply(name, change)`; timers and animation frames (every 16 ms) wait for tick(); the light or dark appearance
+// A starter page as the starter saves it, in a document `width` wide (which answers the page's width queries): the app's
+// bridge records each write and answers it with `reply(name, change)`; timers and animation frames (every 16 ms) wait
+// for tick(); the light or dark appearance
 // is asked for by `light`, and reduced motion always, unless `motion` (the page's still() then keeps the sky and the
 // tower from animating, as reduced motion asks); `pointer` is the pointer matchMedia reports ("coarse", a phone's, by
-// default); `patch` changes the page's source first.
-export function load(page, { width = 900, light = false, card = false, motion = false, pointer = "coarse", reply, patch } = {}) {
-  const folder = new URL("../engine/src/Cli/Starter/", import.meta.url);
+// default); `patch` changes the page's source first; `tilt: false` is an app whose bridge has no tilt, `keep: false` one
+// whose bridge keeps nothing for the page (rhythm.keep, rhythm.place).
+export function load(page, { width = 900, light = false, card = false, motion = false, pointer = "coarse", reply, patch, tilt = true, keep = true } = {}) {
   const document = new Document(width);
   if (card) document.documentElement.dataset.mode = "card";
-  const own = readFileSync(new URL(page + ".html", folder), "utf8");
-  const html = readFileSync(new URL("style.html", folder), "utf8") + (patch ? patch(own) : own);
+  const html = starterPage(page, patch);
   const { scripts, styles } = parse(document, html);
   let now = 0, seq = 0;
   const timers = [];
   const setTimeout = (fn, ms = 0) => { const id = ++seq; timers.push({ id, at: now + ms, fn }); return id; };
   const clearTimeout = (id) => { const t = timers.find((x) => x.id === id); if (t) t.fn = null; };
   document.setTimeout = setTimeout;
-  const writes = [], opened = [];
+  const writes = [], opened = [], tilts = [], switched = [], kept = [], places = [];
   let onData = null;
   const rhythm = {
     onData: (fn) => { onData = fn; },
@@ -409,15 +417,32 @@ export function load(page, { width = 900, light = false, card = false, motion = 
       writes.push({ name, change: structuredClone(change) });
       return (reply && (await reply(name, change))) || { ok: true, summary: "Done", action: { state: "confirmed" } };
     },
-    openStar: (id) => opened.push(["star", id]),
+    // A star opened, with the focus the page named on the dashboard it opens when it named one.
+    openStar: (id, focus) => opened.push(focus === undefined ? ["star", id] : ["star", id, focus]),
     openLink: (url) => opened.push(["link", url]),
+    ...(tilt ? { onTilt: (fn) => tilts.push(fn), setTilt: (on) => switched.push(on) } : {}),
+    // What the page asks the app to keep on this device, and where it says the person is, each as the app stores it (JSON).
+    ...(keep ? { keep: (value) => kept.push(JSON.parse(JSON.stringify(value))), place: (value) => places.push(JSON.parse(JSON.stringify(value))) } : {}),
   };
+  // The page's ResizeObservers, each called only when the test says the elements it watches resized (resized()), as a
+  // browser calls one after laying the page out.
+  const observers = [];
+  class ResizeObserver {
+    constructor(fn) { this.fn = fn; this.watched = []; observers.push(this); }
+    observe(el) { this.watched.push(el); }
+    unobserve(el) { this.watched = this.watched.filter((e) => e !== el); }
+    disconnect() { this.watched = []; }
+  }
+  // The page scrolls only where it says: scrollTo moves scrollX and scrollY, which a test may set as a person's scrolling.
   const window = {
-    document, rhythm, addEventListener() {}, devicePixelRatio: 1, innerWidth: width, innerHeight: 800,
+    document, rhythm, addEventListener() {}, devicePixelRatio: 1, innerWidth: width, innerHeight: 800, ResizeObserver,
     requestAnimationFrame: (fn) => setTimeout(() => fn(now), 16), cancelAnimationFrame: (id) => clearTimeout(id),
+    scrollX: 0, scrollY: 0, scrollTo(x, y) { this.scrollX = x; this.scrollY = y; },
   };
+  // A width query is answered for the document's own width, as a page's own frame answers it.
+  const fits = (q) => [...q.matchAll(/\((min|max)-width:\s*([\d.]+)px\)/g)].every(([, k, n]) => (k === "min" ? width >= Number(n) : width <= Number(n)));
   const matchMedia = (q) => ({ matches: q.includes("reduced-motion") ? !motion : q.includes("prefers-color-scheme: light") ? light
-    : q.includes("pointer:") ? q.includes(pointer) : false });
+    : q.includes("pointer:") ? q.includes(pointer) : /-width:/.test(q) ? fits(q) : false });
   const navigator = { clipboard: { writeText: async () => {} } };
   class Option extends Element {
     constructor(text = "", value) {
@@ -427,14 +452,35 @@ export function load(page, { width = 900, light = false, card = false, motion = 
     }
   }
   const run = new Function("window", "document", "rhythm", "setTimeout", "clearTimeout", "matchMedia", "navigator", "Option", "innerWidth", "innerHeight",
-    "devicePixelRatio", scripts.join("\n;\n"));
-  run(window, document, rhythm, setTimeout, clearTimeout, matchMedia, navigator, Option, width, 800, 1);
+    "devicePixelRatio", "ResizeObserver", scripts.join("\n;\n"));
+  run(window, document, rhythm, setTimeout, clearTimeout, matchMedia, navigator, Option, width, 800, 1, ResizeObserver);
   const settle = () => new Promise((r) => setImmediate(r));
   return {
-    document, window, writes, opened, styles: styles.join("\n"),
-    // The app hands the page its feeds; then every promise the page awaits settles.
-    async data(feeds, { edits = true, mode = "page" } = {}) {
-      onData({ feeds, edits, mode, asOf: new Date().toISOString(), shape: "page" });
+    document, window, writes, opened, switched, kept, places, styles: styles.join("\n"),
+    // How many times the page asked for tilt (rhythm.onTilt), and the app's tilt message to it, as the bridge hands it over.
+    asked: () => tilts.length,
+    async tilt(t) {
+      for (const fn of tilts) fn({ ...t });
+      await settle();
+    },
+    // The app hands the page its feeds (and, as the app does, the dashboard it is: {id, version, title}, the focus another
+    // page named when it opened this one, how many focuses it has handed this page, what the page kept on this device, and on a
+    // return, where the person was in it);
+    // then every promise the page awaits settles.
+    async data(feeds, { edits = true, mode = "page", dashboard, focus, focusAsked, kept, returning = false, place = null } = {}) {
+      onData({
+        feeds,
+        edits,
+        mode,
+        asOf: new Date().toISOString(),
+        shape: "page",
+        ...(dashboard ? { dashboard } : {}),
+        ...(focus !== undefined ? { focus } : {}),
+        ...(focusAsked !== undefined ? { focusAsked } : {}),
+        ...(kept !== undefined ? { kept } : {}),
+        returning,
+        place,
+      });
       await settle();
     },
     // The page's clock moves on by `ms`: each timer runs at its own time, in order (so a frame asks for the next one 16 ms
@@ -454,6 +500,13 @@ export function load(page, { width = 900, light = false, card = false, motion = 
     },
     // The timers and animation frames still to come.
     pending: () => timers.filter((t) => t.fn).length,
+    // The page's elements resized: each ResizeObserver that watches one is called, with an entry for each, as a browser
+    // calls it after a layout. Answers how many were called.
+    resized() {
+      let called = 0;
+      for (const o of observers) if (o.watched.length) { called++; o.fn(o.watched.map((target) => ({ target })), o); }
+      return called;
+    },
     settle,
     $: (s) => document.querySelector(s),
     $$: (s) => [...document.querySelectorAll(s)],

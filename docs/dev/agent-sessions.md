@@ -115,9 +115,10 @@ session), so only a Full access sign-in can do it all.
 
 Each minute (`ConnectorJobs` → `T3Runtime.ObserveAll`), for each T3 connection that is on: `t3_thread_list` with
 `allProjects` and `includeSubagents`, in pages of 50 up to 500 sessions (scoped cursor polling); a thread of a project
-that is not mapped is dropped before anything is kept; then `t3_thread_read` (one item of one character, five runs),
-at most 25 a pass, for each thread's runs, branch, active run and the count of requests T3 holds for a person, which a
-list item does not carry. First the threads whose listing moved since the last pass (new, or its update time or status
+that is not mapped is dropped before anything is kept; then `t3_thread_read` (one item of one character, five runs;
+for a thread that runs a turn, the newest 8 items of its activity view instead, each of one character, where a key card
+shows: [agent-team.md](agent-team.md#key-cards-in-a-thread)), at most 25 a pass, for each thread's runs, branch, active
+run and the count of requests T3 holds for a person, which a list item does not carry. First the threads whose listing moved since the last pass (new, or its update time or status
 changed), so a session that just started or stopped is read at the next pass however many others wait; then those that
 are running, that were updated in the last 10 minutes, or that hold requests for a person (each group newest first);
 then, newest first, each thread this engine has not read since it started, unless it is archived, or stopped and last
@@ -129,9 +130,11 @@ stopped longer ago is not read for it.
 app reads an open Agent Team every 15 seconds; a launcher card's preview read does not count) sets a time kept in the
 engine's memory only (`T3Runtime.Watching`). While that time is under 90 seconds old, the connector loop makes a quick
 pass 15, 30 and 45 seconds after each minute's work: `ObserveAll` quick, then `Reconcile`. A quick pass lists the
-threads as above and reads only those whose listing moved, that hold requests, or that stopped in the last 10 minutes
-(a question can arrive as a turn ends without moving its thread's update time); it leaves the project list, the model
-pool and the running threads whose listing did not move to the minute's pass. Listings of other connectors, read-backs,
+threads as above and reads only those whose listing moved, that hold requests or a key card, that stopped in the last 10
+minutes (a question can arrive as a turn ends without moving its thread's update time), or that run and went quiet with
+something new since their last read (T3's `itemCount` the same as at the listing before, and not the count at that read:
+an agent waiting on a key card adds no item); it leaves the project list, the model pool and the other running threads
+whose listing did not move to the minute's pass. Listings of other connectors, read-backs,
 dispatch and health stay once a minute: dispatch never runs faster. Every observation runs in the one loop, so no two
 overlap; a beat the last pass ran past is skipped, as is one where that pass's length says the next would run into the
 minute's work, so a slow T3 skips beats rather than holding the minute up. With nobody watching, nothing changes: one
@@ -205,6 +208,15 @@ read for it.
 `rhythm.openLink(url)` in a dashboard page opens a session's `link` in a new tab; the app opens only a link the
 dashboard's own sessions feed gave it (resolved by the engine through the connection's mappings), and only `https`.
 
+**In the Android launcher** the reader opens no new tab, so the link becomes the reader's own navigation, which the
+launcher hands to Android (the T3 app when it takes that address, else a browser) only when the household vouches for it:
+at the tap it reads Connections (`GET /api/connections`) and takes each T3 connection's `runtime.linkPrefix`
+(`T3Runtime.LinkPrefix`: T3's web app address, `/threads/`, the environment and a slash, the start of every `link`
+`DeepLink` builds), and the link must be one of those and one thread after it, with the same host and port and no user
+name, query or fragment. The Google-file rule's guards hold too: the reader's own page, shown, its main frame, a tap, a
+GET, no redirect, `https`. The page's word never counts. Any other link a tap asks for is refused with a short notice
+under the page, and the dashboard stays as it was ([the launcher's README](../../apps/android-launcher/README.md#how-it-is-kept-safe)).
+
 ## Controls
 
 A dashboard declares one write per verb: `{name, kind: "session", verb}`. Each control is eligible only when the
@@ -224,7 +236,7 @@ though its tickets show in `work`. The feed shows each control's reason when not
 | `model` | `{connection, thread, target, request}` | `t3_thread_configure` with the pool target's model selection, at its own effort (refused while the session holds a question) | T3's answer: the next turn runs on it, in the same thread; a lost answer ends failed |
 | `release` | `{connection, request}` | none | a launch whose outcome stays unknown is recorded failed (`released`), by the person who released it |
 | `resume` | `{connection, thread, request}` | none | always refused with the capability matrix's reason |
-| `archive` | `{connection, thread, request, ends?}`, its Undo `{connection, thread, request, undo: true}`, or every finished one `{connection, threads, request}` | `t3_thread_organize` `archive` (or `unarchive`), with the thread and the action only; a running turn first `t3_thread_interrupt` | T3's answer (it archives as it answers); a lost one read back with `t3_thread_read` (`archived`), never sent again. Only the app's login; what the session holds ends in the same step its archive is recorded ([agent-team.md](agent-team.md#archive-and-start-fresh)) |
+| `archive` | `{connection, thread, request, ends?}`, its Undo `{connection, thread, request, undo: true}`, or every finished one `{connection, threads, request}` | `t3_thread_organize` `archive` (or `unarchive`), with the thread and the action only; a running turn first `t3_thread_interrupt` | T3's answer (it archives as it answers); a lost one read back with `t3_thread_read` (`archived`), never sent again. The [person's archive and Undo](agent-team.md#archive-and-start-fresh) can also end the work selected by the person. The [opt-in dispatch pass](dispatch.md#proactive-supervision) can archive a settled managed session after its work ends. |
 | `fresh` | `{connection, thread, request}` | `t3_thread_send`, mode `auto`, `freshContext: true`, the thread's own brief as its message | the message shows in the session, as for `steer`. Only the app's login, only the orchestrator or an open lead, only between turns ([agent-team.md](agent-team.md#archive-and-start-fresh)) |
 
 `request` is a UUID the page makes once per action and keeps while the outcome is open: the same request id and

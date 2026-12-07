@@ -1,0 +1,302 @@
+/* Dashboards side by side (docs/dev/screens.md, "Dashboards side by side"). One dashboard draws as the reader always
+   has, in the place's scroll; two or three fill the place, side by side ("side") or as tabs ("tabs"), each pane
+   scrolling on its own. The panes keep one order in the document whatever the mode, so no frame moves or loads again. */
+.dashboards-reader[data-panes="side"],
+.dashboards-reader[data-panes="tabs"] {
+  height: 100%;
+}
+.dashboards-open[data-panes="side"],
+.dashboards-open[data-panes="tabs"] {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: var(--ui-space-2) var(--ui-space-4) var(--ui-space-4);
+}
+/* One open dashboard takes the reader's whole width too, as panes do (the list of dashboards keeps the reading
+   width): a page folds to its own box, and one that sets things side by side when it has the room (Projects' ticket
+   panel from 900 px of its own width) gets it on a desktop. */
+.dashboards-open[data-panes="one"] {
+  width: 100%;
+  max-width: none;
+}
+.dashboards-open[data-panes="side"] .dashboards-open-top,
+.dashboards-open[data-panes="tabs"] .dashboards-open-top {
+  flex: none;
+}
+
+/* A pane: its dashboard's title and controls in one row, then the dashboard. */
+.pane-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: var(--ui-target);
+}
+.pane-top:has(.dashboard-settings-menu) {
+  z-index: 4;
+}
+.pane-top .dashboard-panel-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+/* Beside another, or as a tab, a pane's title takes a section's size, so the dashboard keeps the room. */
+.dashboards-open:is([data-panes="side"], [data-panes="tabs"]) .pane-top .dashboard-panel-title {
+  font: 650 var(--ui-text-section) / 1.25 var(--ui-display);
+  letter-spacing: -0.01em;
+}
+.dashboard-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+.dashboard-panes[data-panes="one"] .dashboard-pane {
+  gap: var(--ui-space-3);
+}
+
+.dashboard-panes {
+  display: flex;
+  flex-direction: column;
+}
+.dashboard-panes[data-panes="side"],
+.dashboard-panes[data-panes="tabs"] {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.dashboard-panes[data-panes="side"] {
+  flex-direction: row;
+  align-items: stretch;
+}
+.dashboard-panes:is([data-panes="side"], [data-panes="tabs"]) .dashboard-pane {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dashboard-panes:is([data-panes="side"], [data-panes="tabs"]) .dashboard-panel {
+  flex: 1 0 0px;
+  min-height: 22rem;
+}
+.dashboard-panes[data-panes="side"] .dashboard-pane {
+  padding-top: var(--ui-space-1);
+  border-top: 2px solid transparent;
+}
+/* The pane last used: what a screen command acts on, and where a page's mark that opened it shows. */
+.dashboard-panes[data-panes="side"] .dashboard-pane[data-active] {
+  border-top-color: var(--ui-mint-edge);
+}
+
+/* Tabs: every pane in one place, the chosen one shown. The others stay drawn, the same size and out of sight, so each
+   keeps its scroll, an open ticket and words being typed. */
+.dashboard-panes[data-panes="tabs"] {
+  display: grid;
+  grid-template: "pane" minmax(0, 1fr) / minmax(0, 1fr);
+}
+.dashboard-panes[data-panes="tabs"] .dashboard-pane {
+  grid-area: pane;
+}
+.dashboard-panes[data-panes="tabs"] .dashboard-pane[data-away] {
+  visibility: hidden;
+}
+.pane-tabs {
+  flex: none;
+  display: flex;
+  gap: var(--ui-space-1);
+  margin-block: var(--ui-space-1) var(--ui-space-2);
+  padding: var(--ui-space-1);
+  background: var(--ui-night);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-panel);
+}
+.pane-tabs [role="tab"] {
+  flex: 1 1 0px;
+  min-width: 0;
+  min-height: var(--ui-target);
+  padding: 0 var(--ui-space-3);
+  color: var(--ui-soft);
+  font: 600 var(--ui-text-small) / 1.3 var(--ui-font);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-control);
+}
+.pane-tabs [role="tab"] span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pane-tabs [role="tab"][aria-selected="true"] {
+  color: var(--ui-mint);
+  background: var(--ui-mint-fill);
+  border-color: var(--ui-mint-edge);
+}
+
+/* Full screen with dashboards open: the whole view fills the screen, over the app's top bar, every pane in it side by
+   side at the shares it had (or as tabs on a phone), each with its frame as it was (nothing moves a frame in the
+   document, so nothing loads again). The link back to the list is left out. A placeholder keeps the view's place, so
+   the place keeps its length and its scroll. Leaving puts it back. */
+.dashboards-open[data-full] {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  width: auto;
+  max-width: none;
+  height: auto;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 8px)
+    calc(env(safe-area-inset-left) + 12px);
+  background: var(--ui-sky);
+}
+.dashboards-open[data-full] .dashboards-open-top {
+  display: none;
+}
+.dashboards-open[data-full] .dashboard-panes {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.dashboards-open[data-full] .dashboard-panes[data-panes="one"] .dashboard-pane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dashboards-open[data-full] .dashboard-panes[data-panes="one"] .dashboard-panel {
+  flex: 1 0 0px;
+  min-height: 22rem;
+}
+.pane-hold {
+  flex: none;
+  min-width: 0;
+}
+@media (max-width: 760px), (max-height: 500px) {
+  .dashboards-open[data-full] {
+    padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 8px) env(safe-area-inset-bottom)
+      calc(env(safe-area-inset-left) + 8px);
+  }
+}
+
+/* The bar between two panes: a thin rule to drag, by mouse, touch or pen, or to move with the arrow keys. */
+.pane-bar {
+  position: relative;
+  flex: none;
+  width: 16px;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  border-radius: var(--ui-radius-chip);
+}
+.pane-bar::after {
+  content: "";
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--ui-line);
+  transition: background var(--ui-fast) var(--ui-ease);
+}
+.pane-bar:hover::after,
+.pane-bar:focus-visible::after,
+.pane-bar[data-dragging]::after {
+  background: var(--ui-mint);
+}
+.pane-bar:focus-visible {
+  outline-offset: -2px;
+}
+/* A finger gets the least touch target across the bar. */
+@media (any-pointer: coarse) {
+  .pane-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0 -14px;
+    z-index: 2;
+  }
+}
+/* While a bar is dragged no page's frame takes the pointer, so the drag follows it over them. */
+.dashboard-panes[data-resizing] {
+  cursor: col-resize;
+  user-select: none;
+}
+.dashboard-panes[data-resizing] iframe {
+  pointer-events: none;
+}
+
+/* Open beside: the saved dashboards not open yet, in place under the pane's controls. */
+.open-beside {
+  flex: none;
+  display: grid;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-2);
+  background: var(--ui-night);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-panel);
+}
+.open-beside ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: min(50dvh, 22rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.open-beside .dashboard-row {
+  width: 100%;
+  text-align: start;
+  color: var(--ui-ink);
+}
+.open-beside .dashboard-row small {
+  display: block;
+  margin-top: 3px;
+  color: var(--ui-faint);
+  font-size: var(--ui-text-small);
+}
+.open-beside .dashboard-row:hover {
+  background: var(--ui-surface);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-bar::after {
+    transition: none;
+  }
+}
+
+/* A phone's open dashboards (PhoneDashboards; docs/dev/screens.md, "One place per thing on a phone"): every pane in one
+   place between the top bar and the phone's bar, the one shown in sight. A pane fills the screen down to the bar when the
+   app's full screen is on it, or when it is this phone's Home. */
+.phone-boards {
+  display: contents;
+}
+.phone-boards > .dashboard-pane {
+  position: fixed;
+  inset: var(--head) 0 var(--phone-bar);
+  z-index: 12;
+  padding: 0 calc(env(safe-area-inset-right, 0px) + var(--ui-space-3)) var(--ui-space-2)
+    calc(env(safe-area-inset-left, 0px) + var(--ui-space-3));
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.phone-boards > .dashboard-pane[data-full] {
+  inset: 0 0 var(--phone-bar);
+  z-index: 35;
+  padding: env(safe-area-inset-top, 0px) calc(env(safe-area-inset-right, 0px) + var(--ui-space-2)) 0
+    calc(env(safe-area-inset-left, 0px) + var(--ui-space-2));
+  background: var(--ui-sky);
+}
+.phone-boards > .dashboard-pane[data-away] {
+  visibility: hidden;
+}
+.phone-boards .pane-top .dashboard-panel-title {
+  font: 650 var(--ui-text-section) / 1.25 var(--ui-display);
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phone-boards .dashboard-panel {
+  flex: 1 0 0px;
+  min-height: 22rem;
+}

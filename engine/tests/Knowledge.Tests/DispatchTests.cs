@@ -54,7 +54,7 @@ public sealed partial class DispatchTests(DatabaseFixture fixture) : IClassFixtu
 
     // A connected, operating T3 environment with its demo project mapped to the demo collection (and, when asked, the other
     // project to another collection), the Projects board configured, the manual thread its orchestrator, and dispatch on.
-    async Task<(Connection C, Guid Board)> Dispatching(Stack s, FakeT3 t3, bool other = false, string mode = DispatchSettings.On)
+    async Task<(Connection C, Guid Board)> Dispatching(Stack s, FakeT3 t3, bool other = false, string mode = DispatchSettings.On, bool defaultAccounts = true)
     {
         var (id, url, _, _) = await s.Runtime.StartSignIn(FakeT3.Origin, RhythmConfig.Household, "DEMO T3", null, null, default);
         var c = await s.Runtime.FinishSignIn(id, t3.Approve(url), s.App, default);
@@ -65,6 +65,13 @@ public sealed partial class DispatchTests(DatabaseFixture fixture) : IClassFixtu
         var draft = new DashboardDraft("Projects", "", "<p>Projects</p>", [new("sessions", "sessions", null!)], "First version.", []);
         var (board, _) = await s.Dashboards.Save(s.House, null, null, draft, [], "First version.", default);
         await s.Store.Configure(s.App, c.Id, board, null, false, null, default);
+        if (defaultAccounts)
+        {
+            var store = new ModelStore(fixture.Source);
+            var (pool,offer) = await store.Pool(s.Runtime,c,default);
+            var targets = ModelPool.Auto(offer,[]);
+            if (targets.Count > 0) await store.SavePool(s.App,c.Id,targets,[],null,default);
+        }
         await s.Store.SetOrchestrator(s.App, c.Id, FakeT3.Manual, default);
         if (mode != DispatchSettings.Off) await s.Store.SetMode(s.App, c.Id, mode, "DEMO", default);
         return ((await s.Host.Store.Connection(c.Id, default))!, board);

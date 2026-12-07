@@ -21,6 +21,10 @@ import { assertGraphPage } from '../../../app/build/src/validation.js';
 
 import { cleanDashboard } from '../../../app/build/src/dashboards.js';
 
+import { cleanOverview } from '../../../app/build/src/connections.js';
+
+import { vaultFixture } from './fixture-vault.mjs';
+
 const root = fileURLToPath(new URL('../../../app/dist/', import.meta.url));
 const realRoot = realpathSync(root);
 
@@ -122,9 +126,52 @@ const olderBoard = {
 
 let created=null;
 
+// Open in T3 (mode t3-links): the household's Connections list as the app answers it (cleanOverview), with one synthetic
+// T3 environment whose session links start at t3Prefix, and a created dashboard's sessions feed with three links: one
+// under it, one shaped like it elsewhere, and one plain page elsewhere. Every address is .invalid: nothing is reached.
+const t3Prefix='https://t3.example.invalid/threads/env-fixture/';
+const t3Links={t3:t3Prefix+'thread-1',shaped:'https://elsewhere.example.invalid/threads/env-fixture/thread-2',plain:'https://elsewhere.example.invalid/page'};
+const runtimeExample=JSON.parse(readFileSync(new URL('../../../contracts/fixtures/app_connectors.runtime.example.json',import.meta.url))).connection;
+const t3Connections={available:true,...cleanOverview({engine:{version:'0.1.0',build:'000000000000'},protocols:[1],connectors:[],
+  connections:[{...runtimeExample,account:'env-fixture',runtime:{...runtimeExample.runtime,linkPrefix:t3Prefix}}]})};
+if(t3Connections.connections?.[0]?.runtime?.linkPrefix!==t3Prefix) throw new Error('Invalid fixture connections');
+const t3Sessions={kind:'sessions',status:'ok',asOf:now,sessions:Object.entries(t3Links).map(([thread,link])=>({thread,title:'Synthetic '+thread,link}))};
+
 const feedFor=(board)=>board.id===boards[0].id ? {kind:'log',log:'fixture',status:'ok',asOf:now,ready:7,entries:Array.from({length:7},(_,i)=>({date:'2026-11-'+String(i+6).padStart(2,'0'),type:'note',note:i===6?'Sow basil beside the sunny window.':'Water the seedlings.'}))} : board.id===extraId ? {kind:'contents',status:'ok',asOf:now,star:{graphId:nodes[2].id,title:'Weekend trail'},title:'Weekend trail',text:'Meet at the lake entrance. Bring water and a light jacket.'} : {kind:'data',status:'ok',asOf:now,star:{graphId:nodes[1].id,title:'Reading'},by:'reading',metrics:[{metric:'reading',label:'Reading time',unit:'min'}],rows:[12,18,15,24,21,30,28].map((value,i)=>({metric:'reading',unit:'min',date:'2026-11-'+String(i+6).padStart(2,'0'),value}))};
 
-if ([...boards,olderBoard].some(d=>!cleanDashboard({dashboard:d}))) throw new Error('Invalid fixture dashboard');
+// Signed in as a person (modes signed-in, signed-in-old for an app from before the launcher could open its places, and
+// signed-in-other for someone else on the same phone): every answer carries that person's read scope, as an install with
+// family sign-in sends it, and the list holds ten long dashboards to leave open (in any mode each opens by its id). Each
+// has three tabs, 40 tickets that unfold in place, a timer and an animation. It keeps where it is
+// (rhythm.keep: its own random mark, made once per load, its tab, open ticket, scroll and timer count), so a test reads
+// from outside the frame whether a page came back as it was left or loaded again. Its tab and open ticket are its place
+// too (rhythm.place), which comes back only with the launcher's return mark.
+const scopes={'signed-in':'a'.repeat(32),'signed-in-old':'a'.repeat(32),'signed-in-other':'b'.repeat(32)};
+const waitingHtml=title=>`<style>body{margin:0;padding:16px;color:#d8eee5;background:#14252b;font:15px/1.5 system-ui}nav{display:flex;gap:8px;position:sticky;top:0;background:#14252b;padding:8px 0}button{min-height:44px;padding:0 14px;color:inherit;background:#1d353c;border:1px solid #35545c;border-radius:8px;font:inherit}[aria-selected=true]{border-color:#8dd7c0}li button{width:100%;text-align:left;margin:4px 0}ul{list-style:none;padding:0}.ticket{padding:8px 14px}i{display:inline-block;width:10px;height:10px;border-radius:5px;background:#8dd7c0;animation:pulse 1s infinite alternate}@keyframes pulse{to{opacity:.3}}</style>
+<h1>${title}</h1><p><i></i> <span id="read"></span></p><nav role="tablist"></nav><ul></ul><script>
+const mark=Math.random().toString(36).slice(2),tabs=['Now','Next','Later'];let tab=0,open=-1,ticks=0,drawn=false,asked=0;
+const nav=document.querySelector('nav'),list=document.querySelector('ul');
+const say=()=>rhythm.keep({mark,tab:tabs[tab],open,scroll:Math.round(scrollY),ticks});
+function draw(){nav.innerHTML=tabs.map((t,i)=>'<button role="tab" aria-selected="'+(i===tab)+'">'+t+'</button>').join('');
+list.innerHTML=Array.from({length:40},(_,i)=>'<li><button>'+tabs[tab]+' ticket '+(i+1)+'</button>'+(i===open?'<div class="ticket">'+'Made-up ticket text, open in place. '.repeat(6)+'</div>':'')+'</li>').join('');
+[...nav.children].forEach((b,i)=>b.onclick=()=>{tab=i;open=-1;draw()});[...list.querySelectorAll('button')].forEach((b,i)=>b.onclick=()=>{open=open===i?-1:i;draw()});rhythm.place?.({tab,open});say()}
+addEventListener('scroll',say,{passive:true});setInterval(()=>{ticks++;say()},1000);
+rhythm.onData(d=>{document.getElementById('read').textContent=d.feeds.progress.entries.length+' entries, read '+d.asOf;if(!drawn){drawn=true;if(d.returning&&d.place){tab=tabs[d.place.tab]?d.place.tab:0;open=d.place.open}draw()}if(d.focus&&d.focusAsked!==asked){asked=d.focusAsked;tab=0;open=+d.focus.slice(-2)-1;draw()}})</script>`;
+const waiting=Array.from({length:10},(_,i)=>({...boards[1],id:`00000000-0000-4000-8000-0000000001${String(i+1).padStart(2,'0')}`,
+  title:`Waiting board ${i+1}`,feeds:[{name:'progress',kind:'log',log:'fixture',subject:'household'}],html:waitingHtml(`Waiting board ${i+1}`)}));
+// Three of them that lead to one another, for a card of their own each: a foot of three buttons opens the next one, the next one
+// at its fifth ticket, and a star.
+const leadingId=i=>`00000000-0000-4000-8000-00000000020${i%3+1}`;
+const leading=[0,1,2].map(i=>({...waiting[0],id:leadingId(i),title:`Leading board ${i+1}`,html:waitingHtml(`Leading board ${i+1}`)+
+  `<style>footer{position:fixed;left:0;right:0;bottom:0;display:flex}footer button{flex:1;height:64px;padding:0}</style><footer>`+
+  `<button onclick="rhythm.openStar('rhythm:dashboard:${leadingId(i+1)}')">Next</button>`+
+  `<button onclick="rhythm.openStar('rhythm:dashboard:${leadingId(i+1)}','memory:memory:00000000-0000-4000-8000-000000000005')">Its ticket</button>`+
+  `<button onclick="rhythm.openStar('${nodes[0].id}')">A star</button></footer>`}));
+
+if ([...boards,olderBoard,...waiting,...leading].some(d=>!cleanDashboard({dashboard:d}))) throw new Error('Invalid fixture dashboard');
+
+// Locked things (fixture-vault.mjs): alex's and sam's vaults, made at start by the launcher's own vault code.
+const vault = await vaultFixture();
 
 let mode='normal'; const reads={};
 // Each read by its whole address too, so a test can tell a page's own read from one the launcher made ahead of it.
@@ -149,6 +196,7 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
   }
 
   if(path==='/__fixture/state') return json({mode,reads,addresses,captures:captures.size});
+  if(path==='/__fixture/vault') return json(await vault.state(url.searchParams.get('reset')==='1'));
 
   // Only this loopback synthetic fixture can create a dashboard; never a real engine write.
 
@@ -177,14 +225,38 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 
     if(mode==='old') return json({version:0});
     if(mode==='old-builtins') return json({version:1});
+    // An install from before the pages' places, return mark and drawn mark.
+    if(['old-pages','signed-in-old'].includes(mode)) return json({version:1,builtins:['glucose'],previewActions:true});
 
     if(mode==='slow') await new Promise(r=>setTimeout(r,1800));
 
   }
 
   if(mode==='denied' && path.startsWith('/api/')) return json({error:'Fixture denial'},403);
+  // Something else answers at the household's address, as a front door's own sign-in page does.
+  if(mode==='front-door' && path.startsWith('/api/')) {res.writeHead(200,{'Content-Type':'text/html'});return res.end('<title>Sign in</title>');}
 
   if(mode==='error' && path==='/launcher.html') return json({error:'Fixture failure'},503);
+
+  {
+    const answered = await vault.handle(req, path, json, fixtureOrigins.has(req.headers.origin));
+    if (answered) return;
+  }
+
+  // A household that offers signing in (mode sign-in): its one code signs the phone in as a made-up person, by a cookie,
+  // until the phone signs out.
+  if(mode==='sign-in' && path==='/api/viewer') {
+    const who=signedIn=>({available:true,required:false,person:signedIn?{id:'fixture',name:'Fixture person'}:null,screen:null});
+    if(req.method!=='POST') return json(who(/(?:^|; )fixture-session=1(?:;|$)/.test(req.headers.cookie||'')));
+    if(!fixtureOrigins.has(req.headers.origin)) return json({},403);
+    let raw='';
+    for await(const part of req) { raw+=part; if(raw.length>1000) return json({},413); }
+    const body=JSON.parse(raw);
+    const cookie=value=>res.setHeader('Set-Cookie',`fixture-session=${value}; Path=/; Secure; HttpOnly; SameSite=Strict`);
+    if(body.op==='enrol' && body.code==='FIXT-URES-CODE') {cookie('1; Max-Age=3600');return json(who(true));}
+    if(body.op==='end') {cookie('; Max-Age=0');return json({...who(false),ended:true});}
+    return json({},400);
+  }
 
   if(path==='/api/memories' && req.method==='POST') {
     if(!fixtureOrigins.has(req.headers.origin)) return json({},403);
@@ -208,7 +280,8 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
     return json({},400);
   }
 
-  if(path==='/api/instance') return json({name:'Emulator fixture',people:[],timezone:'UTC',mode:'live',catalogProvider:'rhythm'});
+  const signedIn=scopes[mode] ? {readScope:scopes[mode]} : {};
+  if(path==='/api/instance') return json({...signedIn,name:'Emulator fixture',people:[],timezone:'UTC',mode:'live',catalogProvider:'rhythm'});
 
   if(path==='/api/observatory') {
     if(mode==='glucose-error')return json({error:'Synthetic glucose failure'},503);
@@ -234,6 +307,12 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 
     const body=JSON.parse(Buffer.concat(chunks).toString()||'{}');
 
+    if (mode === 'collection-private') {
+      const visible = nodes.slice(1);
+      if (body.operation === 'search') return json({...graph, nodes: visible.filter(n => n.title.toLowerCase().includes(String(body.value).toLowerCase())), edges: []});
+      if (body.operation === 'get' || body.operation === 'content') return json(visible.find(n => n.id === body.value) ?? null);
+      return json({...graph, nodes: visible, edges: graph.edges.filter(e => e.source !== nodes[0].id && e.target !== nodes[0].id)});
+    }
     if (mode === 'paged-search' || mode === 'paged-search-error') {
       const results = ['Saffron notes', 'Saffron calendar'].map((title, index) => {
         const externalId = 'saffron-' + index;
@@ -294,7 +373,7 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 
     if(url.searchParams.has('cards')) return json({cards:{}});
 
-    let board=[...boards,olderBoard,...(created?[created]:[])].find(d=>d.id===url.searchParams.get('id'));
+    let board=[...boards,olderBoard,...waiting,...leading,...(created?[created]:[])].find(d=>d.id===url.searchParams.get('id'));
 
     if (mode === 'action-controls' && board?.id === boards[0].id)
       board = { ...board, editsAllowed: gardenEdits, writes: [{name:'garden',kind:'log',log:'garden',subject:'fixture'}] };
@@ -305,15 +384,17 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 
       if(mode==='preview-error')return json({error:'Synthetic feed failure'},503);
 
-      const feed=feedFor(board);
+      if(mode==='t3-links'&&board.id===extraId)return json({asOf:now,dashboard:{id:board.id,version:1},feeds:{agents:t3Sessions}});
 
-      return json({asOf:now,dashboard:{id:board.id,version:1},feeds:{progress:mode==='preview-absent'?{...feed,rows:undefined,entries:undefined,text:undefined}:mode==='preview-denied'?{...feed,status:'unavailable'}:feed}});
+      const feed=feedFor(waiting.includes(board)||leading.includes(board)?boards[0]:board);
+
+      return json({...signedIn,asOf:scopes[mode]?new Date().toISOString():now,dashboard:{id:board.id,version:1},feeds:{progress:mode==='preview-absent'?{...feed,rows:undefined,entries:undefined,text:undefined}:mode==='preview-denied'?{...feed,status:'unavailable'}:feed}});
 
     }
 
-    if(url.searchParams.has('id')) return json({dashboard:board||null});
+    if(url.searchParams.has('id')) return json({...signedIn,dashboard:board||null});
 
-    return json({dashboards:[...boards,...(created?[created]:[])]});
+    return json({dashboards:[...boards,...(scopes[mode]?waiting:[]),...(created?[created]:[])]});
 
   }
 
@@ -344,6 +425,8 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 
   if(path==='/api/screens') return json({available:false});
 
+  if(path==='/api/connections' && req.method==='GET' && mode==='t3-links') return json(t3Connections);
+
   if(path.startsWith('/api/')) return json({available:false});
 
   const file=resolve(root,'.'+(path==='/'?'/index.html':decodeURIComponent(path)));
@@ -358,10 +441,13 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
     // (hashed assets immutable, compressed when asked), so the launcher meets what an install sends.
     if(extname(file)!=='.html') return await serveStatic(req,res,realRoot,path);
 
+    // A page that never says it has drawn (launcherDrawn.ts): an install's from before the mark, or a broken one.
+    const neverDrawn = ['old-pages','never-drawn'].includes(mode)
+      ? `new MutationObserver(()=>document.documentElement.removeAttribute('data-rhythm-drawn')).observe(document.documentElement,{attributeFilter:['data-rhythm-drawn']});` : '';
     // A page keeps the install's no-cache, with an error hook the tests read.
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'});
 
-    res.end(readFileSync(file).toString().replace('<head>', `<head><script>window.addEventListener('error',e=>document.documentElement.dataset.fixtureError=e.message);window.addEventListener('unhandledrejection',e=>document.documentElement.dataset.fixtureError=String(e.reason));</script>`));
+    res.end(readFileSync(file).toString().replace('<head>', `<head><script>window.addEventListener('error',e=>document.documentElement.dataset.fixtureError=e.message);window.addEventListener('unhandledrejection',e=>document.documentElement.dataset.fixtureError=String(e.reason));${neverDrawn}</script>`));
 
   }catch {if(!res.headersSent)json({},404);else res.destroy();}
 
@@ -370,7 +456,7 @@ const server = createServer({pfx:readFileSync(certificate),passphrase:'fixture-o
 const port=Number(process.env.FIXTURE_PORT || 9443);
 const fixtureOrigins = new Set(['https://10.0.2.2:' + port, 'https://127.0.0.1:' + port]);
 
-if(![9443,9444].includes(port)) throw new Error('Fixture port must be 9443 or 9444');
+if(![9443,9444,9445,9446].includes(port)) throw new Error('Fixture port must be 9443 to 9446');
 
 server.listen(port,'127.0.0.1',()=>console.log(`Fixture HTTPS companion listening on loopback port ${port}. No household data.`));
 

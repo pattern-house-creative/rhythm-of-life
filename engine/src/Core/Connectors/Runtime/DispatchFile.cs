@@ -18,13 +18,18 @@ public sealed record Filer(MemoryStore Memories, Guid Caller, string? Client = n
 // dispatch's log. The ticket is saved in Backlog with the tag agent-filed and recorded as filed (work_agent_file), where
 // a bug of a project that ships on its own is approved on its own: both in the decision's own transaction, so a refusal
 // at any step leaves no ticket behind and is recorded like any refused decision, and a retry answers the same.
+// Inside an approved goal (migration 134; docs/dev/dispatch.md, Goals) the goal's own lead writes its pieces: goal names
+// it and done_line the number of the done-line the piece serves. Such a piece counts toward no limit, is linked to its
+// goal and is approved by the goal's Good to go, unless it is tagged owner-decision (it asks the owner) or held. One under
+// a goal that names no done_line is filed as today: held to the limit, never approved on its own, and listed under Filed by
+// agents for the owner. A done_line the goal does not have is refused, so a slip is put right rather than parked.
 public sealed partial class Dispatcher
 {
     // A filing's whole choice is at most MaxFiledChoiceChars as sent: T3 shows an activity item of at most 16,000 characters
     // whole (T3Runtime.CalledHandoff reads no truncated one), and a choice sent as JSON text is escaped once more inside
     // T3's pretty-printed record of the call, beside Rhythm's answer, so a longer one could never be confirmed.
     public const int MaxFiledChars = 4000, MaxFiledChoiceChars = 6000, FiledLimit = 3, MaxDiffers = 10, MaxFiledTags = 8, MaxWhyChars = 300;
-    public const string AgentFiledTag = "agent-filed";
+    public const string AgentFiledTag = "agent-filed", OwnerDecisionTag = "owner-decision";
     public static readonly string[] FiledTypes = ["bug", "feature", "improvement", "task"];
 
     // The words a filing from anyone but the orchestrator or a lead of the project gets, wherever it is refused.
@@ -123,6 +128,7 @@ public sealed partial class Dispatcher
                 : throw new ConnectorRefused("priority is 1 (first) to 4 (last).");
         var tags = FiledTags(d);
         var differs = DiffersFrom(d);
+        var (goal, line) = await GoalOf(db, projectId, lead, d, ct);
         var subject = (string?)(await DispatchStore.Rows(db, "SELECT subject_id FROM memory_projects WHERE id=@p", ct, ("p", projectId)))[0]!["subject_id"];
         if (subject != RhythmConfig.Household)
             throw new ConnectorRefused("Dispatch works the household's shared tickets: this project is a person's own, so nothing is filed here.");
@@ -132,14 +138,15 @@ public sealed partial class Dispatcher
         // Close open tickets of the project, as a save would flag them: each must be named in differs with why it differs.
         var check = filer.Memories.Check ?? new DuplicateCheck(null, 1);
         var near = await check.OpenWork(db, projectId, content, ct);
-        var unnamed = near.Where(n => differs.All(x => x.Ticket != n.Id)).ToArray();
+        var unnamed = near.Where(n => n.Id != goal && differs.All(x => x.Ticket != n.Id)).ToArray();
         if (unnamed.Length > 0)
             throw Refusal("Close open tickets in this project: " + string.Join("; ", await Named(db, unnamed.Select(n => n.Id), ct))
                 + ". Nothing was filed. If yours is the same problem, append your evidence to that ticket; if it is different, "
                 + "file again with differs naming each of them and why yours is different.",
                 new JsonObject { ["near"] = new JsonArray([.. unnamed.Select(n => (JsonNode)n.Id.ToString("D"))]) });
-        // The limit: agent-filed tickets of the project that are not bugs and that no person reviewed.
-        if (type != "bug")
+        // The limit: agent-filed tickets of the project that are not bugs and that no person reviewed. A goal's piece that
+        // names its done-line counts toward none.
+        if (type != "bug" && line is null)
         {
             var waiting = (await DispatchStore.Rows(db, "SELECT ticket FROM work_agent_filed_waiting(@p)", ct, ("p", projectId)))
                 .Select(r => (Guid)r!["ticket"]!).ToArray();
@@ -161,9 +168,9 @@ public sealed partial class Dispatcher
         {
             if (FileFault.Value == "record")
                 await DispatchStore.Write(db, "DO $$ BEGIN RAISE EXCEPTION 'A stand-in refusal of the record' USING ERRCODE='22023'; END $$", ct);
-            filed = (await DispatchStore.Rows(db, "SELECT work_agent_file(@principal,@t,@d,@c,@by,@l::uuid,@thread,@differs::jsonb) AS r", ct,
+            filed = (await DispatchStore.Rows(db, "SELECT work_agent_file(@principal,@t,@d,@c,@by,@l::uuid,@thread,@differs::jsonb,@g::uuid,@line::integer) AS r", ct,
                 ("principal", principal), ("t", ticket), ("d", id), ("c", connection.Id), ("by", lead is null ? "orchestrator" : "lead"),
-                ("l", lead), ("thread", actor),
+                ("l", lead), ("thread", actor), ("g", goal), ("line", line),
                 ("differs", new JsonArray([.. differs.Select(x => (JsonNode)new JsonObject { ["ticket"] = x.Ticket.ToString("D"), ["why"] = x.Why })]).ToJsonString())))[0]!["r"]!.AsObject();
         }
         catch (PostgresException e) when (e.SqlState == "22023")
@@ -184,7 +191,40 @@ public sealed partial class Dispatcher
             ["approved"] = (bool?)filed["approved"] == true, ["grant"] = filed["grant"]?.DeepClone(), ["by"] = lead is null ? "orchestrator" : "lead",
             ["lead"] = lead?.ToString("D"), ["hold"] = saved.Held,
             ["differs"] = new JsonArray([.. differs.Select(x => (JsonNode)x.Ticket.ToString("D"))]),
+            ["goal"] = goal?.ToString("D"), ["done_line"] = (bool?)filed["doneLine"] == true ? line : null, ["source"] = filed["source"]?.DeepClone(),
+            ["asks"] = tags.Contains(OwnerDecisionTag),
         };
+    }
+
+    // The goal a filing is written under and the done-line it names (choice goal and done_line): only a lead files under a
+    // goal; it must be a goal of this project (a milestone with two to five done-lines) whose Good to go is in force and
+    // handed to that lead, and the done-line one it has. No goal: (null, null). The database checks the same again
+    // (work_agent_file), under the goal's row lock.
+    static async Task<(Guid? Goal, int? Line)> GoalOf(NpgsqlConnection db, Guid projectId, Guid? lead, JsonObject d, CancellationToken ct)
+    {
+        if (d["goal"] is null)
+            return d["done_line"] is null ? (null, null)
+                : throw new ConnectorRefused("done_line goes with goal: the goal the piece serves and the number of its done-line.");
+        var goal = Id(d, "goal");
+        if (lead is null) throw new ConnectorRefused("Only the lead a goal is handed to writes its pieces: name your lead.");
+        int? line = null;
+        if (d["done_line"] is not null)
+            line = d["done_line"] is JsonValue v && v.TryGetValue<int>(out var n) && n is >= 1 and <= 5 ? n
+                : throw new ConnectorRefused("done_line is the number of the goal's done-line the piece serves, 1 to 5.");
+        var rows = await DispatchStore.Rows(db, """
+            SELECT work_goal_item(m.id) AS goal,cardinality(work_done_lines(m.content)) AS lines,w.state,
+              (SELECT a.lead FROM work_approvals a WHERE a.ticket=m.id AND a.withdrawn_at IS NULL) AS lead
+            FROM memories m JOIN memory_work w ON w.memory_id=m.id WHERE m.id=@g AND m.project_id=@p AND m.hold IS NULL
+            """, ct, ("g", goal), ("p", projectId));
+        if (rows.Count == 0 || (bool?)rows[0]!["goal"] != true)
+            throw new ConnectorRefused("That is no goal of this project (a milestone with two to five done-lines). Nothing was filed.");
+        var g = rows[0]!;
+        if ((string?)g["state"] is not ("ready" or "active") || g["lead"] is null)
+            throw new ConnectorRefused("That goal has no Good to go in force now, or it is in Review or finished. Nothing was filed.");
+        if ((Guid)g["lead"]! != lead.Value) throw new ConnectorRefused("Only the lead that goal is handed to writes its pieces. Nothing was filed.");
+        var lines = (int)g["lines"]!;
+        if (line > lines) throw new ConnectorRefused($"That goal has {lines} done-lines: done_line is one of 1 to {lines}. Nothing was filed.");
+        return (goal, line);
     }
 
     static ConnectorRefused AtLimit(IReadOnlyList<Guid> waiting, IReadOnlyList<string> named) =>
@@ -206,8 +246,9 @@ public sealed partial class Dispatcher
     // orchestrator or a lead); approved, whether it was approved on its own when filed (history); auto, whether that
     // approval is the one in force now and not given back by its lead, the only one that waits for a lead without asking
     // the orchestrator; waiting, whether it counts toward its project's limit now; projectWaiting, how many of its project
-    // do (from the engine, so a page that shows part of the work still counts them all); and when it was filed. Never the
-    // evidence's words or the thread.
+    // do (from the engine, so a page that shows part of the work still counts them all); when it was filed; and goal and
+    // doneLine (migration 134): the goal a lead filed it under, and whether it named one of that goal's done-lines (a piece,
+    // which waits under Filed by agents only when it names none). Never the evidence's words, the done-line's or the thread.
     public static async Task<IReadOnlyDictionary<Guid, JsonObject>> Filings(NpgsqlDataSource source, IReadOnlyCollection<Guid> tickets, CancellationToken ct)
     {
         var found = new Dictionary<Guid, JsonObject>();
@@ -217,7 +258,8 @@ public sealed partial class Dispatcher
               to_char(f.filed_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'),
               EXISTS(SELECT 1 FROM work_approvals a WHERE a.ticket=f.ticket AND a.source='filed' AND a.withdrawn_at IS NULL AND a.given_back_at IS NULL
                 AND a.grant_id=work_current_grant(f.ticket)),
-              (SELECT count(*) FROM memories m,work_agent_filed_waiting(m.project_id) x WHERE m.id=f.ticket)::integer
+              (SELECT count(*) FROM memories m,work_agent_filed_waiting(m.project_id) x WHERE m.id=f.ticket)::integer,
+              f.goal,f.serves IS NOT NULL
             FROM work_agent_filings f WHERE f.ticket=ANY(@t)
             """);
         cmd.Parameters.AddWithValue("t", tickets.ToArray());
@@ -227,15 +269,25 @@ public sealed partial class Dispatcher
             {
                 ["by"] = r.GetString(1), ["approved"] = r.GetBoolean(2), ["auto"] = r.GetBoolean(5), ["waiting"] = r.GetBoolean(3),
                 ["projectWaiting"] = r.GetInt32(6), ["at"] = r.GetString(4),
+                ["goal"] = r.IsDBNull(7) ? null : r.GetGuid(7).ToString("D"), ["doneLine"] = r.GetBoolean(8),
             };
         return found;
     }
 
     // What the answer says of a filing.
-    static string FiledWords(JsonObject decision) => ((bool?)decision["approved"] == true, (string?)decision["type"]) switch
+    static string FiledWords(JsonObject decision) => ((bool?)decision["approved"] == true, (string?)decision["type"], decision["goal"] is not null,
+        decision["done_line"] is not null) switch
     {
-        (true, _) => $"Filed and approved on its own: bug {decision["filed"]} is Ready for this project's lead, marked agent-filed.",
-        (false, "bug") => $"Filed: bug {decision["filed"]} is in Backlog, marked agent-filed. This project's lead may not merge and deploy without asking, so it waits for the owner's Good to go.",
+        (true, _, true, _) => $"Filed under goal {decision["goal"]} for its done-line {decision["done_line"]} and approved by the goal's Good to go: "
+            + $"ticket {decision["filed"]} is Ready, with an approval of its own that names the goal. It comes back to you to hand to a worker, as any approved ticket, "
+            + "once the checker's first look at the goal is in (a goal approved before the checker has none): ask for that look with op look (goal, look 1) once you have written every piece.",
+        (false, _, true, true) => $"Filed under goal {decision["goal"]} for its done-line {decision["done_line"]}: ticket {decision["filed"]} is in Backlog. "
+            + ((bool?)decision["asks"] == true ? "It asks the owner (owner-decision), so it waits for the owner's Good to go while the rest of the goal goes on."
+                : "Its words are held for review, so it waits for the owner."),
+        (false, _, true, false) => $"Filed under goal {decision["goal"]} but naming none of its done-lines: ticket {decision["filed"]} is not started. "
+            + "It waits in Backlog under Filed by agents for the owner's review, held to the limit of 3 like any agent-filed ticket.",
+        (true, _, _, _) => $"Filed and approved on its own: bug {decision["filed"]} is Ready for this project's lead, marked agent-filed.",
+        (false, "bug", _, _) => $"Filed: bug {decision["filed"]} is in Backlog, marked agent-filed. This project's lead may not merge and deploy without asking, so it waits for the owner's Good to go.",
         _ => $"Filed: ticket {decision["filed"]} is in Backlog, marked agent-filed. It waits for the owner's Good to go.",
     };
 }

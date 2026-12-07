@@ -128,6 +128,30 @@ public sealed class StudioDatabaseTests(DatabaseFixture fixture):IClassFixture<D
         var conflict=await Assert.ThrowsAsync<PostgresException>(()=>Publish(next.Owner,next.Session,next.Screen,1,Draft("Next")["draft"]!.AsObject()));Assert.Contains("changed",conflict.MessageText);
         await Change(next.App,next.Session,next.Screen,"discard",1);Assert.Equal(2,JsonNode.Parse((await store.Get(next.Owner,dashboard,null,false,default))!)!["version"]!.GetValue<int>());
     }
+    // A draft's page is held to a saved version's 2,000,000 characters (migration 120), however many of them its stored
+    // text writes as two (a quote, a line end): such a page is taken, validated, read back whole as candidate and preview,
+    // and saved; one character more is refused, and so is a draft whose other members are over 075's 350000 characters.
+    [PostgresFact] public async Task A_draft_takes_a_page_of_2000000_characters_with_quotes_and_line_ends_and_refuses_one_more()
+    {
+        static string Page(int length)
+        {
+            var page=new System.Text.StringBuilder("<p>DEMO</p><script>const s=[");
+            while(page.Length<length-11)page.Append("\"\n\",");
+            page.Length=length-11;return page.Append("];</script>").ToString();
+        }
+        var(owner,app,screen,id)=await Begin();var page=Page(DashboardDraft.MaxHtml);Assert.Equal(DashboardDraft.MaxHtml,page.Length);
+        var updated=await Change(owner,id,screen,"update",0,Draft(page));Assert.Equal(1,(int)updated["revision"]!);
+        var refused=await Assert.ThrowsAsync<PostgresException>(()=>Change(owner,id,screen,"update",1,Draft(Page(DashboardDraft.MaxHtml+1))));
+        Assert.Equal(("22023","Draft exceeds the session limits"),(refused.SqlState,refused.MessageText));
+        var rest=Draft("<p>DEMO</p>");rest["draft"]!["note"]=new string('n',350_000);
+        Assert.Equal("22023",(await Assert.ThrowsAsync<PostgresException>(()=>Change(owner,id,screen,"update",1,rest))).SqlState);
+        // One more pass: the refusals moved nothing, and the page is both candidate and preview once the screen validates it.
+        await Change(app,id,screen,"validate",1,new(){["ok"]=true});
+        var read=await Change(owner,id,screen,"read",1);
+        Assert.Equal((1,page,page),((int)read["revision"]!,(string?)read["candidate"]!["html"],(string?)read["preview"]!["html"]));
+        var saved=await Publish(owner,id,screen,1,read["candidate"]!.AsObject());
+        Assert.Equal(page,(string?)JsonNode.Parse((await new DashboardStore(fixture.Source).Get(owner,saved["id"]!.GetValue<Guid>(),null,true,default))!)!["html"]);
+    }
     [PostgresFact] public async Task Source_revocation_hides_code_and_expiry_fences_updates()
     {
         var(owner,app,screen,id)=await Begin();await Change(owner,id,screen,"update",0,Draft());

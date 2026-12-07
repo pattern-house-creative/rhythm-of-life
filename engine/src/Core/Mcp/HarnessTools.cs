@@ -122,13 +122,21 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
         var principal = Principal();
         if ((feeds is null) == (dashboardId is null)) throw new McpException("Give feeds, or dashboardId for a saved dashboard's feeds");
         if (version is not null && dashboardId is null) throw new McpException("version needs dashboardId");
+        // A saved dashboard the Household reads through its Household share reads that version's feeds as its owner
+        // (DashboardStore.Feeds' Reader), and nothing else of the owner's.
+        var reader = principal;
         if (dashboardId is { } id)
-            try { feeds = (await services.GetRequiredService<DashboardStore>().Feeds(principal, id, version, cancellationToken))?.Feeds.ToArray() ?? throw new McpException("dashboardId or version names no saved dashboard"); }
+            try
+            {
+                var saved = await services.GetRequiredService<DashboardStore>().Feeds(principal, id, version, cancellationToken)
+                    ?? throw new McpException("dashboardId or version names no saved dashboard");
+                (feeds, reader) = (saved.Feeds.ToArray(), saved.Reader);
+            }
             catch (Npgsql.PostgresException e) when (e.SqlState == "42501") { throw new McpException("Dashboards are not available to this login"); }
         if (DashboardDraft.FeedsProblem(feeds) is { } problem) throw new McpException(problem);
         // Feeds given here are refused when this install can't serve them; a saved dashboard's say so in their payload.
         if (dashboardId is null && services.GetRequiredService<DashboardFeeds>().Unserved(feeds!) is { } off) throw new McpException(off);
-        try { return (await services.GetRequiredService<DashboardFeeds>().Read(principal, feeds!, !full, cancellationToken, dashboardId)).ToJsonString(); }
+        try { return (await services.GetRequiredService<DashboardFeeds>().Read(reader, feeds!, !full, cancellationToken, dashboardId)).ToJsonString(); }
         catch (Exception e) when (e is not OperationCanceledException and not McpException) { throw Unavailable(services, "dashboard_data", e); }
     }
 
@@ -181,6 +189,12 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
         try
         {
             var (id, saved) = await services.GetRequiredService<DashboardStore>().Save(principal, dashboardId, restoreVersion, draft, stars, note.Trim(), cancellationToken, layout, test);
+            // A dashboard shared with people outside the household (docs/dev/sharing.md): every new version is held from them
+            // until a person confirms it in the app. No AI client sees, makes or changes a share.
+            if (dashboardId is not null && AppSharing.On(services) is not null && services.GetService<ShareStore>() is { } shares
+                && await shares.Shared(id, cancellationToken))
+                return JsonSerializer.Serialize(new { id, version = saved, shared =
+                    "This dashboard is shared with people outside the household. They keep the version a person approved: this new version is held from them until a person confirms it in the app (Settings > Sharing)." });
             return JsonSerializer.Serialize(new { id, version = saved });
         }
         catch (Npgsql.PostgresException e) when (e.SqlState == "42501") { throw new McpException(Refusal(e, "Saving dashboards is not available to this login")); }
@@ -271,10 +285,85 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
     [McpServerTool(Name = "delete_dashboard", ReadOnly = false, Destructive = true, OpenWorld = false)]
     public async Task<string> DeleteDashboard(IServiceProvider services, Guid dashboardId, string? title = null, CancellationToken cancellationToken = default)
     {
-        try { return await services.GetRequiredService<DashboardStore>().Delete(Principal(), dashboardId, title, cancellationToken); }
+        try
+        {
+            // Deleting a shared dashboard ends its shares (migration 122): the answer says so.
+            var shared = AppSharing.On(services) is not null && services.GetService<ShareStore>() is { } shares
+                && await shares.Shared(dashboardId, cancellationToken);
+            var deleted = await services.GetRequiredService<DashboardStore>().Delete(Principal(), dashboardId, title, cancellationToken);
+            if (!shared || System.Text.Json.Nodes.JsonNode.Parse(deleted) is not System.Text.Json.Nodes.JsonObject answer) return deleted;
+            answer["sharesEnded"] = "It was shared with people outside the household; those shares ended with it.";
+            return answer.ToJsonString();
+        }
         catch (Npgsql.PostgresException e) when (e.SqlState == "42501") { throw new McpException(Refusal(e, "Deleting dashboards is not available to this login")); }
         catch (Npgsql.PostgresException e) when (e.SqlState == "P0002") { throw new McpException("dashboardId names no saved dashboard"); }
         catch (Npgsql.PostgresException e) when (e.SqlState == "22023") { throw new McpException("Give the dashboard's exact current title after the person confirms deletion. Only a marked test dashboard can omit title."); }
+    }
+
+    // The levels' two steps for AI clients (docs/dev/family-accounts.md section 4 (f), migration 127), made and listed only
+    // with memory.scopes on (MemorySettings.ScopesOn): off, neither exists, and a call naming one is an unknown tool. A
+    // memory's take only with memory.share on beside memory.tools as well, as the share tool's.
+    public const string MakePrivateTool = "make_private", ShareHouseholdTool = "share_with_household";
+    public static readonly string[] LevelTools = [MakePrivateTool, ShareHouseholdTool];
+
+    [McpServerTool(Name = MakePrivateTool, ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    public async Task<string> MakePrivate(IServiceProvider services, string kind, Guid id, int? expected_revision = null, string? basis = null, Guid[]? selected = null, CancellationToken cancellationToken = default)
+    {
+        if (kind == "collection")
+        {
+            if (expected_revision is not null) throw new McpException("A collection confirmation takes its preview basis and selected IDs.");
+            try { return (await AppMemories.CollectionPrivacy(services, MemoryTools.Store(services), Principal(), id, "private",
+                basis, selected, MemoryTools.Call(services), cancellationToken)).ToJsonString(); }
+            catch (MemoryRefused refused) { throw new McpException(refused.Message); }
+        }
+        if (basis is not null || selected is not null) throw new McpException("Only a collection takes a preview basis and selection.");
+        if (kind == "dashboard")
+            return await Level(() => services.GetRequiredService<DashboardStore>().MakePrivate(Principal(), id, cancellationToken));
+        if (kind != "memory") throw new McpException("kind is memory, dashboard or collection");
+        return await Moved(services, store => store.MakePrivate(Principal(), id, expected_revision, MemoryTools.Call(services), cancellationToken));
+    }
+
+    [McpServerTool(Name = ShareHouseholdTool, ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
+    public async Task<string> ShareWithHousehold(IServiceProvider services, string kind, Guid id, int? version = null, int? expected_revision = null,
+        string? basis = null, Guid[]? selected = null, CancellationToken cancellationToken = default)
+    {
+        if (kind == "collection")
+        {
+            if (expected_revision is not null || version is not null) throw new McpException("A collection confirmation takes its preview basis and selected IDs.");
+            try { return (await AppMemories.CollectionPrivacy(services, MemoryTools.Store(services), Principal(), id, "shared",
+                basis, selected, MemoryTools.Call(services), cancellationToken)).ToJsonString(); }
+            catch (MemoryRefused refused) { throw new McpException(refused.Message); }
+        }
+        if (basis is not null || selected is not null) throw new McpException("Only a collection takes a preview basis and selection.");
+        if (kind == "dashboard")
+        {
+            if (version is not { } seen) throw new McpException("version: the dashboard version the person saw and chose to share");
+            return await Level(() => services.GetRequiredService<DashboardStore>().ShareHousehold(Principal(), id, seen, cancellationToken));
+        }
+        if (kind != "memory") throw new McpException("kind is memory, dashboard or collection");
+        if (version is not null) throw new McpException("version is a dashboard's; a memory takes expected_revision");
+        return await Moved(services, store => store.Share(Principal(), id, "shared", expected_revision, MemoryTools.Call(services), cancellationToken));
+    }
+
+    // A dashboard's level step, its refusals in words.
+    static async Task<string> Level(Func<Task<string>> step)
+    {
+        try { return await step(); }
+        catch (Npgsql.PostgresException e) when (e.SqlState is "42501" or "22023" or "55000") { throw new McpException(Refusal(e, "Dashboards are not available to this login")); }
+        catch (Npgsql.PostgresException e) when (e.SqlState == "P0002") { throw new McpException("id names no dashboard you read"); }
+    }
+
+    // A memory's level step through the memory store, with memory.share on beside memory.tools; the move's answer.
+    static async Task<string> Moved(IServiceProvider services, Func<MemoryStore, Task<MemoryWrite>> step)
+    {
+        if (!MemoryTools.ShareOn(services)) throw new McpException("Moving memories between Private and the Household is off in this install (memory.share)");
+        try
+        {
+            var w = await step(MemoryTools.Store(services));
+            return JsonSerializer.Serialize(new { ok = true, id = w.Id, revision = w.Revision, scope = w.Scope, subject = w.Subject, unchanged = w.Unchanged,
+                projectLeft = w.ProjectLeft, madeMine = w.MadeMine });
+        }
+        catch (MemoryRefused refused) { throw new McpException(refused.Message); }
     }
 
     [McpServerTool(Name = "dashboard_history", ReadOnly = true, Destructive = false, OpenWorld = false)]
@@ -458,6 +547,53 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
             new(kind, project_id, workspace), if_none_match, cancellationToken);
     }
 
+    // The grill (docs/dev/grill.md, migration 130): the grill's instructions as the install keeps them (GrillInstructions,
+    // the shipped default until the operator stores others), with what to grill, for the AI client to follow. The engine
+    // runs no part of the grill; it hands the same words to every client that asks. Listed and answered only with
+    // memory.grill on beside memory.tools (MemorySettings.GrillOn).
+    public const string GrillTool = "grill";
+    [McpServerTool(Name = GrillTool, ReadOnly = true, Destructive = false, OpenWorld = false)]
+    public async Task<CallToolResult> Grill(IServiceProvider services,
+        [Description("A work item's id, to grill that ticket; alone.")] string ticket = "",
+        [Description("A project's slug or alias from list_projects, to grill that project.")] string project = "",
+        [Description("The person's own words about a new idea, or with project about a new goal there; at most 2000 characters.")] string idea = "",
+        [Description("An idea's id from the ideas inbox (a memory in project-ideas, or tagged project-idea), to grill that idea; alone. Its verdict is kept with grill_verdict.")] string idea_id = "",
+        CancellationToken cancellationToken = default)
+    {
+        if (!MemorySettings.GrillOn(services.GetRequiredService<RhythmConfig>()))
+            throw new McpException("grill is off in this install (memory.grill)");
+        string subject;
+        try
+        {
+            Guid? id = ticket.Trim() is { Length: > 0 } named
+                ? Guid.TryParseExact(named, "D", out var parsed) ? parsed : throw new ArgumentException("ticket is a work item's id, as list_work gives it.")
+                : null;
+            if (idea_id.Trim() is { Length: > 0 } named2)
+            {
+                if (id is not null || project.Trim().Length > 0 || idea.Trim().Length > 0) throw new ArgumentException("Name an idea's id alone.");
+                subject = await IdeaSubject(services, named2, cancellationToken);
+            }
+            else subject = GrillText.Subject(id, project.Trim() is { Length: > 0 } slug ? slug : null, idea.Trim() is { Length: > 0 } words ? words : null);
+        }
+        catch (ArgumentException e) { throw new McpException(e.Message); }
+        var kept = await new GrillInstructions(services.GetRequiredService<Database>().Source).Current(cancellationToken);
+        return new CallToolResult { Content = [new TextContentBlock { Text = GrillText.Handover(kept, subject) }] };
+    }
+
+    // An idea of the ideas inbox as the grill's subject (migration 136): one this login reads, with its last verdict not
+    // settled; one that went ahead is grilled as its project instead.
+    async Task<string> IdeaSubject(IServiceProvider services, string named, CancellationToken ct)
+    {
+        if (!Guid.TryParseExact(named, "D", out var idea)) throw new ArgumentException("idea_id is an idea's memory id, as recall or list_recent gives it.");
+        var source = services.GetRequiredService<Database>().Source;
+        if (!(await GrillIdeas.Ideas(source, Principal(), [idea], ct)).Contains(idea))
+            throw new ArgumentException("That is no idea here: idea_id names a memory in the ideas inbox (project-ideas, or tagged project-idea) that you read.");
+        var last = (await GrillIdeas.Verdicts(source, [idea], ct)).GetValueOrDefault(idea)?.FirstOrDefault(v => !v.Settled);
+        if (last is { Decided: "go" })
+            throw new ArgumentException($"This idea went ahead as the project {last.Project ?? "it made"}: grill that project instead (project: its slug).");
+        return GrillText.IdeaSubject(idea, last, await new MemoryStore(source).InstallZone(ct));
+    }
+
     [McpServerTool(Name = "search_resources", ReadOnly = true, Destructive = false, OpenWorld = false)]
     public Task<string> SearchResources(string query = "", string domain = "", string provider = "", string kind = "", string subject = "", int limit = 20, CancellationToken cancellationToken = default) => Bounded(() => reader.SearchResources(Principal(), query, domain, provider, kind, subject, limit, cancellationToken));
 
@@ -549,6 +685,8 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
         {
             if (method.GetCustomAttribute<McpServerToolAttribute>() is not { Name: { } name }) continue;
             if (name == "dispatch_handoff" && !DispatchToolOn(config)) continue;
+            if (name == GrillTool && !MemorySettings.GrillOn(config)) continue;
+            if (LevelTools.Contains(name) && !MemorySettings.ScopesOn(config)) continue;
             // recall is RecallSearch, or with memory.tools on RecallAsOf, which takes as_of besides (SB-P4-07).
             if (method.Name == (MemorySettings.ToolsOn(config) ? nameof(RecallSearch) : nameof(RecallAsOf))) continue;
             var description = ToolText.Describe(name, config);
@@ -574,20 +712,25 @@ public sealed partial class HarnessTools(Retrieval reader, IHttpContextAccessor 
         return [.. tools.Select(t => new CheckedTool(t))];
     }
 
-    // tools/list: aliases only with engine.legacyToolNames, gated tools only while open, recall only with engine.recall on,
+    // tools/list: make_private and share_with_household only with memory.scopes on,
+    // aliases only with engine.legacyToolNames, gated tools only while open, recall only with engine.recall on,
     // get_prompt_capsule only with memory.capsules on, the memory tools only with memory.tools on, share only with
-    // memory.share on as well (SB-P3-10), set_capsule only with memory.capsuleWrites and memory.capsules on as well, and
-    // the work tools only with memory.work on as well.
+    // memory.share on as well (SB-P3-10), set_capsule only with memory.capsuleWrites and memory.capsules on as well, the
+    // work tools only with memory.work on as well, and grill only with memory.grill on as well.
     public static ListToolsResult Filter(ListToolsResult result, IServiceProvider services, RhythmConfig config)
     {
         var reader = ReadOnlyHarness.Active(services);
         result.Tools = result.Tools.Where(t => (!reader || ReadOnlyHarness.AllowsTool(t.Name)) && (config.Engine.LegacyToolNames || !Aliases.ContainsKey(t.Name)) && Open(t.Name, services)
             && (t.Name != RecallTool || RecallSettings.From(config).Tool)
             && (t.Name != CapsuleTool || MemorySettings.CapsulesOn(config))
+            && (t.Name != GrillTool || MemorySettings.GrillOn(config))
             && (t.Name != "dispatch_handoff" || DispatchToolOn(config))
+            && (!LevelTools.Contains(t.Name) || MemorySettings.ScopesOn(config))
             && (!MemoryTools.Names.Contains(t.Name) || MemorySettings.ToolsOn(config))
             && (t.Name != MemoryTools.ShareTool || MemorySettings.ShareOn(config))
             && (t.Name != MemoryTools.CapsuleWriteTool || MemorySettings.CapsuleWritesOn(config))
+            && (t.Name != MemoryTools.ProjectRulesTool || MemorySettings.GrillOn(config))
+            && (t.Name != MemoryTools.GrillVerdictTool || MemorySettings.GrillOn(config))
             && (!MemoryTools.WorkTools.Contains(t.Name) || MemorySettings.WorkOn(config)))
             .OrderBy(t => Place(t.Name)).ThenBy(t => Aliases.ContainsKey(t.Name)).ThenBy(t => t.Name, StringComparer.Ordinal).ToList();
         return result;

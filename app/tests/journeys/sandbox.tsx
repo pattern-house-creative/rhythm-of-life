@@ -173,11 +173,22 @@ export async function explorer() {
   });
   return { user, view, region };
 }
-// The explorer's way into the Memories view, at its list.
+// On a phone a dashboard, Memories and the sky are each a place of their own, and the bar under them lists them
+// (docs/dev/screens.md, "One place per thing on a phone"): its list, unfolded.
+export const onPhone = () =>
+  window.matchMedia("(max-width: 760px), (max-height: 500px)").matches;
+export async function openPages(user: ReturnType<typeof userEvent.setup>) {
+  const bar = await screen.findByRole("navigation", { name: "Open pages" });
+  const list = within(bar).getByRole("button", { name: /List of pages$/ });
+  if (list.getAttribute("aria-expanded") !== "true") await user.click(list);
+  return bar;
+}
+// The way into the Memories view, at its list: the explorer's button, or a phone's bar.
 export async function memoriesView() {
   const opened = await explorer();
+  const from = onPhone() ? within(await openPages(opened.user)) : screen;
   await opened.user.click(
-    await screen.findByRole("button", { name: "Memories" }),
+    await from.findByRole("button", { name: "Memories" }),
   );
   const region = await screen.findByRole("region", { name: "Memories" });
   return { ...opened, region };

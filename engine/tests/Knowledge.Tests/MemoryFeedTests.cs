@@ -102,7 +102,7 @@ public sealed class MemoryMatchTests
         static DashboardFeed Feed(string where = "{}", int? limit = null) => new("items", "memories", null!, Limit: limit, Where: Where(where));
         Assert.Null(Feed().Problem(0));
         Assert.Null((Feed() with { FullText = true }).Problem(0));
-        Assert.Equal("feeds[0]: fullText is for memories feeds", new DashboardFeed("d", "data", "rhythm:x", FullText: true).Problem(0));
+        Assert.Equal("feeds[0]: fullText is for memories and contents feeds", new DashboardFeed("d", "data", "rhythm:x", FullText: true).Problem(0));
         Assert.Null(Feed(limit: 1).Problem(0));
         Assert.Null(Feed(limit: MemoryStore.MatchMax).Problem(0));
         Assert.Equal("feeds[0].limit is 1–1000 for a memories feed", Feed(limit: 1001).Problem(0));

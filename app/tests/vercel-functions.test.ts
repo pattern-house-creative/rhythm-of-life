@@ -1,9 +1,12 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { routes } from "../server/routes";
 import { GET, OPTIONS, POST } from "../api/sources";
 import { rpc, withEngine } from "./engine";
+
+// The hosted sign-in guard below needs app.viewers accepted; nothing else here sets it.
+vi.mock("../server/viewerGate", () => ({ viewersAccepted: true }));
 
 // SB-X-04: the hosted recipe (deploy/vercel/) deploys each app/api/*.ts as one Vercel Function, and
 // Vercel Hobby takes at most twelve in a deployment. /api/status, /api/sync, /api/memories and
@@ -37,9 +40,12 @@ it("reaches every route of the app's server, by its own function or a rewrite to
     functions.map((n) => `/api/${n.replace(/\.[^.]+$/, "")}`),
   );
   for (const path of Object.keys(routes)) {
-    // Viewer sessions are refused by this version (app.viewers, D-046); /api/viewer is the
-    // Node server's own while they are.
-    if (path === "/api/viewer") continue;
+    // A hosted front end has no sessions (docs/security.md, Signing in): /api/viewer,
+    // /api/members and /api/vault (locked things) are the Node server's own.
+    if (path === "/api/viewer" || path === "/api/members" || path === "/api/vault") continue;
+    // Dashboard sharing needs the household's own share container behind Cloudflare Access, so a hosted front end
+    // doesn't offer it (server/sharing.ts): /api/sharing is the Node server's own.
+    if (path === "/api/sharing") continue;
     const target = rewrites.get(path)?.split("?")[0];
     expect(own.has(path) !== Boolean(target), path).toBe(true);
     if (target) expect(own.has(target), `${path} -> ${target}`).toBe(true);
@@ -133,4 +139,60 @@ it("answers /api/status, /api/sync, /api/memories and /api/connections through t
       )
     ).status,
   );
+});
+
+// A hosted front end has no sessions (docs/security.md, Signing in): with app.viewers: required each
+// function answers 401 {signIn: true} without asking the engine, as the Node server does a request
+// with no session; with settings it can't read, 503. /api/health names no record and still answers.
+it("answers 401 from every hosted function but health while sign-in is required, and 503 when settings can't be read", async () => {
+  const dir = withEngine({ extra: "app:\n  viewers: required" });
+  const calls = vi.mocked(fetch).mock.calls.length;
+  const methods = ["GET", "POST", "OPTIONS"] as const;
+  type Function = Partial<
+    Record<
+      (typeof methods)[number],
+      (request: Request) => Promise<Response> | Response
+    >
+  >;
+  const hosted = await Promise.all(
+    functions.map(async (n) => {
+      const name = n.replace(/\.[^.]+$/, "");
+      return [name, (await import(`../api/${name}.ts`)) as Function] as const;
+    }),
+  );
+  const answers = async () => {
+    const seen: [string, string, number][] = [];
+    for (const [name, exported] of hosted)
+      for (const method of methods) {
+        const handler = exported[method];
+        if (!handler || name === "health") continue;
+        const response = await handler(
+          ask(`/api/${name}`, {
+            method,
+            headers: {
+              "content-type": "application/json",
+              Cookie: "rhythm-viewer=v1.1.x.y",
+            },
+            ...(method === "POST" ? { body: "{}" } : {}),
+          }),
+        );
+        seen.push([name, method, response.status]);
+      }
+    return seen;
+  };
+  const required = await answers();
+  expect(required.length).toBeGreaterThan(20);
+  for (const [name, method, status] of required)
+    expect([name, method, status]).toEqual([name, method, 401]);
+  expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
+  const health = hosted.find(([name]) => name === "health")?.[1].GET;
+  expect(health).toBeDefined();
+  expect((await health!(ask("/api/health"))).status).not.toBe(401);
+  writeFileSync(join(dir, "rhythm.yaml"), "version: 1\napp:\n  viewers: [\n");
+  const { resetSettings } = await import("../server/config");
+  resetSettings();
+  const before = vi.mocked(fetch).mock.calls.length;
+  for (const [name, method, status] of await answers())
+    expect([name, method, status]).toEqual([name, method, 503]);
+  expect(vi.mocked(fetch).mock.calls.length).toBe(before);
 });

@@ -129,12 +129,12 @@ public static partial class MemoryInput
 // durable, state or volatile, each optional and stored as given (D-033: no model classifies). Project: a slug, made in
 // the memory's scope when it names none there yet. Source: the capturing client ("claude"), else the channel.
 public sealed record MemoryDraft(string Content, IReadOnlyList<string>? Tags = null, string? Scope = null, string? Kind = null,
-    int? Importance = null, string? Volatility = null, string? Project = null, string? Source = null);
+    int? Importance = null, string? Volatility = null, string? Project = null, string? Source = null, Guid? ProjectId = null);
 
 // A change to a memory: only what it names. Content replaces the text (its hashtags join the tags); Tags replace the
 // tags. Kind, importance, volatility and project are set when given; Clear names those to empty instead.
 public sealed record MemoryChange(string? Content = null, IReadOnlyList<string>? Tags = null, string? Kind = null,
-    int? Importance = null, string? Volatility = null, string? Project = null, IReadOnlySet<string>? Clear = null)
+    int? Importance = null, string? Volatility = null, string? Project = null, IReadOnlySet<string>? Clear = null, Guid? ProjectId = null)
 {
     public static readonly IReadOnlySet<string> Clearable = new HashSet<string>(StringComparer.Ordinal) { "kind", "importance", "volatility", "project" };
 }
@@ -162,7 +162,12 @@ public sealed record MemoryProjectRef(Guid Id, string Slug, string? Name = null,
 public sealed record MemoryWrite(Guid Id, int Revision, string Subject, string Scope, string Status, string Scopes,
     MemoryProjectRef? Project, IReadOnlyList<string> Changed, bool Unchanged, bool Replayed, IReadOnlyList<string> DroppedTags,
     MemoryHold? Hold = null, int? To = null, bool ProjectLeft = false, IReadOnlyList<Guid>? Propagated = null, MemoryCascade? Cascade = null,
-    IReadOnlyList<MemoryCopy>? Duplicates = null, IReadOnlyList<MemoryCandidate>? Candidates = null);
+    IReadOnlyList<MemoryCopy>? Duplicates = null, IReadOnlyList<MemoryCandidate>? Candidates = null)
+{
+    // Make it mine (MemoryShare.cs, migration 127): a Family memory nobody wrote became the caller's own; false for every
+    // other write.
+    public bool MadeMine { get; init; }
+}
 
 // A memory as a reader is served it. Subject is its owner (a person, or household for Family); Author the person who
 // wrote it, or none (a principal with no person). Content: the whole text from Get; in a list a preview of at most the
@@ -244,10 +249,15 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
     }
     static bool Words(MemoryWrite write) => write.Changed.Any(f => f is "content" or "kind" or "hold");
 
+    // Name-based writes also seed earlier schema versions during upgrades. Only an ID-bound selection needs 140.
+    static string DraftParameter(Guid? project) => project is null ? "@memory::jsonb" :
+        "collection_destination_input(@principal,@memory::jsonb,@projectId)";
+
     public async Task<MemoryWrite> Create(Guid principal, MemoryDraft draft, MemoryCall call, CancellationToken ct)
     {
         var (memory, dropped) = Drafted(draft);
-        return await Linked(principal, await Write("SELECT create_memory(@principal,@memory::jsonb,@channel,@client,@key)::text", principal, call, dropped, ct,
+        return await Linked(principal, await Write($"SELECT create_memory(@principal,{DraftParameter(draft.ProjectId)},@channel,@client,@key)::text", principal, call, dropped, ct,
+            ("projectId", NpgsqlDbType.Uuid, draft.ProjectId),
             ("memory", NpgsqlDbType.Jsonb, memory.ToJsonString())), true, call, ct);
     }
 
@@ -272,9 +282,13 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
 
     // A dated update at the end of the text ("[Update 2026-11-01]: ..." in the install's time zone). Expected: the
     // revision the caller read, refused (conflict) when the memory has moved on; null appends to the current text.
-    public async Task<MemoryWrite> Append(Guid principal, Guid memory, string text, int? expected, MemoryCall call, CancellationToken ct) =>
-        await Followed(principal, await Linked(principal, await Write("SELECT append_memory(@principal,@id,@text,@expected,@channel,@client,@key)::text", principal, call, [], ct,
+    // A project's charter (migration 132) takes an AI client's addition as a suggestion unless its login is marked (Suggest).
+    public async Task<MemoryWrite> Append(Guid principal, Guid memory, string text, int? expected, MemoryCall call, CancellationToken ct)
+    {
+        await Suggest(principal, memory, "append", null, MemoryInput.Text(text), expected, call, ct);
+        return await Followed(principal, await Linked(principal, await Write("SELECT append_memory(@principal,@id,@text,@expected,@channel,@client,@key)::text", principal, call, [], ct,
             ("id", NpgsqlDbType.Uuid, memory), ("text", NpgsqlDbType.Text, MemoryInput.Text(text)), ("expected", NpgsqlDbType.Integer, expected)), true, call, ct), ct);
+    }
 
     // A change that wrote something, not a retry answered again, is a follow-up on the reader's latest recall.
     async Task<MemoryWrite> Followed(Guid principal, MemoryWrite write, CancellationToken ct)
@@ -311,8 +325,11 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
         Set("volatility", change.Volatility, change.Volatility is not null);
         Set("project", MemoryInput.Project(change.Project), MemoryInput.Project(change.Project) is not null);
         if (body.Count == 0) throw new MemoryRefused("invalid", "A change names content, tags, kind, importance, volatility or project");
-        var write = await Write("SELECT update_memory(@principal,@id,@change::jsonb,@expected,@channel,@client,@key)::text", principal, call, dropped, ct,
-            ("id", NpgsqlDbType.Uuid, memory), ("change", NpgsqlDbType.Jsonb, body.ToJsonString()), ("expected", NpgsqlDbType.Integer, expected));
+        // New words for a project's charter (migration 132) from an AI client's login that is not marked: a suggestion.
+        if (change.Content is not null) await Suggest(principal, memory, "update", body.ToJsonString(), null, expected, call, ct);
+        var patch = change.ProjectId is null ? "@change::jsonb" : "collection_destination_input(@principal,@change::jsonb,@projectId,@id)";
+        var write = await Write($"SELECT update_memory(@principal,@id,{patch},@expected,@channel,@client,@key)::text", principal, call, dropped, ct,
+            ("id", NpgsqlDbType.Uuid, memory), ("projectId", NpgsqlDbType.Uuid, change.ProjectId), ("change", NpgsqlDbType.Jsonb, body.ToJsonString()), ("expected", NpgsqlDbType.Integer, expected));
         return await Followed(principal, await Linked(principal, write, Words(write), call, ct), ct);
     }
 
@@ -523,7 +540,7 @@ public sealed partial class MemoryStore(NpgsqlDataSource source, RecallLog? foll
             Flag("unchanged"), Flag("replayed"), dropped, hold,
             o.TryGetProperty("to", out var to) && to.ValueKind == JsonValueKind.Number ? to.GetInt32() : null, Flag("projectLeft"),
             o.TryGetProperty("propagated", out var moved) && moved.ValueKind == JsonValueKind.Array ? [.. moved.EnumerateArray().Select(x => x.GetGuid())] : null,
-            cascade), o.Clone());
+            cascade) { MadeMine = Flag("madeMine") }, o.Clone());
     }
 
     [GeneratedRegex(@"at revision (\d+) now", RegexOptions.CultureInvariant)]

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/app_dashboards.output.schema.json",
   "title": "app_dashboards structuredContent",
-  "description": "One shape per argument shape (contracts/README.md section 2.2): {} the list; {id, version?} one version with its page and feeds; {id, version?, data: true} what its feeds hold now; {id, version, layout, base, note} a screen's arrangement of the newest version (docs/dev/screens.md 10.7); {id, version?, map, cursor?} a map part's focused sky (10.4); {id, version, write} or {undo} a write's answer; {id, version, allowEdits} the new setting; {history: true} the newest writes; {cards: true} or {corner, dashboard} the corner cards; {pins: true} or {pin, pinned} the pinned stars. Feed payloads pass to the page as they come, so only their envelope is pinned here.",
+  "description": "One shape per argument shape (contracts/README.md section 2.2): {} the list; {id, version?} one version with its page and feeds; {id, version?, data: true} what its feeds hold now; {id, version, layout, base, note} a screen's arrangement of the newest version (docs/dev/screens.md 10.7); {id, version?, map, cursor?} a map part's focused sky (10.4); {id, version, write} or {undo} a write's answer; {id, version, allowEdits} the new setting; {history: true} the newest writes; {cards: true} or {corner, dashboard} the corner cards; {pins: true} or {pin, pinned} the pinned stars; with memory.scopes on only, {id, level: household, version} or {id, level: private} a level step's answer and {moves: true} the moves to Private the other members are told of (docs/dev/family-accounts.md section 7). Feed payloads pass to the page as they come, so only their envelope is pinned here.",
   "oneOf": [
     {
       "type": "object", "additionalProperties": false, "required": ["dashboards"],
@@ -89,6 +89,40 @@
     {
       "type": "object", "additionalProperties": false, "required": ["pins"],
       "properties": { "pins": { "type": "array", "maxItems": 24, "items": { "type": "string", "minLength": 1, "maxLength": 1000 } } }
+    },
+    {
+      "description": "With memory.scopes on only (migration 127): a level step's answer. how: shared (the owner shared that version with the Household), confirmed (a newer version, now the one the Household reads), unshared (taken back to Private), taken_back (a Household one its maker took back), mine (a Household one nobody made, now the caller's), or unchanged.",
+      "type": "object", "additionalProperties": false, "required": ["level"],
+      "properties": {
+        "level": {
+          "type": "object", "additionalProperties": false, "required": ["id", "level", "owner", "householdVersion", "how"],
+          "properties": {
+            "id": { "$ref": "#/$defs/uuid" },
+            "level": { "$ref": "#/$defs/level" },
+            "owner": { "$ref": "#/$defs/owner" },
+            "householdVersion": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/version-number" }] },
+            "how": { "enum": ["shared", "confirmed", "unshared", "taken_back", "mine", "unchanged"] }
+          }
+        }
+      }
+    },
+    {
+      "description": "With memory.scopes on only: the moves to Private of the last 14 days the caller is told of, newest first, made by another member from the Household's; none for a caller with no person or who reads no Household.",
+      "type": "object", "additionalProperties": false, "required": ["moves"],
+      "properties": {
+        "moves": {
+          "type": "array", "maxItems": 50,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["kind", "title", "by", "at"],
+            "properties": {
+              "kind": { "enum": ["memory", "dashboard"] },
+              "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "by": { "$ref": "#/$defs/person" },
+              "at": { "$ref": "#/$defs/instant" }
+            }
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -100,6 +134,7 @@
         "id": true, "version": true, "latest": true, "title": true, "description": true, "stars": true, "note": true, "restoredFrom": true,
         "savedAt": true, "createdAt": true, "updatedAt": true, "writes": true, "test": true, "editsAllowed": true, "corners": true, "versions": true,
         "layout": true, "layoutRevision": true, "layoutNote": true, "layoutSavedAt": true,
+        "level": true, "owner": true, "household": true, "moved": true, "readAs": true, "privateMove": true,
         "projects": {
           "description": "Only on a version that names no star: the project stars it is placed beside on the sky, those its memories feeds name in a project filter that is not negated, among the projects the reader reads, by name; empty when they name none (docs/dev/screens.md 10.12).",
           "type": "array", "maxItems": 12,
@@ -119,8 +154,9 @@
         "id": true, "version": true, "latest": true, "title": true, "description": true, "stars": true, "note": true, "restoredFrom": true,
         "savedAt": true, "createdAt": true, "updatedAt": true, "writes": true, "test": true, "editsAllowed": true, "corners": true, "versions": true,
         "layout": true, "layoutRevision": true, "layoutNote": true, "layoutSavedAt": true,
+        "level": true, "owner": true, "household": true, "moved": true, "readAs": true, "privateMove": true,
         "feeds": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "$ref": "#/$defs/feed" } },
-        "html": { "type": "string", "minLength": 1, "maxLength": 300000 }
+        "html": { "type": "string", "minLength": 1, "maxLength": 2000000 }
       }
     },
     "fields": {
@@ -154,6 +190,43 @@
         "layoutRevision": { "$ref": "#/$defs/layout-revision" },
         "layoutNote": { "$ref": "#/$defs/layout-note" },
         "layoutSavedAt": { "$ref": "#/$defs/maybeInstant" },
+        "level": {
+          "description": "With memory.scopes on only (docs/dev/family-accounts.md section 7, migration 127): private (its owner's alone), household (everyone in the household reads it), or guests (a live guest link reads it too). Left out, with owner, household, moved and readAs, while scopes are off.",
+          "$ref": "#/$defs/level"
+        },
+        "owner": { "description": "With scopes on: the person whose Private it is; null for the Household's.", "$ref": "#/$defs/owner" },
+        "household": {
+          "description": "With scopes on, for a reader of its owner's scope: while shared with the Household, the version the Household reads, when, and the newest version while it waits for the owner's confirm; null when not shared.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false, "required": ["version", "sharedAt", "waiting"],
+              "properties": {
+                "version": { "$ref": "#/$defs/version-number" },
+                "sharedAt": { "$ref": "#/$defs/instant" },
+                "waiting": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/version-number" }] }
+              }
+            }
+          ]
+        },
+        "moved": {
+          "description": "With scopes on, for a reader of its owner's scope: when it was made its owner's from the Household's (Make it mine); null otherwise.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false, "required": ["by", "at"],
+              "properties": { "by": { "$ref": "#/$defs/person" }, "at": { "$ref": "#/$defs/instant" } }
+            }
+          ]
+        },
+        "privateMove": {
+          "type": "object", "additionalProperties": false, "required": ["notice", "endingGuestShares"],
+          "properties": { "notice": { "type": "boolean" }, "endingGuestShares": { "type": "integer", "minimum": 0 } }
+        },
+        "readAs": {
+          "description": "With scopes on: present only for a reader through the owner's Household share, who is served that version alone (no stars, writes or other versions), its feeds read as its owner.",
+          "const": "owner"
+        },
         "versions": {
           "type": "array", "maxItems": 100,
           "items": {
@@ -183,7 +256,7 @@
         "log": { "$ref": "#/$defs/log" },
         "subject": { "$ref": "#/$defs/subject" },
         "where": { "$ref": "#/$defs/memory-where" },
-        "fullText": { "description": "For memories feeds, include each memory's complete text in preview.", "type": "boolean" }
+        "fullText": { "description": "For memories feeds, include each memory's complete text in preview. For contents feeds, a launcher card's preview keeps the whole text and every sheet row, as the full read gives them.", "type": "boolean" }
       }
     },
     "declared": {
@@ -193,7 +266,7 @@
       "properties": {
         "name": { "$ref": "#/$defs/name" },
         "kind": { "enum": ["log", "sheet", "doc", "action", "session", "team"] },
-        "verb": { "description": "A session write's verb (docs/dev/agent-sessions.md), or a team write's (docs/dev/agent-team.md).", "enum": ["steer", "interrupt", "launch", "resume", "link", "unlink", "release", "model", "archive", "fresh", "answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill"] },
+        "verb": { "description": "A session write's verb (docs/dev/agent-sessions.md), or a team write's (docs/dev/agent-team.md).", "enum": ["steer", "interrupt", "launch", "resume", "link", "unlink", "release", "model", "archive", "fresh", "answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill", "charter", "package"] },
         "log": { "$ref": "#/$defs/log" },
         "subject": { "$ref": "#/$defs/subject" },
         "star": { "type": "string", "minLength": 1, "maxLength": 1000 },
@@ -251,7 +324,8 @@
         "before": true,
         "after": true,
         "writtenAt": { "$ref": "#/$defs/instant" },
-        "undoneAt": { "$ref": "#/$defs/maybeInstant" }
+        "undoneAt": { "$ref": "#/$defs/maybeInstant" },
+        "by": { "const": "guest", "description": "On a write a share's guest made (docs/dev/sharing.md, Guest changes): its after is an outsider's words." }
       }
     },
     "session-written": {
@@ -273,7 +347,7 @@
           "required": ["id", "verb", "state"],
           "properties": {
             "id": { "$ref": "#/$defs/uuid" },
-            "verb": { "enum": ["steer", "interrupt", "launch", "resume", "link", "unlink", "release", "model", "archive", "fresh", "answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill"] },
+            "verb": { "enum": ["steer", "interrupt", "launch", "resume", "link", "unlink", "release", "model", "archive", "fresh", "answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill", "charter", "package"] },
             "state": { "enum": ["requested", "queued", "confirmed", "refused", "failed", "unknown", "unchanged"] },
             "code": { "type": ["string", "null"] },
             "reason": { "type": ["string", "null"], "maxLength": 300 }
@@ -298,7 +372,7 @@
       }
     },
     "team-payload": {
-      "description": "A team feed's payload (docs/dev/agent-team.md): no star; ok adds dispatch (the summary, with pause: whether a person may pause or resume it here), board (the Projects board where Good to go is given), decisions (each open check a person must run on a ticket the reader reads, with its key, revision, source and its two options, A Completed and B Didn't work), questions (each request T3 holds in an observed thread, with its parts (one choice, several choices, words of one's own), whether it can be answered here and why not, and for a lead how many of its tickets wait behind it; the items only for a reader that is the app's own), ready (Ready items with no Good to go), handoffs (the agent-handoffs notes with their hand-off pickup state: open, picked_up or done), personal (where Continue in T3 starts a session, or why not), outside (live claims no T3 session holds), outsideStopped (hooked claims that ran out with their ticket Active), outsideLanes (the open lanes dispatch does not work, with their tickets, claims, receipts and the claims that ran out), leadership (each project's leads with its project lead first, its conflicts in Rhythm's words and its waiting approvals), models (the model pool of the T3 dispatch runs on, each target as pool set saved it (its effort option and its own reserve flag too, so a page saves it back whole), with T3's names for its accounts and models, each target passed over after an option refusal, every live usage limit, until when work waits, whether this page may change it, and moves: its newest moves, at most 8, as the timeline words them), activity (the agents' activity lines), projects (each project shown on Projects, and each project in leadership that is not, with its pipeline, latest verified delivery and rules: ship, autoApprove, lead, mode, the pool's targets and whether this page may change them), doneThisWeek and timeline (dispatch, activity and handoff items, newest first); unavailable adds a reason. Only Rhythm's own words, titles and what the reader reads.",
+      "description": "A team feed's payload (docs/dev/agent-team.md): no star; ok adds dispatch (the summary, with pause: whether a person may pause or resume it here), board (the Projects board where Good to go is given), views (the views of Agent Team installed here, each its dashboard, star and title, for the View row), decisions (each open check a person must run on a ticket the reader reads, with its key, revision, source and its two options, A Completed and B Didn't work), questions (each request T3 holds in an observed thread, with its parts (one choice, several choices, words of one's own), whether it can be answered here and why not, and for a lead how many of its tickets wait behind it; the items only for a reader that is the app's own), cards (each key card T3 holds open in an observed thread (T3's request_secret), with who asks, its ticket and project, since when, the link that opens it in T3 and, for a lead, how many of its tickets wait behind it; its label only for a reader that is the app's own; never a value, and never answered here), ready (Ready items with no Good to go), learn (each Done goal whose Learn question waits now, closed without an answer or a too soon to tell whose day has come, in a project with a charter: at most 20, the longest waiting first, with its state as work.goal.learn gives it), handoffs (the agent-handoffs notes with their hand-off pickup state: open, picked_up or done), personal (where Continue in T3 starts a session, or why not), outside (live claims no T3 session holds), outsideStopped (hooked claims that ran out with their ticket Active), outsideLanes (the open lanes dispatch does not work, with their tickets, claims, receipts and the claims that ran out), leadership (each project's leads with its project lead first, its conflicts in Rhythm's words and its waiting approvals), models (the model pool of the T3 dispatch runs on, each target as pool set saved it (its effort option and its own reserve flag too, so a page saves it back whole), with T3's names for its accounts and models, each target passed over after an option refusal, every live usage limit, until when work waits, whether this page may change it, and moves: its newest moves, at most 8, as the timeline words them), activity (the agents' activity lines), projects (each project shown on Projects, and each project in leadership that is not, with its pipeline, latest verified delivery and rules: ship, autoApprove, lead, mode, the pool's targets and whether this page may change them), doneThisWeek and timeline (dispatch, activity and handoff items, newest first); unavailable adds a reason. Only Rhythm's own words, titles and what the reader reads.",
       "type": "object",
       "required": ["kind", "status", "asOf"],
       "properties": {
@@ -308,9 +382,24 @@
         "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
         "dispatch": { "$ref": "#/$defs/dispatch-summary" },
         "board": { "type": ["object", "null"] },
+        "views": { "type": "array", "maxItems": 8, "items": { "type": "object", "required": ["view", "label", "id", "graphId", "title"] } },
         "decisions": { "type": "array", "items": { "type": "object", "required": ["work", "revision", "key", "question", "options"] } },
         "questions": { "type": "array", "maxItems": 50, "items": { "type": "object", "required": ["connection", "thread", "request", "role", "since", "items", "answerable"] } },
+        "cards": { "type": "array", "maxItems": 50, "items": { "type": "object", "required": ["connection", "thread", "card", "role", "since", "label"] } },
         "ready": { "type": "array", "items": { "type": "object" } },
+        "learn": {
+          "type": "array", "maxItems": 20,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["work", "graphId", "title", "project", "learn"],
+            "properties": {
+              "work": { "$ref": "#/$defs/uuid" },
+              "graphId": { "type": "string" },
+              "title": { "type": "string" },
+              "project": { "type": "string" },
+              "learn": { "$ref": "#/$defs/goal-learn" }
+            }
+          }
+        },
         "handoffs": { "type": "array", "maxItems": 40, "items": { "type": "object", "required": ["id", "revision", "title", "state"] } },
         "personal": { "type": "object" },
         "outside": { "type": "array", "items": { "type": "object" } },
@@ -323,6 +412,35 @@
         "doneThisWeek": { "type": "integer", "minimum": 0 },
         "timeline": { "type": "array", "maxItems": 120, "items": { "type": "object", "required": ["at", "kind", "who", "tone", "text"] } }
       }
+    },
+    "goal-learn": {
+      "description": "Whether its project has a charter (so Close asks the question), whether the question waits now (Done, never answered, or too soon to tell whose day has come), and the newest answer: yes, partly, no or later, its line, when, how often later asked again (at most 2) and when it asks next, and for a no or a partly the charter suggestion it made (its state: waiting, applied, dismissed or replaced) or why none was made.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["charter", "waits", "answer", "line", "at", "asks", "askAt", "suggestion", "unsuggested"],
+          "properties": {
+            "charter": { "type": "boolean" },
+            "waits": { "type": "boolean" },
+            "answer": { "enum": [null, "yes", "partly", "no", "later"] },
+            "line": { "type": ["string", "null"] },
+            "at": { "type": ["string", "null"] },
+            "asks": { "type": "integer", "minimum": 0, "maximum": 2 },
+            "askAt": { "type": ["string", "null"] },
+            "suggestion": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object", "additionalProperties": false, "required": ["id", "state"],
+                  "properties": { "id": { "$ref": "#/$defs/uuid" }, "state": { "enum": ["waiting", "applied", "dismissed", "replaced"] } }
+                }
+              ]
+            },
+            "unsuggested": { "enum": [null, "no_charter", "too_long", "held"] }
+          }
+        }
+      ]
     },
     "dispatch-summary": {
       "description": "Dispatch on one T3 (docs/dev/dispatch.md; with several, the one with the most open leads): its connection and mode, how many leads are open and held, how many approvals wait for a lead or a model, how many notices are not told yet, how many sessions are moving to another model and how many moves gave up in the last day, how many leads run in a lower permission mode than asked, and whether its settings name an orchestrator thread (orchestratorSet). With no T3 dispatching, connection is null and mode off. A session that is its T3's orchestrator, a dispatch lead or a worker carries dispatch too: its role (orchestrator, lead or worker; the orchestrator's carries nothing else) and, for a lead, its project, state, whether it is its project's lead (projectLead) and the thread of the project lead it reports to (reportsTo), and the mode it asked for and got; for a worker, its ticket, its lane's branch and the ticket's dispatch state.",
@@ -339,7 +457,42 @@
         "resumesGivenUp": { "type": "integer", "minimum": 0 },
         "modesCapped": { "type": "integer", "minimum": 0 },
         "orchestratorSet": { "type": "boolean" },
-        "pause": { "type": "object" }
+        "pause": { "type": "object" },
+        "supervision": {
+          "description": "Proactive supervision's settings for the T3 (docs/dev/dispatch.md, Proactive supervision), on Agent Team only, both off included: the orchestrator's reviews (enabled, every minutes), automatic archive (archive, for one exact session when archiveOne, after grace minutes), the next review, the last sent and the last assessment with its finding, whether a review waits to be sent, and whether this reader may change them here (editable, with the reason when not).",
+          "type": "object", "additionalProperties": false,
+          "required": ["enabled", "minutes", "archive", "archiveOne", "grace", "pending", "editable"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "minutes": { "type": "integer", "minimum": 10, "maximum": 10080 },
+            "archive": { "type": "boolean" },
+            "archiveOne": { "type": "boolean" },
+            "grace": { "type": "integer", "minimum": 1, "maximum": 525600 },
+            "next": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/instant" }] },
+            "sent": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/instant" }] },
+            "reviewed": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/instant" }] },
+            "finding": { "type": ["string", "null"], "maxLength": 40 },
+            "pending": { "type": "boolean" },
+            "editable": {
+              "type": "object", "additionalProperties": false, "required": ["ok", "reason"],
+              "properties": { "ok": { "type": "boolean" }, "reason": { "type": ["string", "null"], "maxLength": 600 } }
+            }
+          }
+        },
+        "hygiene": {
+          "description": "Session hygiene on Agent Team while it has a row: each managed session automatic archive read or listed for a person, with its reason, when, the archive action's state (restored once Undo brought it back; null for a session only listed) and whether Undo archive is offered.",
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["thread", "reason", "at"],
+            "properties": {
+              "thread": { "type": "string", "maxLength": 400 },
+              "reason": { "type": "string", "maxLength": 600 },
+              "at": { "$ref": "#/$defs/instant" },
+              "state": { "type": ["string", "null"], "maxLength": 40 },
+              "undo": { "type": ["boolean", "null"] }
+            }
+          }
+        }
       }
     },
     "dispatch-ticket": {
@@ -530,17 +683,112 @@
       }
     },
     "projects-payload": {
-      "description": "A projects feed's payload (docs/dev/agent-team.md#projects): the projects the reader's portfolio shows, each with its dispatch rules (ship, autoApprove, lead, mode, the pool's targets and editable: whether this page may change them, or why not), and goodToGo: whether Good to go works on the page that reads it (ok, or the reason), the log write it sends and the install's today.",
+      "description": "A projects feed's payload (docs/dev/agent-team.md#projects): who reads it (viewer), the projects the reader's portfolio shows, each with its dispatch rules (ship, autoApprove, lead, mode, the pool's targets and editable: whether this page may change them, or why not) and its charter where it has one or a suggestion waits for one (project-charter), and goodToGo: whether Good to go works on the page that reads it (ok, or the reason), the log write it sends and the install's today.",
       "type": "object", "additionalProperties": false, "required": ["kind", "status", "asOf"],
       "properties": {
         "kind": { "const": "projects" }, "status": { "enum": ["ok", "unavailable"] }, "asOf": { "$ref": "#/$defs/instant" },
-        "reason": { "type": "string" }, "projects": { "type": "array", "items": {
+        "reason": { "type": "string" },
+        "viewer": { "description": "Who reads it: the person its reader speaks for, named as a work item names a person it is assigned to (the page's Yours), or null for a reader that speaks for no one.", "type": ["object", "null"], "additionalProperties": false, "required": ["kind", "name"], "properties": { "kind": { "const": "person" }, "name": { "type": "string" } } },
+        "projects": { "type": "array", "items": {
           "type": "object", "additionalProperties": false, "required": ["id", "slug", "name", "graphId"],
           "properties": { "id": { "$ref": "#/$defs/uuid" }, "slug": { "type": "string" }, "name": { "type": "string" }, "graphId": { "type": "string" },
-            "rules": { "type": "object", "required": ["ship", "editable"] } }
+            "rules": { "type": "object", "required": ["ship", "editable"] },
+            "charter": { "$ref": "#/$defs/project-charter" },
+            "releases": { "$ref": "#/$defs/project-releases" } }
         } },
         "goodToGo": { "type": "object", "required": ["ok"], "properties": { "ok": { "type": "boolean" }, "reason": { "type": ["string", "null"] }, "write": { "type": ["string", "null"] }, "today": { "type": ["string", "null"] } } },
+        "grillRecord": { "description": "The grill's record over the look-backs its reader answered (migration 136): how many go's (and overruled drops) were looked back on, and how often the grill was right, too harsh or too soft, with the line the ideas inbox shows. Left out when it could not be read.", "type": "object", "additionalProperties": false, "required": ["counted", "right", "tooHarsh", "tooSoft", "line"], "properties": { "counted": { "type": "integer", "minimum": 0 }, "right": { "type": "integer", "minimum": 0 }, "tooHarsh": { "type": "integer", "minimum": 0 }, "tooSoft": { "type": "integer", "minimum": 0 }, "line": { "type": "string" } } },
         "grill": { "description": "Whether Grill it is set up on this install (migration 114): a T3 with dispatch settings holds a grill prompt; else the reason and the command that sets it up. Never ok for a reader other than the app's login, whose press the write refuses (\"A person starts a grill session from the app.\").", "type": "object", "required": ["ok"], "properties": { "ok": { "type": "boolean" }, "reason": { "type": ["string", "null"] } } }
+      }
+    },
+    "project-releases": {
+      "description": "A project's releases on Projects' Releases view (release history, MemoryReleases.cs), as its reader reads them: each delivery target the project has something for (Public GitHub and the Play Store: release tickets tagged release plus the target's tag; the launcher APK: verified reports whose launcher-apk evidence starts with the version, or a ticket whose completion checks name launcher-apk). waiting: the tickets tagged its ready tag (null for a target with no queue); packaging: its release tickets not Done yet; versions: what went out, newest first, each with what its record says (null where it says nothing) and the tickets it shipped (null when none is linked). Left out when it could not be read.",
+      "type": "object", "additionalProperties": false, "required": ["targets"],
+      "properties": { "targets": { "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["key", "name", "queue", "shipped", "waiting", "packaging", "versions"],
+        "properties": {
+          "key": { "enum": ["public-github", "launcher-apk", "play-store"] }, "name": { "type": "string" },
+          "queue": { "type": ["string", "null"] }, "shipped": { "type": ["string", "null"] },
+          "waiting": { "type": ["array", "null"], "maxItems": 100, "items": { "$ref": "#/$defs/release-ticket" } },
+          "packaging": { "type": "array", "items": { "$ref": "#/$defs/release-ticket" } },
+          "versions": { "type": "array", "maxItems": 50, "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "graphId", "title", "version", "code", "released", "at", "summary", "commit", "tag", "ci", "readBack", "artifact", "link", "notes", "verification", "tickets"],
+            "properties": {
+              "id": { "oneOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }] }, "graphId": { "type": ["string", "null"] }, "title": { "type": ["string", "null"] },
+              "version": { "type": ["string", "null"] }, "code": { "type": ["integer", "null"] }, "released": { "type": ["string", "null"] }, "at": { "$ref": "#/$defs/instant" },
+              "summary": { "type": ["string", "null"] }, "commit": { "type": ["string", "null"] }, "tag": { "type": ["string", "null"] }, "ci": { "type": ["string", "null"] },
+              "readBack": { "type": ["string", "null"] }, "artifact": { "type": ["string", "null"] }, "link": { "type": ["string", "null"] },
+              "notes": { "type": "array", "maxItems": 8, "items": { "type": "string" } }, "verification": { "type": ["string", "null"] },
+              "tickets": { "type": ["array", "null"], "maxItems": 100, "items": { "$ref": "#/$defs/release-ticket" } }
+            }
+          } }
+        }
+      } } }
+    },
+    "release-ticket": {
+      "description": "A ticket as the Releases view lists it: its id and star, its first line, where it stands and its type; a release ticket being packaged also says whether its Good to go is in force.",
+      "type": "object", "additionalProperties": false, "required": ["id", "graphId", "title", "state", "type"],
+      "properties": { "id": { "$ref": "#/$defs/uuid" }, "graphId": { "type": "string" }, "title": { "type": "string" }, "state": { "type": ["string", "null"] },
+        "type": { "type": ["string", "null"] }, "approved": { "type": "boolean" } }
+    },
+    "project-charter": {
+      "description": "A project's charter on Projects (migration 132, Charters.Page), on each project that has one or a suggestion waiting for one: the memory in its capsule's charter slot (null while the slot is empty and a suggestion offers a memory for it), its star, revision and words (words to a person on the app only), how many other memories fill the slot too, its versions newest first (at most 12: each its revision, whether it is the current one, what changed and when, who changed it, its words to a person, and whether Put back can restore it) and the suggestion waiting for it.",
+      "type": "object", "additionalProperties": false, "required": ["memory", "others", "versions", "suggestion"],
+      "properties": {
+        "memory": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/uuid" }] },
+        "graphId": { "type": "string", "minLength": 1 },
+        "revision": { "type": "integer", "minimum": 1 },
+        "words": { "type": ["string", "null"] },
+        "others": { "type": "integer", "minimum": 0 },
+        "versions": {
+          "type": "array", "maxItems": 12,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["revision", "current", "event", "what", "at", "by", "words", "kept"],
+            "properties": {
+              "revision": { "type": "integer", "minimum": 1 },
+              "current": { "type": "boolean" },
+              "event": { "type": "string", "minLength": 1 },
+              "what": { "type": "string", "minLength": 1 },
+              "at": { "$ref": "#/$defs/instant" },
+              "by": { "$ref": "#/$defs/charter-by" },
+              "words": { "type": ["string", "null"] },
+              "kept": { "type": "boolean" }
+            }
+          }
+        },
+        "suggestion": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/charter-suggestion" }] }
+      }
+    },
+    "charter-suggestion": {
+      "description": "A charter suggestion waiting for a person (migration 132): an AI client's change that became one, or a goal's Learn answer (137); or a suggestion of the standing rules for agents (migration 145: slot agent-rules, project null, under Needs you only). Its kind (words: new words for the charter or the standing rules; fill: a memory offered for an empty slot), slot, project, the memory and the revision it read, the words before and the words it would leave (to a person only), when and by whom, whether it can still land as it was read, and whether this reader may apply it.",
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "kind", "slot", "project", "memory", "graphId", "revision", "before", "words", "at", "by", "current", "mayApply"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "kind": { "enum": ["words", "fill"] },
+        "slot": { "enum": ["charter", "agent-rules"] },
+        "project": { "oneOf": [{ "type": "null" }, {
+          "type": "object", "additionalProperties": false, "required": ["id", "slug", "name"],
+          "properties": { "id": { "$ref": "#/$defs/uuid" }, "slug": { "type": "string" }, "name": { "type": "string" } }
+        }] },
+        "memory": { "$ref": "#/$defs/uuid" },
+        "graphId": { "type": "string", "minLength": 1 },
+        "revision": { "type": "integer", "minimum": 1 },
+        "before": { "type": ["string", "null"] },
+        "words": { "type": ["string", "null"] },
+        "at": { "$ref": "#/$defs/instant" },
+        "by": { "$ref": "#/$defs/charter-by" },
+        "current": { "type": "boolean" },
+        "mayApply": { "type": "boolean" }
+      }
+    },
+    "charter-by": {
+      "description": "Who made a charter's change or suggestion: the login's name, its role, the person it speaks for, the client label the call gave (the client's own word) and the channel, each null when not known.",
+      "type": "object", "additionalProperties": false, "required": ["login", "role", "person", "client", "channel"],
+      "properties": {
+        "login": { "type": ["string", "null"] }, "role": { "type": ["string", "null"] }, "person": { "type": ["string", "null"] },
+        "client": { "type": ["string", "null"] }, "channel": { "type": ["string", "null"] }
       }
     },
     "memories-payload": {
@@ -666,7 +914,8 @@
                         "ok": { "type": "boolean" },
                         "reason": { "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 300 }] },
                         "revision": { "description": "The memory's revision this was read at: a Close names it.", "type": "integer", "minimum": 1 },
-                        "since": { "description": "When it entered Review this time (the first revision of its newest unbroken run in Review), for how long it has waited; absent before this release.", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/instant" }] }
+                        "since": { "description": "When it entered Review this time (the first revision of its newest unbroken run in Review), for how long it has waited; absent before this release.", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/instant" }] },
+                        "releaseCall": { "description": "Whether Close takes the ticket's public release call, picked inline (call: ready, private or pending): a code ticket of a project that makes the calls, with none yet (migration 149). Absent before this release.", "type": "boolean" }
                       }
                     }
                   ]
@@ -688,7 +937,8 @@
                           "items": { "enum": ["lead", "dispatch", "approval", "claim", "check"] }
                         },
                         "warning": { "description": "Those but approval, in Rhythm's words; never the ticket's words or a claim's id.", "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 1000 }] },
-                        "pieces": { "description": "For a ticket that stops at Review with pieces still open, how many.", "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 200 }] }
+                        "pieces": { "description": "For a ticket that stops at Review with pieces still open, how many.", "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 200 }] },
+                        "releaseCall": { "description": "Whether Done takes the ticket's public release call, picked inline (call: ready, private or pending): a code ticket of a project that makes the calls, with none yet (migration 149). Absent before this release.", "type": "boolean" }
                       }
                     }
                   ]
@@ -739,6 +989,59 @@
                     }
                   ]
                 },
+                "goal": {
+                  "description": "For a goal (migration 134: a milestone whose words hold two to five done-lines; one Good to go on it covers its pieces), else null: how many done-lines it has; report, the fresh checker's newest look of each number and what it found (migration 135); lines, each done-line with where it stands by the newest second look (met, unmet, yours: its card waits under Needs you, or unchecked: no second look is done); and learn, its Learn question (migration 137), null when its project has no charter and it has no answer.",
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object", "additionalProperties": false,
+                      "required": ["doneLines"],
+                      "properties": {
+                        "doneLines": { "type": "integer", "minimum": 2, "maximum": 5 },
+                        "report": {
+                          "type": "array",
+                          "items": {
+                            "type": "object", "additionalProperties": false,
+                            "required": ["look", "state", "findings"],
+                            "properties": {
+                              "look": { "enum": [1, 2] },
+                              "state": { "enum": ["waiting", "due", "running", "done", "ended"] },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object", "additionalProperties": false,
+                                  "required": ["kind", "route", "why", "disputed"],
+                                  "properties": {
+                                    "kind": { "enum": ["off_target", "unmet", "rule", "ask_me", "person"] },
+                                    "route": { "enum": ["lead", "owner"] },
+                                    "doneLine": { "type": "integer", "minimum": 1, "maximum": 5 },
+                                    "rule": { "type": "integer", "minimum": 1, "maximum": 99 },
+                                    "why": { "type": "string" },
+                                    "answer": { "type": "string" },
+                                    "disputed": { "type": "boolean" }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "lines": {
+                          "type": "array", "maxItems": 5,
+                          "items": {
+                            "type": "object", "additionalProperties": false,
+                            "required": ["line", "text", "state"],
+                            "properties": {
+                              "line": { "type": "integer", "minimum": 1, "maximum": 5 },
+                              "text": { "type": "string" },
+                              "state": { "enum": ["met", "unmet", "yours", "unchecked"] }
+                            }
+                          }
+                        },
+                        "learn": { "$ref": "#/$defs/goal-learn" }
+                      }
+                    }
+                  ]
+                },
                 "filed": {
                   "description": "For a work item the orchestrator or a lead filed (migration 117, dispatch_handoff op file), else null: who filed it, whether it was approved on its own when filed (an agent-filed bug of a project whose lead may merge and deploy without asking; history), whether that approval is in force now and not given back by its lead (auto: it waits for the project's lead without asking the orchestrator), whether it counts toward the project's limit of agent-filed tickets waiting for a person's review (filed as or now not a bug, open, not reviewed: no Good to go, no change of it from the app or the terminal since), how many of its project count now, and when it was filed.",
                   "oneOf": [
@@ -752,7 +1055,9 @@
                         "auto": { "type": "boolean" },
                         "waiting": { "type": "boolean" },
                         "projectWaiting": { "type": "integer", "minimum": 0 },
-                        "at": { "$ref": "#/$defs/instant" }
+                        "at": { "$ref": "#/$defs/instant" },
+                        "goal": { "description": "The goal a lead filed it under (migration 134), else null.", "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/uuid" }] },
+                        "doneLine": { "description": "Whether it names one of its goal's done-lines (migration 134): a piece of the goal, approved by its Good to go unless it asks the owner, and never counted toward the limit.", "type": "boolean" }
                       }
                     }
                   ]
@@ -783,6 +1088,9 @@
     "subject": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
     "version-number": { "type": "integer", "minimum": 1, "maximum": 10000 },
     "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "level": { "enum": ["private", "household", "guests"] },
+    "person": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "owner": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/person" }] },
     "instant": {
       "type": "string",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})$"

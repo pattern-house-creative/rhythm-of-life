@@ -69,7 +69,12 @@ public sealed partial class DispatchStore
     // Told: a message naming them went out and was not refused.
     public async Task Told(IReadOnlyCollection<long> notices, CancellationToken ct)
     {
-        await using var cmd = source.CreateCommand("UPDATE dispatch_log SET told_at=now() WHERE id=ANY(@ids) AND kind='notice' AND told_at IS NULL");
+        await using var cmd = source.CreateCommand("""
+            WITH told AS (
+              UPDATE dispatch_log SET told_at=now() WHERE id=ANY(@ids) AND kind='notice' AND told_at IS NULL RETURNING connection_id,event
+            ) UPDATE dispatch_settings SET review_next=now()+make_interval(mins=>review_minutes)
+              WHERE connection_id IN (SELECT connection_id FROM told WHERE event='supervision')
+            """);
         cmd.Parameters.AddWithValue("ids", notices.ToArray());
         await cmd.ExecuteNonQueryAsync(ct);
     }
@@ -186,7 +191,10 @@ public sealed partial class DispatchStore
 
     // One bounded first wake per gap. Escalation waits until a different lead run has actually ended after that wake. A
     // worker receipt is never proof of progress. asking: the threads that hold a question for the owner now; a lead whose
-    // thread waits on the owner's answer has no gap.
+    // thread waits on the owner's answer has no gap. A lead whose thread is gone or archived (or that T3 never showed) is
+    // unavailable and escalated at once; a settled one is not: each row is a ticket it holds, unfinished, and a message
+    // still reaches a settled thread (docs/dev/dispatch.md, Leads), so it is nudged and escalated as any other. The same
+    // holds for a worker of its lane that runs with its thread settled: it is working.
     public async Task CheckAcceptedWork(Guid connection, CancellationToken ct, IReadOnlySet<(Guid Connection, string Thread)>? asking = null,
         DateTimeOffset? now = null)
     {
@@ -194,14 +202,14 @@ public sealed partial class DispatchStore
         await using var db = await source.OpenConnectionAsync(ct);
         var candidates = await Rows(db, """
             SELECT o.item,o.lead,m.revision,o.outcome,o.detail,o.answer,o.thread,t.latest_run_id AS run,
-              t.thread_id IS NULL OR t.archived OR t.settled OR t.gone_at IS NOT NULL AS unavailable,
+              t.thread_id IS NULL OR t.archived OR t.gone_at IS NOT NULL AS unavailable,
               t.active_run_id IS NULL AND t.status IN ('completed','failed','interrupted','idle','cancelled')
                 AND (t.latest_run_id IS NOT NULL OR o.detail->>'kind'='team') AS ended,
               o.detail->>'kind'='team' AND (o.detail->>'checkAt')::timestamptz<=now() AS due,
               k.orchestrator,
               EXISTS(SELECT 1 FROM work_lanes lane JOIN agent_threads worker ON worker.connection_id=o.connection_id AND worker.thread_id=ANY(lane.threads)
                 WHERE lane.state='open' AND o.item=ANY(lane.tickets) AND worker.thread_id<>o.thread AND dispatch_thread(o.connection_id,worker.thread_id)
-                AND worker.gone_at IS NULL AND NOT worker.archived AND NOT worker.settled
+                AND worker.gone_at IS NULL AND NOT worker.archived
                 AND worker.observed_at>now()-interval '5 minutes' AND (worker.active_run_id IS NOT NULL OR worker.status IN
                   ('preparing','queued','starting','running','waiting'))) AS working
             FROM work_current_outcomes o JOIN dispatch_settings k ON k.connection_id=o.connection_id
@@ -210,7 +218,7 @@ public sealed partial class DispatchStore
             WHERE o.connection_id=@c AND w.state IN ('ready','active','review') AND NOT o.awaiting_closure
               -- Work its lead took up: an outcome reported, or started (Active, Review, or Ready again in its lane).
               AND (o.outcome IS NOT NULL OR w.state IN ('active','review') OR (work_lane_of(o.item)).id IS NOT NULL)
-              AND (t.observed_at>now()-interval '5 minutes' OR t.thread_id IS NULL OR t.gone_at IS NOT NULL OR t.archived OR t.settled)
+              AND (t.observed_at>now()-interval '5 minutes' OR t.thread_id IS NULL OR t.gone_at IS NOT NULL OR t.archived)
               AND greatest(t.updated_at,o.written_at,CASE WHEN t.thread_id IS NULL THEN m.updated_at END)<now()-interval '2 minutes'
               AND NOT EXISTS(SELECT 1 FROM agent_actions act WHERE act.connection_id=o.connection_id AND act.target=o.thread
                 AND act.verb='steer' AND (act.created_at>now()-interval '2 minutes'

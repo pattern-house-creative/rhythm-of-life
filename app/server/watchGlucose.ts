@@ -4,23 +4,19 @@ import { callTool } from "./engine.js";
 import { mapLiveGlucose } from "./glucose.js";
 import { mapAdditionalHealth } from "./additionalHealth.js";
 import { json } from "./http.js";
-import { watchGuard, watchReadError, watchSubject } from "./watch.js";
+import { watchProjection, watchReadError } from "./watch.js";
+import { watchSubject } from "./watchSession.js";
+import { settings } from "./config.js";
 
-export function handleWatchGlucose(
-  request: Request,
-  fetcher = fetch,
-  clock = Date.now,
-) {
-  return readWatchGlucose(request, "GLUCOSE", fetcher, clock);
-}
+export const handleWatchGlucose = watchProjection(
+  "glucose",
+  (request, fetcher, clock) => readWatchGlucose(request, false, fetcher, clock),
+);
 
-export function handleWatchGlucoseNow(
-  request: Request,
-  fetcher = fetch,
-  clock = Date.now,
-) {
-  return readWatchGlucose(request, "GLUCOSE_NOW", fetcher, clock);
-}
+export const handleWatchGlucoseNow = watchProjection(
+  "glucose-now",
+  (request, fetcher, clock) => readWatchGlucose(request, true, fetcher, clock),
+);
 
 // One exact reading per five-minute slot, ending at the latest observation.
 // Preserve real times so the watch can leave gaps in the line.
@@ -42,17 +38,11 @@ function recentChart(
 
 async function readWatchGlucose(
   request: Request,
-  feature: "GLUCOSE" | "GLUCOSE_NOW",
+  widget: boolean,
   fetcher: typeof fetch,
   clock: () => number,
 ) {
-  const denied = watchGuard(request, feature);
-  if (denied)
-    return feature === "GLUCOSE_NOW" && denied.status === 503
-      ? json({}, 403)
-      : denied;
   const subject = watchSubject();
-  const widget = feature === "GLUCOSE_NOW";
   if (!subject) return json({}, widget ? 403 : 503);
   const read = (tool: "app_latest_glucose" | "app_recent_glucose") =>
     callTool(tool, { subject }, request.signal, fetcher);
@@ -121,7 +111,10 @@ async function readWatchGlucose(
           });
         }
       } catch (error) {
-        if (widget && watchReadError(error).status === 403)
+        if (
+          (widget || settings().viewersRequired) &&
+          watchReadError(error).status === 403
+        )
           return json({}, 403);
         /* An unavailable comparison leaves just the observed value. */
       }

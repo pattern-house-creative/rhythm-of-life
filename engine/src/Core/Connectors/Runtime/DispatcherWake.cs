@@ -31,36 +31,52 @@ public sealed partial class Dispatcher
             await store.ExpireWakes(connection.Id, group.Key, principal, 3 * WakeEvery, ct);
             // Read again under the lock: a competing pass may have told them meanwhile.
             var pending = (await Current(connection.Id, ct)).Where(n => n.Thread == group.Key).ToList();
-            var observed = await runtime.Agents.Thread(connection.Id, group.Key, ct);
-            var busy = observed is null || Running.Contains(observed.Status) || observed.ActiveRun is not null;
-            // Arrivals: to a lead between turns, and only once a model can run their workers (else the approval waits).
+            // An arrival can reach a busy lead. A ticket still blocked names its prerequisites instead of a worker
+            // target. Once free, its unblocked notice needs a target just like an ordinary arrival.
             var lines = new Dictionary<long, TicketLine>();
-            var arrivals = pending.Where(n => n.Event == "arrival" && n.Ticket is not null).ToArray();
+            var (behind, starts) = await Starts(pending, ct);
+            var arrivals = pending.Where(n => n.Event == "arrival" && n.Ticket is not null && !behind.ContainsKey(n.Id) || starts.Contains(n.Id)).ToArray();
             if (arrivals.Length > 0)
             {
-                pending.RemoveAll(n => n.Event == "arrival" && busy);
                 var approvals = await store.ApprovalsOf([.. arrivals.Select(n => n.Ticket!.Value)], ct);
                 var picked = await Lines(connection, [.. approvals.Values], null, ct);
                 foreach (var n in arrivals)
                 {
-                    if (picked.FirstOrDefault(l => l.Ticket == n.Ticket) is not { } line) { pending.RemoveAll(x => x.Id == n.Id); continue; }
+                    // An unblocked notice whose approval is gone is told as before: the withdrawal is told on its own.
+                    if (picked.FirstOrDefault(l => l.Ticket == n.Ticket) is not { } line) { if (n.Event == "arrival") pending.RemoveAll(x => x.Id == n.Id); continue; }
                     await store.Wait(principal, line.Ticket, line.Waiting, line.Until, ct);
                     if (line.Target is null) pending.RemoveAll(x => x.Id == n.Id);
                     else lines[n.Id] = line;
                 }
             }
-            var named = pending.Take(WakeMax).ToArray();
+            // A full batch of older routine notices must not leave an arrival behind the ten-minute interval.
+            // Keep the log order within the message and among notices with the same urgency.
+            bool Arrival(DispatchNotice n) => n.Event == "arrival" || starts.Contains(n.Id);
+            var named = pending.OrderByDescending(Arrival).Take(WakeMax).OrderBy(n => n.Id).ToArray();
             if (named.Length == 0) continue;
-            if (!named.Any(n => n.Event == "arrival" || Blocking(n)) && await store.RecentWake(connection.Id, group.Key, principal, WakeEvery, ct)) continue;
+            // A checker's look in starts or holds a goal's work (migration 135): told at once, as an arrival is.
+            if (!named.Any(n => Arrival(n) || Blocking(n) || n.Event == "looked") && await store.RecentWake(connection.Id, group.Key, principal, WakeEvery, ct)) continue;
             // Read again just before sending: a pause stops the wake.
             if (await store.Settings(connection.Id, ct) is not { Mode: DispatchSettings.On }) break;
+            if (named.Any(n => n.Event is "supervision" or "alignment"))
+            {
+                try { named = [.. (await SupervisionWakes(connection, group.Key, named.ToList(), ct)).OrderBy(n => n.Id)]; }
+                catch (Exception e) when (e is ConnectorRefused or RuntimeCallFailed)
+                {
+                    named = [.. named.Where(n => n.Event is not ("supervision" or "alignment"))];
+                    notes.Add($"supervision waits: {e.Message}");
+                }
+                if (named.Length == 0) continue;
+            }
             var attempts = await store.WakeAttempts(connection.Id, group.Key, principal, ct);
             var request = Guid.ParseExact(Convert.ToHexStringLower(SHA256.HashData(
                 Encoding.UTF8.GetBytes($"wake/{connection.Id:D}/{group.Key}/{string.Join(",", named.Select(n => n.Id))}/{attempts}")))[..32], "N");
             try
             {
-                var message = await Message(connection, named, lines, ct);
-                var action = await runtime.SteerFor(principal, connection, group.Key, message, request, ct);
+                var message = await Message(connection, named, lines, ct, behind);
+                var supervised = named.Where(n => n.DeliveryAccount is not null).ToArray();
+                var action = await runtime.SteerFor(principal, connection, group.Key, message, request, ct,
+                    supervised.Length == 0 ? null : () => CheckSupervisedSend(connection, group.Key, supervised, ct));
                 // Told only once a message actually went out and was not refused or failed.
                 if (action.SentAt is null || action.State is AgentAction.Refused or AgentAction.Failed or AgentAction.Unknown)
                 {
@@ -94,6 +110,8 @@ public sealed partial class Dispatcher
                     AND (o.outcome IS NOT DISTINCT FROM n.outcome OR n.event IN ('team_check','lead_escalation') AND EXISTS(
                       SELECT 1 FROM work_receipts p WHERE p.id=n.outcome AND p.episode=o.episode)))
                   WHEN n.event='missing_lead' THEN EXISTS(SELECT 1 FROM dispatch_owner_gaps g WHERE g.item=n.ticket)
+                  -- A release-call follow-up (149) while its ticket still has no call or a pending one.
+                  WHEN n.event='followup' AND n.key LIKE 'release-call:%' THEN release_call_open(n.ticket)
                   -- A note (113) is told to the lead that works its ticket now, and to no lead it has left.
                   WHEN n.event='note' THEN n.lead IS NOT DISTINCT FROM work_owner_note_lead(n.ticket)
                   -- 106's rename message is no longer sent: migration 109 ran only once every one that could reach a thread was
@@ -117,26 +135,43 @@ public sealed partial class Dispatcher
     }
 
     // The message for one thread's notices, in Rhythm's own words.
-    async Task<string> Message(Connection connection, IReadOnlyList<DispatchNotice> notices, IReadOnlyDictionary<long, TicketLine> picked, CancellationToken ct)
+    async Task<string> Message(Connection connection, IReadOnlyList<DispatchNotice> notices, IReadOnlyDictionary<long, TicketLine> picked, CancellationToken ct,
+        IReadOnlyDictionary<long, IReadOnlyList<Guid>>? behind = null)
     {
+        behind ??= new Dictionary<long, IReadOnlyList<Guid>>();
         var orchestrator = notices[0].Role == "orchestrator";
         var lines = new List<WakeLine>();
         var tickets = await store.Tickets([.. notices.Where(n => n.Ticket is not null).Select(n => n.Ticket!.Value).Distinct()], ct);
         var approvals = await store.ApprovalsOf([.. tickets.Keys], ct);
+        // A goal's arrival and the end of its pieces are told in words of their own (migration 134).
+        var goals = await store.Goals([.. tickets.Keys], ct);
+        // A goal the checker looks at (migration 135) is told to ask for its looks.
+        var looked = await store.Checked([.. goals.Keys], ct);
         foreach (var n in notices)
         {
             var t = n.Ticket is { } id ? tickets.GetValueOrDefault(id) : null;
             var grant = n.Ticket is { } g && approvals.TryGetValue(g, out var a) ? a.Grant : (Guid?)null;
+            var doneLines = n.Ticket is { } gl && goals.TryGetValue(gl, out var count) ? count : (int?)null;
             var text = n.Event switch
             {
+                "arrival" when doneLines is { } dl && picked.TryGetValue(n.Id, out var goalLine) && goalLine.Target is not null => GoalArrival(goalLine.Grant, dl, null, looked.Contains(n.Ticket!.Value)),
+                "arrival" when doneLines is { } dl && behind.TryGetValue(n.Id, out var pieces) => GoalArrival(grant, dl, pieces, looked.Contains(n.Ticket!.Value)),
+                "unblocked" when doneLines is not null && picked.TryGetValue(n.Id, out var close) && close.Target is { } closer => GoalFinished(close.Grant, closer.Name, looked.Contains(n.Ticket!.Value)),
+                "looked" => LookedLine(n.Detail),
+                "checker" => CheckerLine(n.Summary),
                 "arrival" when picked.TryGetValue(n.Id, out var line) && line.Target is { } target =>
-                    $"approved and handed to you (approval {line.Grant:D}). Choose who works it; its workers run on {target.Name}: target {DelegateTarget(target).ToJsonString()}.",
+                    $"approved and handed to you (approval {line.Grant:D}). {ArrivalTiming} Its workers run on {target.Name}: target {DelegateTarget(target).ToJsonString()}.",
+                "arrival" when behind.TryGetValue(n.Id, out var on) => BehindLine(grant, on),
+                "unblocked" when picked.TryGetValue(n.Id, out var start) && start.Target is { } to =>
+                    $"what it waited on is finished, so it can start now (approval {start.Grant:D}). {ArrivalTiming} Its workers run on {to.Name}: target {DelegateTarget(to).ToJsonString()}.",
+                "supervision" or "alignment" => n.Summary!,
                 "request" => await RequestText(connection, n, ct),
                 "dependency" => await DependencyText(n, ct),
                 "missing_lead" => $"it was started and has no lead now (approval {grant?.ToString("D") ?? "none"}). Route it to a current lead (route) or appoint one.",
                 "pinned" => $"a thread on a model its pin {n.Summary} does not allow worked it: its claim ended and it is back in Ready. Give it to a worker on a target that satisfies {n.Summary}.",
                 "note" when n.Ticket is { } noted => $"the owner added a note to ticket {noted:D}: read it again with get.",
                 "limited" when Blocking(n) => BlockedLine(n.Detail!),
+                "followup" when n.Detail?["releaseCall"] is JsonValue called => ReleaseCallLine((string?)called),
 
                 "conflict" or "release" or "lead_unavailable" or "settled" => EscalationLine(n, orchestrator),
                 "lead_escalation" when !orchestrator && n.Detail?["from"] is { } stuck =>
@@ -146,21 +181,50 @@ public sealed partial class Dispatcher
             lines.Add(new(n.Event, n.Ticket, n.Revision ?? t?.Revision, text));
         }
         var ship = notices.FirstOrDefault(n => n.Ticket is not null)?.Ticket is { } first ? await store.ShipFor(first, ct) : null;
-        var message = WakeMessage(lines, ship, orchestrator);
         var lead = notices.FirstOrDefault(n => n.Lead is not null)?.Lead is { } leadId ? await store.Lead(leadId, ct) : null;
-        // An arrival also carries the lead's other unstarted tickets and its instructions.
-        if (!orchestrator && lead is not null && notices.Any(n => n.Event is "arrival"))
+        // Every wake to a lead carries its project charter's Hard rules, word for word, right after its first line, and the
+        // standing rules for agents right after them (migration 145).
+        var standing = !orchestrator && lead is not null ? await store.StandingWords(ct) : null;
+        var message = WakeMessage(lines, ship, orchestrator, !orchestrator && lead is not null ? await store.HardRules(lead.ProjectId, ct) : null, standing);
+        // An arrival, or the start of a ticket that waited, also carries the lead's other unstarted tickets (those that wait on
+        // other work with what they wait on) and its instructions.
+        if (!orchestrator && lead is not null && notices.Any(n => n.Event is "arrival" || n.Event == "unblocked" && picked.ContainsKey(n.Id)))
         {
             var approvals2 = await store.Approvals(lead.Id, ct);
             var states = await store.Tickets([.. approvals2.Select(x => x.Ticket)], ct);
             var unstarted = approvals2.Where(x => states.TryGetValue(x.Ticket, out var s) && s.State == "ready" && s.ClaimLabel is null && s.Branch is null).ToArray();
+            var waiting = await WaitingOf(unstarted, states, ct);
             var current = await store.ProjectLead(connection.Id, lead.ProjectId, ct) is { State: not DispatchLead.Closed } open ? open.Id : (Guid?)null;
             message += $"\nProject {lead.Project}, lead {lead.Id:D}.\n"
-                + TicketLines(await Lines(connection, unstarted, states, ct), lead.Project, runtime.Zone, time.GetUtcNow()) + LeadInstructions
+                + TicketLines(await Lines(connection, [.. unstarted.Where(x => waiting.All(w => w.Ticket != x.Ticket))], states, ct), lead.Project, runtime.Zone,
+                    time.GetUtcNow())
+                + WaitingLines(waiting, lead.Project) + GoalLines(await store.Goals([.. approvals2.Select(x => x.Ticket)], ct)) + LeadInstructions
                 + "\n" + ProjectLeadLine(lead, current, read: true);
         }
         if (orchestrator) message += "\n" + OrchestratorInstructions;
-        return message.Length <= T3Runtime.MaxBrief ? message : message[..T3Runtime.MaxBrief];
+        return Capped(message, StandingCap(standing));
+    }
+
+    // An arrival's line for a ticket that waits on other work: what it waits on, and that Rhythm tells the lead when it can start.
+    internal static string BehindLine(Guid? grant, IReadOnlyList<Guid> waitsOn) =>
+        $"approved and handed to you (approval {grant?.ToString("D") ?? "none"}); it waits on {Joined(waitsOn)}. Rhythm tells you when it can start, with the target its workers run on; a claim on it before then is refused. {ArrivalTiming}";
+
+    // Of a thread's notices: the arrivals whose ticket waits on other work, each with what it waits on (behind), and the
+    // unblocked notices on a ticket its lead has not started (Ready, unclaimed, unassigned, in no lane, waiting on nothing
+    // now), which start it (starts).
+    async Task<(Dictionary<long, IReadOnlyList<Guid>> Behind, HashSet<long> Starts)> Starts(IReadOnlyList<DispatchNotice> pending, CancellationToken ct)
+    {
+        var behind = new Dictionary<long, IReadOnlyList<Guid>>();
+        var starts = new HashSet<long>();
+        var named = pending.Where(n => n.Ticket is not null && n.Event is "arrival" or "unblocked").ToArray();
+        if (named.Length == 0) return (behind, starts);
+        var states = await store.Tickets([.. named.Select(n => n.Ticket!.Value).Distinct()], ct);
+        bool Free(Guid t, out DispatchTicket s) => states.TryGetValue(t, out s!) && s.State == "ready" && s.ClaimLabel is null && s.Branch is null;
+        var on = await store.WaitsOn([.. named.Where(n => n.Event == "arrival" && Free(n.Ticket!.Value, out var s) && s.Blocked).Select(n => n.Ticket!.Value).Distinct()], ct);
+        foreach (var n in named)
+            if (n.Event == "arrival" && on.TryGetValue(n.Ticket!.Value, out var waits)) behind[n.Id] = waits;
+            else if (n.Event == "unblocked" && Free(n.Ticket!.Value, out var s) && !s.Blocked && s.Assignee is null) starts.Add(n.Id);
+        return (behind, starts);
     }
 
     async Task<string> RequestText(Connection connection, DispatchNotice n, CancellationToken ct)
@@ -176,6 +240,7 @@ public sealed partial class Dispatcher
         var text = $"project {slug}: approved tickets wait for a lead: "
             + (waiting.Count == 0 ? "none now" : string.Join(", ", waiting.Select(w => $"{(Guid)w!["ticket"]!:D} (approval {(Guid)w["grant_id"]!:D})")))
             + ". Current leads: " + (leads.Count == 0 ? "none" : string.Join(", ", leads.Select(l => $"{(Guid)l!["id"]!:D} ({(string?)l["scope"] ?? "unscoped"}, {(string)l["state"]!})"))) + ".";
+        text += await BehindText(db, connection.Id, project.Value, ct);
         if (n.Summary is { } reason && n.Lead is { } from) text += $" {from:D} gave them back: {reason}";
         return text;
     }
@@ -258,10 +323,11 @@ public sealed partial class Dispatcher
         _ => "read the ticket.",
     };
 
-    public static string WakeMessage(IReadOnlyList<WakeLine> lines, bool? ship = null, bool orchestrator = false)
+    public static string WakeMessage(IReadOnlyList<WakeLine> lines, bool? ship = null, bool orchestrator = false, string? rules = null, string? standing = null)
     {
         var b = new StringBuilder(orchestrator ? "Rhythm dispatch: new notices for you as the orchestrator.\n"
             : "Rhythm dispatch: new notices for work you lead. Read each ticket before acting.\n");
+        if (!orchestrator) b.Append(RulesBlock(rules)).Append(StandingBlock(standing));
         if (lines.Any(r => r.Kind is "owner_answer" or "missing_outcome" or "team_check" or "review" or "followup" or "lead_escalation")) b.AppendLine(LeadScope);
         // Every wake that asks the lead to verify names its project's ship rule.
         if (ship is { } rule && lines.Any(r => r.Kind is "review" or "missing_outcome" or "team_check" or "owner_answer" or "lead_escalation")) b.AppendLine(ShipRule(rule));
@@ -272,7 +338,6 @@ public sealed partial class Dispatcher
 
             b.Append(line.Ticket is { } t ? $"- {line.Kind} on ticket {t:D}{(line.Revision is { } r ? $" at revision {r}" : "")}: " : $"- {line.Kind}: ").Append(line.Text).Append('\n');
         }
-        var text = b.ToString();
-        return text.Length <= T3Runtime.MaxBrief ? text : text[..T3Runtime.MaxBrief];
+        return Capped(b.ToString(), StandingCap(orchestrator ? null : standing));
     }
 }

@@ -4,17 +4,17 @@ import { mapAdditionalHealth } from "./additionalHealth.js";
 import { settings } from "./config.js";
 import { callTool } from "./engine.js";
 import { json } from "./http.js";
-import { watchGuard, watchReadError, watchSubject } from "./watch.js";
+import { watchProjection, watchReadError } from "./watch.js";
+import { watchSubject } from "./watchSession.js";
 import { watchDay, wristText } from "./watchDay.js";
 import { sessionOn } from "./watchTrainingPlan.js";
 
-export async function handleWatchTraining(
+export const handleWatchTraining = watchProjection("training", readTraining);
+async function readTraining(
   request: Request,
-  fetcher = fetch,
-  clock = Date.now,
+  fetcher: typeof fetch,
+  clock: () => number,
 ) {
-  const denied = watchGuard(request, "TRAINING");
-  if (denied) return denied;
   const id = process.env.RHYTHM_WATCH_TRAINING_DASHBOARD,
     subject = watchSubject();
   if (!id || !dashboardIdValid(id) || !subject) return json({}, 503);
@@ -26,6 +26,12 @@ export async function handleWatchTraining(
     zone = settings().timezone,
     schedule = watchDay(now, zone);
   try {
+    if (
+      garmin.status === "rejected" &&
+      settings().viewersRequired &&
+      watchReadError(garmin.reason).status === 403
+    )
+      return json({}, 403);
     if (planResult.status === "rejected")
       return watchReadError(planResult.reason);
     const dashboard = cleanDashboardData(planResult.value);

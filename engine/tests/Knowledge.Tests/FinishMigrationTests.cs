@@ -74,7 +74,7 @@ public sealed class FinishMigrationTests
         var config = TestSettings.Use();
         await new Principals(source).Install(config, default);
         var house = await Scoped.Principal(source, "finish-house", "harness");
-        var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+        var app = await Scoped.Principal(source, Principals.AppName, "app");
         var registrar = await Scoped.Principal(source, "finish-registrar", "harness");
         var store = new MemoryStore(source);
         async Task<Guid> Ticket(string words, string state = "ready", string? project = "demo-app")
@@ -197,6 +197,27 @@ public sealed class FinishMigrationTests
         foreach (var (table, n) in Counts) Assert.Equal(n, await Count(source, $"SELECT count(*) FROM {table}"));
     }
 
+    [PostgresFact] public async Task Worker_pin_upgrade_repairs_only_launches_disproved_by_the_first_turn() => await At(async source =>
+    {
+        var connection = Guid.NewGuid();
+        await MemoryRows.Run(source, """
+            INSERT INTO connector_connections(id,connector,origin,subject_id,label,account,credential_ref,managed_by,mode,health_state)
+              VALUES(@c,'t3','runtime','household','DEMO T3','demo-env','connection:'||@c::text,'rhythm','operate','ok');
+            INSERT INTO agent_threads(connection_id,thread_id,project_id,collection,status,provider,model)
+              SELECT @c,t,'proj-demo','demo-app','completed','acct-c','model-one' FROM unnest(ARRAY['manual','fallback','unknown']) t;
+            INSERT INTO agent_turns(connection_id,thread_id,run_id,ordinal,status,provider,model)
+              VALUES(@c,'manual','run-manual',1,'completed','acct-a','model-one'),(@c,'fallback','run-fallback',1,'completed','acct-c','model-one');
+            INSERT INTO model_moves(connection_id,thread,role,why,state,from_instance,from_model,to_instance,to_model,key)
+              SELECT @c,t,'worker','launch','done','acct-a','model-one','acct-c','model-one','launch:'||t FROM unnest(ARRAY['manual','fallback','unknown']) t;
+            """, ("c", connection));
+        await Migrate(source);
+        Assert.Equal("outside", await MemoryRows.Scalar(source, "SELECT why FROM model_moves WHERE thread='manual'"));
+        Assert.Equal(2L, await Count(source, "SELECT count(*) FROM model_moves WHERE why='launch' AND thread IN ('fallback','unknown')"));
+        Assert.Equal("acct-a", await MemoryRows.Scalar(source, "SELECT first_provider FROM agent_threads WHERE thread_id='manual'"));
+        Assert.Equal(2L, await Count(source, "SELECT count(*) FROM agent_threads WHERE first_provider='acct-c' AND first_model='model-one'"));
+        return true;
+    }, before: "128");
+
     // Everything a refusal must leave as it was: each old table's rows, every function 109 drops or replaces with its
     // source and settings, the column it adds, the function it makes and what schema_versions records.
     static async Task<string> State(NpgsqlDataSource source)
@@ -218,9 +239,9 @@ public sealed class FinishMigrationTests
     }
 
     // One table's rows as one hash, in a fixed order.
-    // (dispatch_settings gains page_settings, off, from 109: its rows are compared without it.)
+    // Compare the original fields. Later migrations add page settings, a goal and optional routing metadata.
     static async Task<string> Hash(NpgsqlDataSource source, string table, string where = "true") => (string)(await MemoryRows.Scalar(source,
-        $"SELECT md5(coalesce(string_agg((to_jsonb(t)-'page_settings')::text,E'\\n' ORDER BY (to_jsonb(t)-'page_settings')::text),'')) FROM {table} t WHERE {where}"))!;
+        $"SELECT md5(coalesce(string_agg(row_value,E'\\n' ORDER BY row_value),'')) FROM (SELECT (to_jsonb(t)-ARRAY['page_settings','goal','model_choice','model_resolution'])::text AS row_value FROM {table} t WHERE {where}) rows"))!;
 
     [PostgresFact] public async Task Migration109_AppliesOn108_DropsTheFourteenAndTheFreezeFunctions() => await At(async source =>
     {
@@ -234,7 +255,8 @@ public sealed class FinishMigrationTests
         Assert.False((bool)(await MemoryRows.Scalar(source, "SELECT page_settings FROM dispatch_settings WHERE connection_id=@c", ("c", s.Connection)))!);
         Assert.NotNull(await MemoryRows.Scalar(source, "SELECT to_regprocedure('dispatch_page_allowed(uuid,uuid)')::text"));
         // Every new or replaced function runs on the schema's own search path and is not anyone's to call.
-        foreach (var f in Replaced.Append("dispatch_page_allowed(uuid,uuid)"))
+        // The current rules function has the worker-pin argument (128) and the caller's client label (132) added after 109.
+        foreach (var f in Replaced.SkipLast(1).Append("dispatch_set_rules(uuid,uuid,uuid,boolean,text[],text,text,text,text)").Append("dispatch_page_allowed(uuid,uuid)"))
         {
             Assert.Equal("search_path=pg_catalog, public, pg_temp",
                 await MemoryRows.Scalar(source, "SELECT array_to_string(proconfig,';') FROM pg_proc WHERE oid=to_regprocedure(@f)", ("f", f)));
@@ -276,6 +298,7 @@ public sealed class FinishMigrationTests
             """, ("t", s.StandingOnly)));
         // The ticket with an approval keeps it unchanged; the ticket in no project gets none.
         Assert.Equal(inForceBefore, await Hash(source, "work_approvals", $"ticket='{s.InForce}'"));
+        Assert.Equal(0L, await Count(source, "SELECT count(*) FROM work_approvals WHERE model_choice IS NOT NULL OR model_resolution IS NOT NULL"));
         Assert.Equal(0L, await Count(source, "SELECT count(*) FROM work_approvals WHERE ticket=@t", ("t", s.NoProject)));
         // Auto-approval runs on the T3 and approves nothing it approved before: the standing-only ticket is Ready, a task, in a
         // project whose rule lists tasks, and stays unapproved, while a new ticket like it is approved.
@@ -470,13 +493,27 @@ public sealed class FinishMigrationTests
         Assert.Contains("pickup_manual_owners", was);
         await Migrate(source);
         var now = await MemoryRows.CheckedTables(source);
-        // Migration 117 adds its filings table to the list.
-        Assert.Equal(was.Where(t => t is not ("pickup_manual_owners" or "pickup_work_outcomes")).ToArray(), now.Where(t => t != "work_agent_filings").ToArray());
+        // Later migrations add filings, sharing, Private moves, the ticket-scoped worker binding and audit, the charter's
+        // tables, the goal checker's looks and findings, the grill's verdicts on ideas, the Learn answers at a goal's close and
+        // locked things (139's four vault tables).
+        Assert.Equal(was.Where(t => t is not ("pickup_manual_owners" or "pickup_work_outcomes")).ToArray(),
+            now.Where(t => t is not ("work_agent_filings" or "dashboard_shares" or "dashboard_share_people" or "dashboard_share_history"
+                or "dashboard_share_writes" or "dashboard_household_shares" or "private_moves" or "dispatch_work_bindings" or "dispatch_work_actions"
+                or "charter_suggestions" or "charter_notices" or "charter_notices_seen" or "work_goal_looks" or "work_goal_findings"
+                or "grill_verdicts" or "goal_learnings" or "vault_recovery_keys" or "vault_keys" or "vault_items" or "vault_recoveries")).ToArray());
+        Assert.Contains("dispatch_work_bindings", now);
+        Assert.Contains("dispatch_work_actions", now);
+        Assert.Contains("dashboard_household_shares", now);
+        Assert.Contains("private_moves", now);
+        Assert.Contains("dashboard_share_history", now);
         Assert.Contains("work_agent_filings", now);
+        foreach (var vault in new[] { "vault_recovery_keys", "vault_keys", "vault_items", "vault_recoveries" }) Assert.Contains(vault, now);
         var database = (string)(await MemoryRows.Scalar(source, "SELECT current_database()"))!;
         await using var login = await TestLogin.Make(source, database);
         Assert.True(await Count(login.Source, "SELECT count(*) FROM memories") > 0);
         Assert.Equal("42501", await MemoryRows.Fails(login.Source, "DELETE FROM memories"));
+        Assert.Equal("42501", await MemoryRows.Fails(login.Source, "DELETE FROM dispatch_work_bindings"));
+        Assert.Equal("42501", await MemoryRows.Fails(login.Source, "DELETE FROM dispatch_work_actions"));
         await MemoryRows.Run(login.Source, "INSERT INTO dispatch_log(event,connection_id) VALUES('mode',@c)", ("c", s.Connection));
         return true;
     });
@@ -711,6 +748,29 @@ public sealed class FinishMigrationTests
         // Filed together (119) counts the agent-filed bugs that wait for a lead, and changes nothing: none.
         Assert.True(notices.Remove("filed together: 0 agent-filed bug(s) approved on their own wait for a lead in 0 project(s); each eligible one is a candidate now, all at once"),
             string.Join(" | ", notices.Where(n => n.StartsWith("filed together:", StringComparison.Ordinal))));
+        // The page limit (120) counts the saved versions and open Studio drafts, and changes nothing: none.
+        Assert.True(notices.Remove("page limit: a dashboard page may hold 2000000 characters now; 0 saved version(s), the longest 0 characters, none changed; 0 open Studio draft(s)"),
+            string.Join(" | ", notices.Where(n => n.StartsWith("page limit:", StringComparison.Ordinal))));
+        // Snapshots (124) count the shares whose history would note a snapshot, and change nothing: none.
+        Assert.True(notices.Remove("dashboard snapshots: 0 share(s) live or waiting now, none changed; a snapshot saved of a shared dashboard is noted in its share's history as snapshot_made"),
+            string.Join(" | ", notices.Where(n => n.StartsWith("dashboard snapshots:", StringComparison.Ordinal))));
+        // Guest changes (125) count the shares, each with its guests' changes off, and change nothing: none.
+        Assert.True(notices.Remove("guest changes: 0 share(s), none with guest changes on; each stays off until a person turns it on in Settings > Sharing"),
+            string.Join(" | ", notices.Where(n => n.StartsWith("guest changes:", StringComparison.Ordinal))));
+        // Team records (146) count the Family work items any login that reads Family may change, and change nothing: the
+        // six tickets, none written by a person.
+        Assert.True(notices.Remove("team records: 6 Family work item(s), 0 of them written by a person, may be changed by any login that reads Family once per-person scopes are on (words, tags, work fields, append, links); no row changed"),
+            string.Join(" | ", notices.Where(n => n.StartsWith("team records:", StringComparison.Ordinal))));
+        // Public release calls (149) count the projects opted in and their Done code tickets with no call or a pending one, and
+        // change nothing: none is opted in until a person adds the line.
+        Assert.True(notices.Remove("public release calls: 0 project(s) opted in; 0 Done code ticket(s) there have no call and 0 a pending one, for supervision to raise with each project lead a batch at a time; no row changed"),
+            string.Join(" | ", notices.Where(n => n.StartsWith("public release calls:", StringComparison.Ordinal))));
+        // Removing a team record's depends_on links (150) counts the ones from a Family work item, and changes nothing: none.
+        Assert.True(notices.Remove("team record unlink: 0 depends_on link(s) from a Family work item may be removed by any login that reads Family once per-person scopes are on, as its work fields are changed; no row changed"),
+            string.Join(" | ", notices.Where(n => n.StartsWith("team record unlink:", StringComparison.Ordinal))));
+        // A verification that sets its ticket's public release call (151) counts the ones left out of date: none, and nothing changes.
+        Assert.True(notices.Remove("verified call: 0 ticket(s) in Review whose verification its own public release call put out of date, for the lead to verify once more; no row changed"),
+            string.Join(" | ", notices.Where(n => n.StartsWith("verified call:", StringComparison.Ordinal))));
         // Grill counts the existing Backlog and Ready tickets without changing them: none is approved or claimed.
         Assert.True(notices.Remove("work grill: 0 T3(s) with dispatch settings, none with a grill prompt yet; 2 ticket(s) in Backlog or Ready, 2 of them unapproved and unclaimed"));
         // Every count each carry-over notice gives is 0: what is left of a notice once the numbers in it that are no counts

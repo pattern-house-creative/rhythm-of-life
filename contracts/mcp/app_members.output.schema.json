@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/app_members.output.schema.json",
+  "title": "app_members structuredContent",
+  "description": "The Members page (docs/security.md, Signing in), listed only while app.viewers is on or required and answered only to a current Family admin's own session (403 for every other login). Every answer is {ok: true, ...} or {ok: false, reason} for a step refused in words fit to show. list: people (id, status, Family role, open sessions, when waiting codes end) and screens; never a record. invite: {person, joined, code, expires}; code: {person, code, expires}; screen_code: {screen, code, expires}, each code shown once. sign_out and end_screen: {sessions, codes} ended and removed; revoke_codes: {codes}; remove: {person, left} (and {sessions, codes} while the person stays in Family). See contracts/README.md section 2.2.",
+  "type": "object",
+  "required": ["ok"],
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "required": ["ok", "reason"],
+      "properties": { "ok": { "const": false }, "reason": { "type": "string", "minLength": 1, "maxLength": 400 } }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "people", "screens"],
+      "properties": {
+        "ok": { "const": true },
+        "people": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "status", "family", "sessions", "codes"],
+            "properties": {
+              "id": { "$ref": "#/$defs/person" },
+              "status": { "enum": ["current", "suspended", "former"] },
+              "family": { "enum": ["member", "admin", null] },
+              "sessions": { "$ref": "#/$defs/sessions" },
+              "codes": { "$ref": "#/$defs/codes" }
+            }
+          }
+        },
+        "screens": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["name", "sessions", "codes"],
+            "properties": { "name": { "$ref": "#/$defs/screen" }, "sessions": { "$ref": "#/$defs/sessions" }, "codes": { "$ref": "#/$defs/codes" } }
+          }
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "code", "expires"],
+      "properties": {
+        "ok": { "const": true },
+        "person": { "$ref": "#/$defs/person" },
+        "screen": { "$ref": "#/$defs/screen" },
+        "joined": { "type": "boolean" },
+        "code": { "type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$" },
+        "expires": { "type": "string", "format": "date-time" }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok"],
+      "properties": {
+        "ok": { "const": true },
+        "person": { "$ref": "#/$defs/person" },
+        "left": { "type": "boolean" },
+        "sessions": { "type": "integer", "minimum": 0 },
+        "codes": { "type": "integer", "minimum": 0 }
+      },
+      "anyOf": [{ "required": ["left"] }, { "required": ["codes"] }]
+    }
+  ],
+  "$defs": {
+    "person": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "screen": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,23}$" },
+    "sessions": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["name", "created", "lastUsed"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "created": { "type": "string", "format": "date-time" },
+          "lastUsed": { "type": ["string", "null"], "format": "date-time" }
+        }
+      }
+    },
+    "codes": { "type": "array", "items": { "type": "string", "format": "date-time" } }
+  }
+}

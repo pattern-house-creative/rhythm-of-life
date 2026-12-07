@@ -7,7 +7,7 @@ import { cleanDashboard, type DashboardWrite } from "../src/dashboards";
 // engine lists it: the parser drops a whole dashboard over one write it does not know, so a verb the engine takes and the
 // app's lists miss fails here. Tests run from app/, beside engine/ and contracts/.
 const read = (path: string) => JSON.parse(readFileSync(resolve(process.cwd(), "..", path), "utf8"));
-const starters = ["agents.json", "projects.json", "groceries.json"];
+const starters = ["agents.json", "tower.json", "projects.json", "groceries.json"];
 
 describe("the starter pages' declared writes", () => {
   it.each(starters)("%s: the app reads every one of them", (name) => {

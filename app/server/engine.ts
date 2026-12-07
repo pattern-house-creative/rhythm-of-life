@@ -1,4 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
+import { maxPage } from "../src/dashboards.js";
+import { sharingReads } from "../src/sharing.js";
+import { vaultReads } from "../src/vault/api.js";
 import { settings } from "./config.js";
 import { engineFetch } from "./engineFetch.js";
 import { warnOnce } from "./log.js";
@@ -29,7 +32,10 @@ export type AppTool =
   | "app_sync"
   | "app_memories"
   | "app_studio"
-  | "app_connectors";
+  | "app_connectors"
+  | "app_sharing"
+  | "app_members"
+  | "app_vault";
 
 // Why a call did not happen or did not succeed. The app shows these as "unavailable" (or, for
 // not_connected, as "Not connected"); none of them ever falls back to demo data.
@@ -64,7 +70,11 @@ export class EngineError extends Error {
 // tool an engine older than Sync now doesn't have: Sources & settings then offers none. app_memories is listed only
 // while the engine's memory.tools is on: the Memories view is then offered (memories.ts). app_connectors is the
 // connector host's own tool, listed only while the host is on (connectors.enabled, on by default) and absent from an
-// engine older than it: Sources & settings then shows no Connections (connections.ts).
+// engine older than it: Sources & settings then shows no Connections (connections.ts). app_sharing is listed only while
+// rhythm.yaml's sharing.enabled is on (docs/dev/sharing.md): without it the app offers no Share and Settings says how
+// to turn it on (sharing.ts). app_members is listed only while app.viewers is on or required, and answered only to a
+// Family admin's own session (members.ts). app_vault is listed then too, and answered only to a person's own session
+// (vault.ts).
 const gated: ReadonlySet<AppTool> = new Set([
   "app_latest_glucose",
   "app_recent_glucose",
@@ -78,14 +88,18 @@ const gated: ReadonlySet<AppTool> = new Set([
   "app_memories",
   "app_studio",
   "app_connectors",
+  "app_sharing",
+  "app_members",
+  "app_vault",
 ]);
 
 const defaultTokenFile = "/run/secrets/app_token";
-// Every call fits in 32 KiB except an added document, which carries its file (up to 7 MiB), and a memory's write,
-// which may carry its whole text (up to 288 KiB). A connection's key (app_connectors connect or rotate) is at most
-// 4,096 characters, at most 24 KiB as JSON, so it fits in the 32 KiB the engine reads of any other call.
+// Every call fits in 32 KiB except an added document, which carries its file (up to 7 MiB), a memory's write,
+// which may carry its whole text (up to 288 KiB), and a locked file's ciphertext (app_vault, up to 7 MiB as base64).
+// A connection's key (app_connectors connect or rotate) is at most 4,096 characters, at most 24 KiB as JSON, so it
+// fits in the 32 KiB the engine reads of any other call.
 const maxRequest = (method: string, tool: unknown) =>
-  method === "tools/call" && tool === "app_upload_document"
+  method === "tools/call" && (tool === "app_upload_document" || tool === "app_vault")
     ? 7 * 1024 * 1024
     : method === "tools/call" && tool === "app_memories"
       ? 288 * 1024
@@ -101,19 +115,31 @@ const connectorChange = (tool: string, args: Record<string, unknown>) =>
   tool === "app_connectors" &&
   Object.hasOwn(args, "op") &&
   args.op !== "list";
+// A dashboard's page is at most maxPage characters, and the engine's answers
+// write each in at most six bytes: most as one, a quote or backslash as two,
+// one outside ASCII as its UTF-8 (at most three), a control character as an
+// escape such as \u0001 (six). So one page takes at most 6 × maxPage bytes
+// of an answer (12,000,000). app_dashboards answers one version with its
+// page, or its feeds' data, with 1,800,000 bytes for the rest; app_studio's
+// state carries two pages, the candidate and the preview, with 2,800,000
+// bytes for the rest.
+const pageBytes = 6 * maxPage;
 const limits = (
   tool: string,
   args: Record<string, unknown> = {},
 ): [bytes: number, ms: number, total: number] =>
   tool === "app_studio"
-    ? [6_400_000, 25_000, 25_000]
+    ? [2 * pageBytes + 2_800_000, 25_000, 25_000]
     : tool === "app_dashboards" && !Object.hasOwn(args, "map")
-      ? [3_600_000, 25_000, 25_000]
+      ? [pageBytes + 1_800_000, 25_000, 25_000]
       : tool === "app_screens" || connectorChange(tool, args)
         ? [2_000_000, 35_000, 35_000]
         : tool === "app_upload_document"
           ? [100_000, 60_000, 60_000]
-          : [2_000_000, 8_000, 16_000];
+          : tool === "app_vault"
+            ? // A locked file's ciphertext comes back whole (7,001,432 characters of base64 at most).
+              [7_500_000, 30_000, 30_000]
+            : [2_000_000, 8_000, 16_000];
 
 // Calls that only read, so a second try changes nothing on the engine. Feedback, a dashboard's
 // change (a layout save above all: a second try after a lost answer would meet its own revision
@@ -140,7 +166,9 @@ const dashboardReads = [
 // app_sync's list only reads; asking an adapter for a batch is never sent twice. app_memories' list, trash, get,
 // history and projects only read; its writes are never sent twice. app_connectors' list only reads; a connection's
 // change (connect, check, mode, rename, rotate, disconnect) is never sent twice: a lost connect may have made the
-// connection, and a check asks the provider.
+// connection, and a check asks the provider. app_sharing's status, list, history and notes only read; making, ending
+// or changing a share is never sent twice (src/sharing.ts, sharingReads). app_vault's reads (src/vault/api.ts,
+// vaultReads) are sent again; a lock, a removal or any change of a key never is.
 const memoryReadOps = ["list", "trash", "get", "history", "projects"];
 const repeatable = (tool: AppTool, args: Record<string, unknown>) =>
   reads.has(tool) ||
@@ -148,7 +176,10 @@ const repeatable = (tool: AppTool, args: Record<string, unknown>) =>
   (tool === "app_dashboards" &&
     Object.keys(args).every((key) => dashboardReads.includes(key))) ||
   (tool === "app_sync" && !Object.hasOwn(args, "adapter")) ||
-  (tool === "app_connectors" && !connectorChange(tool, args));
+  (tool === "app_connectors" && !connectorChange(tool, args)) ||
+  (tool === "app_sharing" && sharingReads.includes(String(args.op))) ||
+  (tool === "app_members" && args.op === "list") ||
+  (tool === "app_vault" && vaultReads.includes(String(args.op)));
 
 let token: { key: string; value: string } | null = null;
 
@@ -617,6 +648,18 @@ export async function hasPreviewData(
       ?.has("preview") ?? false
   );
 }
+// Whether the engine takes the levels' steps for dashboards (docs/dev/family-accounts.md section 7,
+// migration 127): app_dashboards lists `level` and `moves` among its arguments, which it does only
+// while memory.scopes is on. Off with scopes off, from an older engine, and when the facade couldn't
+// read the listing: the app then shows no Share with Household, Make private or moves, as before.
+export async function hasDashboardLevels(
+  signal?: AbortSignal,
+  fetcher: typeof fetch = fetch,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  const inputs = (await readListing(signal, fetcher, env))?.get("app_dashboards");
+  return !!inputs?.has("level") && inputs.has("moves");
+}
 // Whether the engine serves the explorer's combined search (SB-P2-10): app_graph lists the
 // operation recall, which it does only while engine.recall is on. Off with no engine to ask (no
 // URL or token, or an expired credential). null when the facade couldn't read the listing: the
@@ -650,6 +693,20 @@ export async function hasMemoryShare(
   return !!(await readListing(signal, fetcher, env))
     ?.get("app_memories")
     ?.has("op=share");
+}
+// Whether the engine takes Make private for memories (docs/dev/family-accounts.md section 7): app_memories lists the
+// op make_private, which it does only with memory.share and memory scopes on. False with no engine to ask, and when
+// the facade couldn't read the listing (the view then offers no Make it mine, as before).
+export async function hasMemoryLevels(
+  signal?: AbortSignal,
+  fetcher: typeof fetch = fetch,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  const target = engineTarget(env);
+  if (!target || target.expired) return false;
+  return !!(await readListing(signal, fetcher, env))
+    ?.get("app_memories")
+    ?.has("op=make_private");
 }
 // Forgets the cached tool listing, so the next call asks the engine again: after the engine
 // refused what its listing said it takes.

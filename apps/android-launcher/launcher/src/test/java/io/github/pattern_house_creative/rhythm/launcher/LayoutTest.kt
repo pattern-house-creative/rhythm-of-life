@@ -10,7 +10,7 @@ class LayoutTest {
         assertEquals(before.tiles,next.tiles.filterNot { it.target==BUILTIN_GLUCOSE })
         val tile=next.tiles.single { it.target==BUILTIN_GLUCOSE }
         assertEquals("https://example.org/launcher-card.html#builtin=glucose",webDestination("https://example.org",tile,true))
-        assertEquals("https://example.org/launcher.html?openOriginal=1#rhythm-launcher=builtin:glucose",webDestination("https://example.org",tile))
+        assertEquals("https://example.org/launcher.html?openOriginal=1&cards=1#rhythm-launcher=builtin:glucose",webDestination("https://example.org",tile))
         assertEquals(before,next.remove(tile.key))
         assertEquals(next,next.showPreview(BUILTIN_GLUCOSE))
         assertTrue(webDestination("https://example.org",Tile(TileKind.DASHBOARD,"glucose")).contains("dashboard:glucose"))

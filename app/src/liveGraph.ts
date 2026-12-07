@@ -24,6 +24,8 @@ import type {
   DashboardMap,
   DashboardWriteAnswer,
   LayoutAnswer,
+  LevelStep,
+  PrivateMove,
 } from "./dashboards.js";
 import type { Layout } from "./parts.js";
 import type {
@@ -287,6 +289,20 @@ export interface GraphSession {
     allowed: boolean,
     signal?: AbortSignal,
   ) => Promise<boolean>;
+  // With memory scopes on (docs/dev/family-accounts.md section 7): Share with
+  // Household of the version the person saw (or confirm the newest once
+  // shared), or Make private; and the moves to Private the person is told of.
+  // Absent in the demo; the view offers them only on a dashboard that carries
+  // a level.
+  dashboardLevel?: (
+    id: string,
+    to: "household" | "private",
+    version: number | undefined,
+    signal?: AbortSignal,
+    expectedEnds?: number,
+  ) => Promise<LevelStep>;
+  // null: the levels are off (memory scopes off), and nothing is asked again.
+  dashboardMoves?: (signal?: AbortSignal) => Promise<PrivateMove[] | null>;
   // The ambient corners showing a dashboard's card, and choosing one (null puts
   // the stat card back).
   dashboardCards?: (signal?: AbortSignal) => Promise<DashboardCards>;
@@ -310,10 +326,17 @@ export interface GraphSession {
   ) => Promise<{ accepted: boolean; pending: boolean }>;
   // Documents a person adds: whether the engine takes them now, and one file
   // handed over, answering the star it becomes or why it was not added.
+  // family: in a person's session with memory scopes on, the person chooses
+  // where a file lands, their Private or the Household (family-accounts.md
+  // section 7); the upload then says which.
   uploads?: (
     signal?: AbortSignal,
-  ) => Promise<{ available: boolean; maxBytes: number }>;
-  upload?: (file: File, signal?: AbortSignal) => Promise<UploadAnswer>;
+  ) => Promise<{ available: boolean; maxBytes: number; family?: boolean }>;
+  upload?: (
+    file: File,
+    signal?: AbortSignal,
+    family?: boolean,
+  ) => Promise<UploadAnswer>;
   // Native memories in the Memories view (SB-P3-13): whether the engine serves them (only with its
   // memory.tools on), and one op as the app. The demo has none.
   memories?: MemoryClient;

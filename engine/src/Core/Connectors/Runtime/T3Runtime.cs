@@ -39,6 +39,12 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
     public const string Connector = "t3", Name = "T3 Code", DefaultApp = "https://app.t3.codes";
     // MaxBrief: a dispatched lead's instructions (T3 takes far more; a person's message stays within MaxMessage).
     public const int MaxThreads = 500, PageSize = 50, MaxDetailReads = 25, MaxMessage = 4000, MaxBrief = 12000, MaxTitle = 120, FeedThreads = 300;
+    // The most a launch may carry when its caller asks for more than MaxBrief (T3 takes 120,000 characters), and the
+    // largest result schema it sends (T3 takes 32,000).
+    public const int MaxLaunchMessage = 60000, MaxOutputSchema = 8000;
+    // The room a dispatch message (a lead's brief or wake) has on top of MaxBrief for the standing rules for agents
+    // (migration 145, Dispatcher.StandingBlock), so carrying them never cuts what the message held before.
+    public const int MaxStanding = 6600;
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(5), OpenAfter = TimeSpan.FromMinutes(2);
     public static readonly string[] Verbs = ["steer", "interrupt", "launch", "resume", "release", "model", "archive", "fresh"];
     // The tools each operation needs on the environment's MCP server.
@@ -306,6 +312,7 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
             await signIns.Revoke(connection.Settings["revoke"]?.GetValue<string>(), token, ct);
         await agents.Forget(connection.Id, ct);
         Forget(connection.Id);
+        ForgetCards(connection.Id);
         foreach (var key in detailed.Keys.Where(k => k.Connection == connection.Id).ToArray()) detailed.TryRemove(key, out _);
     }
 
@@ -352,6 +359,7 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
             await agents.Listed(connection.Id, [], [], true, ct);
             await store.Listed(connection.Id, 0, null, ct);
             Forget(connection.Id);
+            ForgetCards(connection.Id);
             return;
         }
         T3Session session;
@@ -384,6 +392,8 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
                         var (pending, background, blocked) = Waits(item);
                         var key = (connection.Id, thread.Thread);
                         waits[key] = (pending ?? (waits.TryGetValue(key, out var was) ? was.Pending : null), background, blocked);
+                        // Its item count, which tells a quick pass when a running thread went quiet (T3KeyCards.cs).
+                        Listed(connection.Id, thread.Thread, item);
                     }
                 cursor = answer.TryGetProperty("nextCursor", out var n) && n.ValueKind == JsonValueKind.Number ? n.GetInt32() : null;
                 if (cursor is null) { whole = true; break; }
@@ -395,13 +405,16 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
             // unless archived, or stopped and last updated more than ReadOnceWithin ago. A quick pass reads the moved ones,
             // those holding requests and those stopped within ReadAgainWithin only: a running thread whose listing did not
             // move, and one not read since the start, wait for the minute's pass. The read gives the runs and the count of
-            // requests T3 holds for a person, which the listing does not carry.
+            // requests T3 holds for a person, which the listing does not carry. A thread holding a key card is read again
+            // every pass, and a quick pass also reads a running thread that went quiet with something new since its last
+            // read (T3KeyCards.cs).
+            PruneCards(connection.Id, threads, whole);
             var known = await agents.Known(connection.Id, ct);
             var now = Now;
             bool Moved(AgentThread t) => !(known.TryGetValue(t.Thread, out var before) && before.Updated == t.UpdatedAt && before.Status == t.Status);
             bool Lately(AgentThread t) => t.UpdatedAt is { } recent && now - recent <= ReadAgainWithin;
-            bool Again(AgentThread t) => PendingOf(connection.Id, t.Thread) > 0
-                || (quick ? Lately(t) && !Running.Contains(t.Status) : Running.Contains(t.Status) || Lately(t));
+            bool Again(AgentThread t) => PendingOf(connection.Id, t.Thread) > 0 || HoldsCard(connection.Id, t.Thread)
+                || (quick ? Lately(t) && !Running.Contains(t.Status) || Quiet(connection.Id, t) : Running.Contains(t.Status) || Lately(t));
             bool Unread(AgentThread t) => !detailed.ContainsKey((connection.Id, t.Thread)) && !(known.TryGetValue(t.Thread, out var before) && before.Archived)
                 && (Running.Contains(t.Status) || t.UpdatedAt is not { } updated || now - updated <= ReadOnceWithin);
             var all = Enumerable.Range(0, threads.Count).ToList();
@@ -417,8 +430,8 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
             foreach (var i in moved.Concat(again).Concat(unread).Take(MaxDetailReads - planned.Count).ToArray())
             {
                 var t = threads[i];
-                var read = await t3.Call(session, "t3_thread_read", new JsonObject
-                    { ["threadId"] = t.Thread, ["limit"] = 1, ["maxCharsPerItem"] = 1, ["runLimit"] = 5 }, ct);
+                var read = await t3.Call(session, "t3_thread_read", DetailRead(t), ct);
+                ReadCards(connection.Id, t, read);
                 if (read.TryGetProperty("thread", out var detail) && detail.ValueKind == JsonValueKind.Object)
                 {
                     threads[i] = t with
@@ -559,6 +572,29 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
         var stops = await LimitStops(ids, [.. runs.Values.SelectMany(r => r)], ct);
         var limits = new Dictionary<Guid, IReadOnlyList<ModelLimit>>();
         foreach (var c in connections) limits[c.Id] = await new ModelStore(agents.Source).Limits(c.Id, ct);
+        var roleModels = new ModelStore(agents.Source);
+        var catalogs = new Dictionary<Guid,(Pool Pool,ModelOffer Offer,DateTimeOffset? At)>();
+        var ancillary = new Dictionary<Guid,HashSet<string>>();
+        foreach (var s in settings.Where(s => s.ModelPool?["routing"] is not null && connections.Any(c => c.Id == s.Connection)))
+        {
+            catalogs[s.Connection] = await roleModels.KeptPool(s.Connection,ct);
+            ancillary[s.Connection] = await roleModels.AncillaryAndAssigned(s.Connection,ct);
+        }
+        // Each routed session's role, models and newest move, read once for a T3's sessions (ModelStore.ForThreads,
+        // LatestMoves), not once a session: with a few hundred sessions those reads were the largest part of this
+        // feed's time in the database.
+        var routes = new Dictionary<(Guid Connection, string Thread), (Pool Policy, string? Role)>();
+        var moved = new Dictionary<(Guid Connection, string Thread), ModelMove>();
+        foreach (var (connection, kept) in catalogs)
+        {
+            var asked = threads.Where(t => t.Connection == connection && (orchestrators.TryGetValue(connection, out var leading) && leading == t.Thread
+                || leadOf.ContainsKey((connection, t.Thread)) || ancillary[connection].Contains(t.Thread)
+                || lanes.Any(l => l.Connection == connection && l.Thread == t.Thread && l.Dispatched))).Select(t => t.Thread).ToArray();
+            var found = await roleModels.ForThreads(kept.Pool, kept.Offer, connection, asked, ct);
+            foreach (var (thread, route) in found) routes[(connection, thread)] = route;
+            foreach (var (thread, move) in await roleModels.LatestMoves(connection, [.. found.Where(f => f.Value.Role is not null).Select(f => f.Key)], ct))
+                moved[(connection, thread)] = move;
+        }
         var person = reader is not { } who || await AppLogin(who, ct);
         var sessions = new JsonArray();
         foreach (var t in threads)
@@ -579,13 +615,34 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
             controls["fresh"] = FreshControl(c, t, latest, isOrchestrator || leadOf.ContainsKey((t.Connection, t.Thread)), open, person, now);
             var executing = Running.Contains(latest?.Status ?? t.Status) || Running.Contains(t.Status) ? Executing(t, latest) : null;
             var turn = executing is null ? null : mine.FirstOrDefault(r => r.Run == executing);
+            JsonObject? routeView = null;
+            if (catalogs.TryGetValue(t.Connection,out var catalog) && routes.TryGetValue((t.Connection,t.Thread), out var routed))
+            {
+                var (policy,role) = routed;
+                if (role is not null)
+                {
+                    var capacity = limits.GetValueOrDefault(t.Connection) ?? [];
+                    var pick = ModelPool.Pick(policy,catalog.Offer,capacity,role,null,now);
+                    var current = policy.Targets.FirstOrDefault(n => n.Instance == t.Provider && n.Model == t.Model);
+                    var record = policy.LastSelection;
+                    var move = moved.GetValueOrDefault((t.Connection,t.Thread));
+                    if (move is { State: ModelMove.Done or ModelMove.Sent } && move.ToInstance == t.Provider && move.ToModel == t.Model)
+                        record = new JsonObject { ["instance"]=move.ToInstance, ["model"]=move.ToModel, ["effort"]=move.ToEffort, ["reason"]=move.Reason };
+                    var matches = record is not null && (string?)record["instance"] == t.Provider && (string?)record["model"] == t.Model;
+                    routeView = new JsonObject { ["account"]=catalog.Offer.Instance(t.Provider ?? "")?.Label ?? t.Provider,
+                        ["effort"]=matches ? record!["effort"]?.DeepClone() : null,
+                        ["reason"]=matches ? record!["reason"]?.DeepClone() ?? policy.ChoiceReason : current is null ? null : "Observed in the allowed accounts.",
+                        ["wait"]=move is { State:ModelMove.Waiting } ? move.Reason : pick.Target is null ? pick.Reason : current is null ? "Outside the role accounts or model. Alignment waits for a safe moment." : null,
+                        ["models"]=ModelPool.SwitchChoices(policy,catalog.Offer,capacity,now) };
+                }
+            }
             sessions.Add(new JsonObject
             {
                 ["connection"] = t.Connection.ToString("D"), ["thread"] = t.Thread, ["title"] = t.Title,
                 ["project"] = new JsonObject { ["id"] = t.Project, ["collection"] = t.Collection },
                 ["status"] = t.Archived ? "archived" : t.Status, ["provider"] = t.Provider,
                 // The model the session asked for, and the one T3 says ran its latest run; effort T3 does not report here.
-                ["model"] = t.Model ?? latest?.Model, ["observedModel"] = latest?.ExecutedModel, ["effort"] = null,
+                ["model"] = t.Model ?? latest?.Model, ["observedModel"] = latest?.ExecutedModel, ["effort"] = null, ["routing"] = routeView,
                 ["runtimeMode"] = t.RuntimeMode, ["branch"] = t.Branch,
                 ["createdAt"] = Instant(t.CreatedAt), ["updatedAt"] = Instant(t.UpdatedAt),
                 // When the turn running now started (T3's run: started, else asked for), null between turns: how long it has
@@ -864,7 +921,7 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
                 // One of the choices the feed offers (Models): a target of the model pool, by name, at its own effort. The name
                 // stands in the action's fingerprint (as its title), so one request id can't name another model.
                 title = DashboardWriter.Text(change, "target", 40) ?? throw new DashboardWriteRefused("target names a target of the model pool to switch to.");
-                var (pool, picked) = await Target(connection, title, ct);
+                var (pool, picked) = await Target(connection, thread!.Thread, title, ct);
                 selection = picked is null ? throw new DashboardWriteRefused($"target is one of {string.Join(", ", pool.Targets.Select(t => t.Name))}.")
                     : new PickedTarget(picked.Name, picked.Instance, picked.Driver, picked.Model, picked.Effort,
                         picked.Option ?? (await Offer(connection, [picked], ct)).Instance(picked.Instance)?.Model(picked.Model)?.Option).Selection();
@@ -938,9 +995,11 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
     }
 
     // A target Switch model names: one of the pool's, by name, with its own effort.
-    async Task<(Pool Pool, PoolTarget? Target)> Target(Connection connection, string named, CancellationToken ct)
+    async Task<(Pool Pool, PoolTarget? Target)> Target(Connection connection, string thread, string named, CancellationToken ct)
     {
-        var (pool, _) = await new ModelStore(agents.Source).Pool(this, connection, ct);
+        var models = new ModelStore(agents.Source);
+        var (pool, offer) = await models.Pool(this, connection, ct);
+        (pool, _) = await models.ForThread(pool, offer, connection.Id, thread, ct);
         return (pool, pool.Targets.FirstOrDefault(t => t.Name == named));
     }
 
@@ -1009,10 +1068,21 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
     // answers: an answer's {question id: choice}, sent and never kept.
     // said: where an answer's refusal in T3's own words is handed back for the page alone (the record keeps T3's code).
     async Task<AgentAction> Send(Connection connection, AgentAction action, string? message, string? title, CancellationToken ct, JsonObject? model = null,
-        string? runtimeMode = null, JsonObject? workspace = null, JsonObject? answers = null, System.Runtime.CompilerServices.StrongBox<string?>? said = null)
+        string? runtimeMode = null, JsonObject? workspace = null, JsonObject? answers = null, System.Runtime.CompilerServices.StrongBox<string?>? said = null,
+        JsonObject? outputSchema = null, ModelRetry? probe = null, Func<Task>? confirmSend = null)
     {
+        // Leave an internal wake unsent and retryable when the policy changed after it was queued.
+        if (action.Verb == "steer" && action.WriteName is null) await CheckRoleTarget(connection,action.Target,ct,null,probe);
         T3Session session;
-        try { session = await Session(connection, ct); }
+        try
+        {
+            session = await Session(connection, ct);
+            if (action.Verb is "steer" or "fresh" && action.WriteName is not null)
+                await CheckRoleTarget(connection, action.Target, ct);
+            if (action.Verb == "model" && model is not null)
+                await CheckOwnerSelection(connection, action.Target, model, ct);
+            if (confirmSend is not null) await confirmSend();
+        }
         catch (ConnectorRefused e)
         {
             await agents.Settle(action.Id, action.State == AgentAction.Unknown ? AgentAction.Unknown : AgentAction.Refused, null,
@@ -1049,6 +1119,7 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
                 {
                     ["projectId"] = action.Target, ["title"] = title, ["message"] = message, ["clientRequestId"] = action.Id.ToString("D"),
                     ["modelSelection"] = model?.DeepClone(), ["runtimeMode"] = runtimeMode, ["workspaceStrategy"] = workspace?.DeepClone(),
+                    ["outputSchema"] = outputSchema?.DeepClone(),
                 }), ct),
             };
         }
@@ -1063,6 +1134,12 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
             // T3 answers in its own words (read here, never kept): the thread is archived already, or is not archived, so the
             // state asked for holds; or it refuses an archive while delegated tasks run.
             if (outcome) await Archived(connection.Id, action.Target, action.Verb == "archive", ct);
+            if (outcome && action.WriteName == ManagedArchive)
+            {
+                await agents.Settle(action.Id, AgentAction.Refused, null, "already_archived",
+                    "Another action had already archived this session.", ct, answered: true);
+                return (await agents.Action(action.Id, ct))!;
+            }
             await agents.Settle(action.Id, outcome ? AgentAction.Confirmed : AgentAction.Refused, outcome ? new JsonObject { ["observed"] = action.Verb + "d already" } : null,
                 outcome ? null : "workers_running", outcome ? null : "T3 refused it: its workers are still running. Archive them, or stop them, first.", ct, answered: true);
             return (await agents.Action(action.Id, ct))!;
@@ -1121,7 +1198,8 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
             next = AgentAction.Confirmed;
             if (answer.TryGetProperty("sequence", out var organized) && organized.ValueKind == JsonValueKind.Number && organized.TryGetInt64(out var applied))
                 receipt["sequence"] = applied;
-            await Archived(connection.Id, action.Target, action.Verb == "archive", ct);
+            if (action.WriteName == ManagedArchive) next = AgentAction.Queued; // Confirm the exact thread by reading it back below.
+            else await Archived(connection.Id, action.Target, action.Verb == "archive", ct);
         }
         // T3 applies an answer as it answers: its sequence is the receipt, and the question leaves Needs you at once.
         if (action.Verb == "answer")
@@ -1172,8 +1250,9 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
                         await agents.Settle(action.Id, AgentAction.Failed, null, "thread_gone", "T3 no longer has this session.", ct);
                         break;
                     }
-                    if (!read.TryGetProperty("thread", out var shown) || shown.ValueKind != JsonValueKind.Object) break;
-                    var archived = shown.TryGetProperty("archived", out var a) && a.ValueKind == JsonValueKind.True;
+                    if (!read.TryGetProperty("thread", out var shown) || T3Client.Text(shown, "threadId") != action.Target
+                        || !shown.TryGetProperty("archived", out var a) || a.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) break;
+                    var archived = a.ValueKind == JsonValueKind.True;
                     if (archived == (action.Verb == "archive"))
                     {
                         await Archived(connection.Id, action.Target, archived, ct);
@@ -1344,8 +1423,12 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
     // model: the model selection T3 launches it on ({instanceId, model, options}), or none for the project's default.
     // runtimeMode: the permission mode asked for (T3 refuses one above the sign-in's level, and a Full access one under a
     // sign-in below Full access is not sent: HeldLaunch); none for the sign-in's own level.
+    // outputSchema: the JSON Schema of a result the session's first turn returns as data (T3's outputSchema: the session
+    // hands it back with T3's own t3_submit_output, and Result reads it); none for a session that only works and talks.
+    // maxMessage: the longest instructions this launch may carry (MaxBrief unless the caller says, never over what T3 takes).
     public async Task<AgentAction> LaunchFor(Guid principal, Connection connection, string project, string title, string message, Guid request,
-        CancellationToken ct, JsonObject? model = null, string? runtimeMode = null, JsonObject? workspace = null, bool retryUnknown = false)
+        CancellationToken ct, JsonObject? model = null, string? runtimeMode = null, JsonObject? workspace = null, bool retryUnknown = false,
+        JsonObject? outputSchema = null, int maxMessage = MaxBrief)
     {
         if (runtimeMode is not null && !RuntimeModes.Contains(runtimeMode)) throw new ConnectorRefused("Unknown runtime mode.");
         var recorded=await agents.Action(request,ct);
@@ -1358,23 +1441,53 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
         if (!Is(connection) || !connection.Live) throw new ConnectorRefused("That is not a live T3 connection.");
         if (!(connection.Settings["projects"]?[project]?["collection"] is JsonValue)) throw new ConnectorRefused("That T3 project isn't mapped to a collection here.");
         if (title.Length is 0 or > MaxTitle || title.Contains('\n')) throw new ConnectorRefused($"A session's name is 1-{MaxTitle} characters on one line.");
-        if (message.Trim().Length is 0 or > MaxBrief) throw new ConnectorRefused($"A launch's instructions are 1-{MaxBrief} characters.");
+        var most = Math.Clamp(maxMessage, 1, MaxLaunchMessage);
+        if (message.Trim().Length is var length && (length == 0 || length > most)) throw new ConnectorRefused($"A launch's instructions are 1-{most} characters.");
+        if (outputSchema is not null && outputSchema.ToJsonString().Length > MaxOutputSchema) throw new ConnectorRefused($"A launch's result schema is at most {MaxOutputSchema} characters.");
         if (await Eligible(connection, "launch", null, null, null, Now, ct) is { } reason) throw new ConnectorRefused(reason);
         if (HeldLaunch(connection, runtimeMode) is { } held) throw new ConnectorRefused(held);
         if (model is null && recorded?.SentAt is null && await CheckDefaultLaunch(connection, project, ct) is { } unavailable)
             throw new ConnectorRefused(unavailable);
-        var fingerprint = Hash(JsonSerializer.Serialize(new { verb = "launch", target = project, run = (string?)null, message, title, work = (Guid?)null,
-            model = model?.ToJsonString(), runtimeMode, workspace }));
+        // A launch that asks for a result carries its schema in its fingerprint; one that does not keeps the fingerprint it had.
+        var fingerprint = outputSchema is null
+            ? Hash(JsonSerializer.Serialize(new { verb = "launch", target = project, run = (string?)null, message, title, work = (Guid?)null,
+                model = model?.ToJsonString(), runtimeMode, workspace }))
+            : Hash(JsonSerializer.Serialize(new { verb = "launch", target = project, run = (string?)null, message, title, work = (Guid?)null,
+                model = model?.ToJsonString(), runtimeMode, workspace, outputSchema = outputSchema.ToJsonString() }));
         var action = new AgentAction(request, connection.Id, "launch", project, null, null, fingerprint, Hash(message.Trim()), SignIn(connection),
             null, null, null, principal, AgentAction.Requested, null, null, null, 0, Now, null, null, null, null);
         if (retryUnknown && recorded?.State == AgentAction.Unknown)
         {
             if (recorded.SignIn != action.SignIn || recorded.Fingerprint != fingerprint)
                 throw new ConnectorRefused("The T3 sign-in or launch payload changed. Reconcile the original launch before retrying.");
-            return await Send(connection, recorded, message, title, ct, model, runtimeMode, workspace);
+            return await Send(connection, recorded, message, title, ct, model, runtimeMode, workspace, outputSchema: outputSchema);
         }
         if (recorded is null ? !await agents.Begin(action, ct) : !await agents.RefreshUnsent(action, ct)) return (await agents.Action(request, ct))!;
-        return await Send(connection, (await agents.Action(request, ct))!, message, title, ct, model, runtimeMode, workspace);
+        return await Send(connection, (await agents.Action(request, ct))!, message, title, ct, model, runtimeMode, workspace, outputSchema: outputSchema);
+    }
+
+    // What a run Rhythm launched with an outputSchema handed back (T3's t3_thread_wait, which a reading sign-in may call):
+    // the thread and run T3 answered for, the run's status, whether it is still going (T3's wait timed out at once), and
+    // the result T3 checked against the schema, or none yet. Gone: T3 no longer has the session. A refusal throws.
+    public sealed record RunResult(string? Thread, string? Run, string? Status, bool Going, JsonNode? Output, bool Gone = false)
+    {
+        public bool Finished => !Gone && !Going && (Status is null or "idle" || Ended.Contains(Status));
+    }
+
+    public async Task<RunResult> Result(Connection connection, string thread, string? run, CancellationToken ct)
+    {
+        JsonElement read;
+        try
+        {
+            // Asked to wait at most a millisecond: T3 answers at once for a run that ended, else says it timed out.
+            read = await t3.Call(await Session(connection, ct), "t3_thread_wait", Without(new JsonObject
+                { ["threadId"] = thread, ["runId"] = run, ["timeoutMs"] = 1 }), ct);
+        }
+        catch (RuntimeCallFailed e) when (e.Code is "thread_not_found") { return new(thread, run, null, false, null, Gone: true); }
+        catch (RuntimeCallFailed e) { throw new ConnectorRefused(e.Message); }
+        var output = read.TryGetProperty("output", out var o) && o.ValueKind != JsonValueKind.Undefined ? JsonNode.Parse(o.GetRawText()) : null;
+        return new(T3Client.Text(read, "threadId"), T3Client.Text(read, "runId"), Word(T3Client.Text(read, "status")),
+            read.TryGetProperty("timedOut", out var waited) && waited.ValueKind == JsonValueKind.True, output);
     }
 
     // A message Rhythm sends a session on its own behalf (dispatch's bounded wake of a lead): recorded under the
@@ -1383,7 +1496,10 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
     // observation like a person's message.
     // One recorded but never sent (the engine stopped before sending it) is sent now: the caller holds the lead's wake
     // lock, so no other pass is sending it.
-    public async Task<AgentAction> SteerFor(Guid principal, Connection connection, string thread, string message, Guid request, CancellationToken ct)
+    public Task<AgentAction> SteerFor(Guid principal, Connection connection, string thread, string message, Guid request, CancellationToken ct, Func<Task>? confirmSend = null) =>
+        SteerFor(principal,connection,thread,message,request, ct, null, confirmSend);
+
+    internal async Task<AgentAction> SteerFor(Guid principal, Connection connection, string thread, string message, Guid request, CancellationToken ct, ModelRetry? probe, Func<Task>? confirmSend = null)
     {
         var recorded=await agents.Action(request,ct);
         if (recorded is not null)
@@ -1398,12 +1514,75 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
         if (session is null || !(connection.Settings["projects"]?[session.Project]?["collection"] is JsonValue))
             throw new ConnectorRefused("That session isn't one Rhythm observes in a mapped T3 project.");
         if (await Eligible(connection, "steer", session, null, null, Now, ct, retrying: recorded?.Id) is { } reason) throw new ConnectorRefused(reason);
-        if (message.Length > MaxBrief) throw new ConnectorRefused($"A message is at most {MaxBrief} characters.");
+        // A dispatch wake deferred by a required pin must be able to retry under the same request id.
+        await CheckRoleTarget(connection, thread, ct, null, probe);
+        if (message.Length > MaxBrief + MaxStanding) throw new ConnectorRefused($"A message is at most {MaxBrief + MaxStanding} characters.");
         var fingerprint = Hash(JsonSerializer.Serialize(new { verb = "steer", target = thread, run = (string?)null, message, title = (string?)null, work = (Guid?)null }));
         var action = new AgentAction(request, connection.Id, "steer", thread, null, null, fingerprint, Hash(message.Trim()), SignIn(connection),
             null, null, null, principal, AgentAction.Requested, null, null, null, 0, Now, null, null, null, null);
         if (recorded is null ? !await agents.Begin(action, ct) : !await agents.RefreshUnsent(action, ct)) return (await agents.Action(request, ct))!;
-        return await Send(connection, (await agents.Action(request, ct))!, message, null, ct);
+        return await Send(connection, (await agents.Action(request, ct))!, message, null, ct, probe: probe, confirmSend: confirmSend);
+    }
+
+    // Both a dispatch message (a continuation, a lead's wake) and a person's message can start a turn. With a required
+    // target (a worker's inherited project pin, or a running lead's project lead pin), read T3 immediately before sending:
+    // a hand switch since the last dispatch pass, or a model chosen before the owner set the requirement, must not start
+    // work there. The dispatch pass moves the thread between turns, and the wake goes out once it runs there.
+    public Task CheckRoleTarget(Connection connection, string thread, CancellationToken ct) =>
+        CheckRoleTarget(connection, thread, ct, null);
+
+    // An explicit configuration takes effect between turns. Capacity is checked again before sending work.
+    internal Task CheckOwnerSelection(Connection connection, string thread, JsonObject selection, CancellationToken ct) =>
+        CheckRoleTarget(connection, thread, ct, selection, ownerConfiguration: true);
+
+    async Task CheckRoleTarget(Connection connection, string thread, CancellationToken ct, JsonObject? selection, ModelRetry? probe = null, bool ownerConfiguration = false)
+    {
+        var models = new ModelStore(agents.Source);
+        var (pool, offer) = await models.Pool(this, connection, ct, write: false);
+        if (pool.Routing is not null)
+        {
+            var (scoped, followedRole) = await models.ForThread(pool, offer, connection.Id, thread, ct);
+            if (followedRole is null) return;
+            var observed = selection is null ? await ReadNow(connection, thread, ct) : null;
+            var account = (string?)selection?["instanceId"] ?? observed?.Instance;
+            var model = (string?)selection?["model"] ?? observed?.Model;
+            var configured = selection ?? (scoped.FixedEffort ? await ReadModelSelection(connection,thread,ct) : null);
+            var valid = scoped.Targets.Where(t => t.Instance == account && t.Model == model
+                && (!scoped.FixedEffort || AccountRouting.Configured(t,offer,configured))).ToArray();
+            IReadOnlyList<ModelLimit> limits = ownerConfiguration && selection is not null ? [] : await models.Limits(connection.Id,ct);
+            if (probe is not null && account == probe.Target.Instance && model == probe.Target.Model)
+                limits = limits.Where(l => !probe.Admits(l)).ToArray();
+            var check = ModelPool.Pick(scoped with { Targets = valid, AutomaticTargets = null }, offer, limits, followedRole, null, Now);
+            if (selection is null && !scoped.Auto && check.Target is not null && probe is null)
+            {
+                var first = ModelPool.Pick(scoped,offer,limits,followedRole,null,Now).Target;
+                if (first is not null && (first.Instance != account || first.Model == scoped.PreferredModel && first.Model != model))
+                {
+                    var history = await models.Moves(connection.Id,false,50,ct,thread);
+                    var last = history.Where(m => m.State == ModelMove.Done).MaxBy(m => m.SetAt);
+                    if (!(last?.Why is "owner" or "outside" && last.ToInstance == account && last.ToModel == model && Dispatcher.ChosenByHand(history)))
+                        throw new ConnectorRefused($"The {followedRole} waits for its ordered target {first.Name} before its next turn.");
+                }
+            }
+            if (check.Target is null)
+            {
+                if (await models.Required(connection.Id,thread,ct) is ({ Require: true } required,_))
+                    throw new ConnectorRefused($"This {followedRole} waits for its required target {required.Name} before its next turn.");
+                throw new ConnectorRefused($"The {followedRole} waits for an eligible account and model. {check.Reason}");
+            }
+            return;
+        }
+        if (selection is not null || await models.Required(connection.Id, thread, ct) is not ({ } pin, { } role)) return;
+        var (order, _) = ModelPool.Order(pool, pin);
+        var fresh = await ReadNow(connection, thread, ct);
+        if (fresh is not null && order.FirstOrDefault(t => t.Instance == fresh.Instance && t.Model == fresh.Model) is { } on)
+        {
+            // For a family require pin, another usable member of the family is also a valid place to continue.
+            var candidate = pool with { Targets = [on] };
+            if (ModelPool.Pick(candidate, offer, await models.Limits(connection.Id, ct), role, new Pin(on.Name, on.Effort, true), Now).Target is not null)
+                return;
+        }
+        throw new ConnectorRefused($"This {role} waits for its required target {pin.Name} before its next turn.");
     }
 
     // Why Rhythm may not message this session now (the controls' reason: actions off, read-only sign-in, stale view, gone,
@@ -1424,12 +1603,28 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
         catch (Exception e) when (e is RuntimeCallFailed or ConnectorRefused) { return ModelOffer.Unknown; }
     }
 
+    internal async Task DiscoverModels(Connection connection, string query, CancellationToken ct)
+    {
+        var current = await Offer(connection, [], ct);
+        var extra = await Search(connection,query,ct);
+        if (!current.Known || !extra.Known) throw new ConnectorRefused("The connected account catalog is unavailable.");
+        var merged = current.With(extra);
+        offers.AddOrUpdate(connection.Id, _ => (Now,merged,new HashSet<string> {query}), (_,old) =>
+            (Now,old.Offer.Known ? old.Offer.With(merged) : merged,old.Searched.Append(query).ToHashSet()));
+        await new ModelStore(agents.Source).KeepOffer(connection.Id, offers[connection.Id].Offer,
+            extra.Instances!.SelectMany(a => a.Models.Select(m => new PoolTarget("",a.Id,a.Driver,m.Id))).ToArray(),ct);
+    }
+
     // A session as T3 shows it now (t3_thread_read, its newest run): read right before Rhythm changes its model, so a run
     // that started, or a question it asked, since the minute's listing is seen. The read is kept as observation.
     public sealed record ThreadNow(string? Status, string? ActiveRun, string? LatestRun, int Pending, string? Instance, string? Model, DateTimeOffset? SnoozedUntil,
         int Background, bool Blocked)
     {
         // The background tasks T3 lists on the thread now (pendingBackgroundTasks), at most BackgroundNamed of them.
+        public string? Effort { get; init; }
+        public string? Project { get; init; }
+        public bool Unarchived { get; init; }
+        public bool AvailableForSupervision { get; init; }
         public IReadOnlyList<BackgroundTask> Tasks { get; init; } = [];
     }
 
@@ -1449,8 +1644,30 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
         var key = (connection.Id, thread);
         waits[key] = (pending, background, blocked);
         snoozes[key] = At(T3Client.Text(t, "snoozedUntil"));
+        bool unarchived = t.TryGetProperty("archived", out var arch) && arch.ValueKind == JsonValueKind.False;
         return new(Word(T3Client.Text(t, "status")), Id(T3Client.Text(t, "activeRunId")), Id(T3Client.Text(t, "latestRunId")), pending ?? 0,
-            Provider(T3Client.Text(t, "providerInstanceId")), Model(T3Client.Text(t, "model")), snoozes[key], background, blocked) { Tasks = BackgroundTasks(t) };
+            Provider(T3Client.Text(t, "providerInstanceId")), Model(T3Client.Text(t, "model")), snoozes[key], background, blocked)
+            { Tasks = BackgroundTasks(t), Project = T3Client.Text(t, "projectId"),
+              Unarchived = unarchived, AvailableForSupervision = unarchived
+                && t.TryGetProperty("snoozed", out var snoozed) && snoozed.ValueKind == JsonValueKind.False && pending == 0
+                && t.TryGetProperty("pendingBackgroundTasks", out var tasks) && tasks.ValueKind == JsonValueKind.Array && tasks.GetArrayLength() == 0
+                && t.TryGetProperty("blockedOnThreadWait", out var held) && held.ValueKind == JsonValueKind.False,
+              Effort = t.TryGetProperty("options", out var options) && options.ValueKind == JsonValueKind.Array
+                ? options.EnumerateArray().Where(o => T3Client.Text(o,"id")?.EndsWith("effort",StringComparison.OrdinalIgnoreCase) == true)
+                    .Select(o => T3Client.Text(o,"value")).FirstOrDefault() : null };
+    }
+
+    // With no modelSelection this T3 tool is read-only. thread_read omits model options.
+    internal async Task<JsonObject?> ReadModelSelection(Connection connection, string thread, CancellationToken ct)
+    {
+        if (!(connection.Settings["tools"] as JsonArray ?? []).Any(t => t?.GetValue<string>() == "t3_thread_configure")) return null;
+        try
+        {
+            var reply = await t3.Call(await Session(connection, ct),"t3_thread_configure",new JsonObject { ["threadId"] = thread },ct);
+            return T3Client.Text(reply,"threadId") == thread && reply.TryGetProperty("modelSelection",out var selected)
+                && selected.ValueKind == JsonValueKind.Object ? JsonNode.Parse(selected.GetRawText())?.AsObject() : null;
+        }
+        catch (RuntimeCallFailed) { return null; }
     }
 
     // Whether a session holds a request for a person now (a question, an approval), as its newest read or Needs you says:
@@ -1467,9 +1684,13 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
 
     // Sets a session's model for its next turn (t3_thread_configure). False when T3's server does not list the tool; its
     // refusal reads as it is. Permission modes stay as they are.
-    public async Task<bool> ConfigureFor(Connection connection, string thread, JsonObject selection, CancellationToken ct)
+    public Task<bool> ConfigureFor(Connection connection, string thread, JsonObject selection, CancellationToken ct) =>
+        ConfigureFor(connection,thread,selection,ct,null);
+
+    internal async Task<bool> ConfigureFor(Connection connection, string thread, JsonObject selection, CancellationToken ct, ModelRetry? probe, bool ownerConfiguration = false)
     {
         if (!(connection.Settings["tools"] as JsonArray ?? []).Any(t => t?.GetValue<string>() == "t3_thread_configure")) return false;
+        await CheckRoleTarget(connection, thread, ct, selection, probe, ownerConfiguration);
         try
         {
             await t3.Call(await Session(connection, ct), "t3_thread_configure", new JsonObject { ["threadId"] = thread, ["modelSelection"] = selection.DeepClone() }, ct);
@@ -1656,11 +1877,17 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
     static string[] Collections(JsonObject settings) =>
         [.. (settings["projects"] as JsonObject ?? []).Select(p => p.Value?["collection"]?.GetValue<string>()).OfType<string>().Distinct().Take(20)];
 
-    // A link that opens the session in T3's web app: its address, the environment and the thread.
-    public static string? DeepLink(Connection c, string thread) =>
+    // Where every link to one of this environment's sessions starts: T3's web app address, /threads/, the environment and
+    // a slash; null without an environment or an https app address. Connections lists it (runtime.linkPrefix), and the
+    // Android launcher opens outside itself only a link that is this and one thread after it.
+    public static string? LinkPrefix(Connection c) =>
         c.Account is { } env && (c.Settings["app"]?.GetValue<string>() ?? DefaultApp) is { } app
             && Uri.TryCreate(app, UriKind.Absolute, out var a) && a.Scheme == Uri.UriSchemeHttps
-            ? $"{app.TrimEnd('/')}/threads/{Uri.EscapeDataString(env)}/{Uri.EscapeDataString(thread)}" : null;
+            ? $"{app.TrimEnd('/')}/threads/{Uri.EscapeDataString(env)}/" : null;
+
+    // A link that opens the session in T3's web app: its address, the environment and the thread.
+    public static string? DeepLink(Connection c, string thread) =>
+        LinkPrefix(c) is { } prefix ? prefix + Uri.EscapeDataString(thread) : null;
 
     static string? Receipt(AgentAction a, string name) => a.Receipt?[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
@@ -1734,6 +1961,9 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
         return await CalledHandoff((arguments, token) => t3.Call(session, "t3_thread_read", arguments, token), thread, decisionId, choice, ct);
     }
 
+    // What the check says when T3 shows the responsible thread with no active run to read (an idle orchestrator, often).
+    internal const string NoActiveRun = "T3 could not verify an active run for the responsible thread.";
+
     // The check itself, over any reader of t3_thread_read's answer (the engine's T3 session, or the test stand-in's).
     internal static async Task<bool> CalledHandoff(Func<JsonObject, CancellationToken, Task<JsonElement>> reader, string thread, Guid decisionId,
         JsonObject choice, CancellationToken ct)
@@ -1748,7 +1978,7 @@ public sealed partial class T3Runtime(ConnectorStore store, AgentStore agents, C
         if (!read.TryGetProperty("thread", out var source) || T3Client.Text(source, "threadId") != thread ||
             T3Client.Text(source, "activeRunId") is not { Length: > 0 } run ||
             !read.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
-            throw new ConnectorRefused("T3 could not verify an active run for the responsible thread.");
+            throw new ConnectorRefused(NoActiveRun);
         foreach (var item in items.EnumerateArray())
         {
             if (T3Client.Text(item, "type") != "dynamic_tool" || T3Client.Text(item, "visibility") != "local" ||

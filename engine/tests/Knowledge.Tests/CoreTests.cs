@@ -389,7 +389,7 @@ public sealed class MigrationTests
     [Fact] public void Migrations_keep_their_recorded_names_and_order()
     {
         var names = Database.Migrations().Select(m => m.Version).ToArray();
-        Assert.Equal(119, names.Length);
+        Assert.Equal(151, names.Length);
         Assert.Equal("Knowledge.Migrations.098_accepted_work.sql", names[97]);
         Assert.Equal("Knowledge.Migrations.099_dashboard_test_fixtures.sql", names[98]);
         Assert.Equal("Knowledge.Migrations.100_collection_reader.sql", names[99]);
@@ -412,6 +412,38 @@ public sealed class MigrationTests
         Assert.Equal("Knowledge.Migrations.117_agent_filed.sql", names[116]);
         Assert.Equal("Knowledge.Migrations.118_agent_archive.sql", names[117]);
         Assert.Equal("Knowledge.Migrations.119_filed_together.sql", names[118]);
+        Assert.Equal("Knowledge.Migrations.120_page_limit.sql", names[119]);
+        Assert.Equal("Knowledge.Migrations.121_waiting_behind.sql", names[120]);
+        Assert.Equal("Knowledge.Migrations.122_dashboard_sharing.sql", names[121]);
+        Assert.Equal("Knowledge.Migrations.123_settled_lead.sql", names[122]);
+        Assert.Equal("Knowledge.Migrations.124_dashboard_snapshots.sql", names[123]);
+        Assert.Equal("Knowledge.Migrations.125_guest_changes.sql", names[124]);
+        Assert.Equal("Knowledge.Migrations.126_family_sign_in.sql", names[125]);
+        Assert.Equal("Knowledge.Migrations.127_family_levels.sql", names[126]);
+        Assert.Equal("Knowledge.Migrations.128_worker_pin.sql", names[127]);
+        Assert.Equal("Knowledge.Migrations.129_usage_limit_recovery.sql", names[128]);
+        Assert.Equal("Knowledge.Migrations.130_grill_charter.sql", names[129]);
+        Assert.Equal("Knowledge.Migrations.131_dispatch_work_binding.sql", names[130]);
+        Assert.Equal("Knowledge.Migrations.132_protected_charter.sql", names[131]);
+        Assert.Equal("Knowledge.Migrations.133_charter_reader_suggests.sql", names[132]);
+        Assert.Equal("Knowledge.Migrations.134_goal_good_to_go.sql", names[133]);
+        Assert.Equal("Knowledge.Migrations.135_goal_checker.sql", names[134]);
+        Assert.Equal("Knowledge.Migrations.136_grill_ideas.sql", names[135]);
+        Assert.Equal("Knowledge.Migrations.137_goal_learn.sql", names[136]);
+        Assert.Equal("Knowledge.Migrations.138_claim_recovery.sql", names[137]);
+        Assert.Equal("Knowledge.Migrations.139_locked_vault.sql", names[138]);
+        Assert.Equal("Knowledge.Migrations.140_collection_privacy.sql", names[139]);
+        Assert.Equal("Knowledge.Migrations.141_role_account_routing.sql", names[140]);
+        Assert.Equal("Knowledge.Migrations.142_dispatch_supervision.sql", names[141]);
+        Assert.Equal("Knowledge.Migrations.143_archive_finished_leads.sql", names[142]);
+        Assert.Equal("Knowledge.Migrations.144_archive_gone_tickets.sql", names[143]);
+        Assert.Equal("Knowledge.Migrations.145_standing_rules.sql", names[144]);
+        Assert.Equal("Knowledge.Migrations.146_team_records.sql", names[145]);
+        Assert.Equal("Knowledge.Migrations.147_star_record.sql", names[146]);
+        Assert.Equal("Knowledge.Migrations.148_supervision_retired.sql", names[147]);
+        Assert.Equal("Knowledge.Migrations.149_public_release_calls.sql", names[148]);
+        Assert.Equal("Knowledge.Migrations.150_team_record_unlink.sql", names[149]);
+        Assert.Equal("Knowledge.Migrations.151_verified_call_revision.sql", names[^1]);
         Assert.Equal("Knowledge.Migrations.077_oauth.sql", names[76]);
         Assert.Equal("Knowledge.Migrations.078_capsule_clients.sql", names[77]);
         Assert.Equal("Knowledge.Migrations.079_work.sql", names[78]);

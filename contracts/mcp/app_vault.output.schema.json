@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/app_vault.output.schema.json",
+  "title": "app_vault structuredContent",
+  "description": "Locked things (docs/security.md, Locked things), listed and accepted only while app.viewers is on or required, and answered only to a person's own signed-in session with memory scopes on (403 for every other login). Only ciphertext and wrapped keys, base64: never a title, a word of what is locked, a passphrase, a plain key, the recovery kit or a one-time code. status (and setup, passphrase, recover_finish): the person's vault settings or null, the household's recovery public key or null, mayMakeKit, mayRecover, waiting and the count of locked items. list: kind, size and dates of each. get: one with its ciphertext. lockable: for each note asked about, whether it could be locked now and why not. lock_note and lock_file: the item (lock_file also how many archived originals went). remove: {id, kind, removed}. recover_people, recover_start, recover_issue (a Family admin's), recover_take. {ok: false, code, reason} for a step refused in words fit to show. See contracts/README.md section 2.2.",
+  "type": "object",
+  "required": ["ok"],
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "required": ["ok", "code", "reason"],
+      "properties": {
+        "ok": { "const": false },
+        "code": { "enum": ["invalid", "unknown", "conflict", "exists"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 400 }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "person", "vault", "recovery", "mayMakeKit", "mayRecover", "waiting", "items"],
+      "properties": {
+        "ok": { "const": true },
+        "person": { "$ref": "#/$defs/person" },
+        "vault": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["iterations", "salt", "wrapped", "recoveryKey", "revision", "since", "changed"],
+              "properties": {
+                "iterations": { "$ref": "#/$defs/iterations" },
+                "salt": { "type": "string", "pattern": "^[A-Za-z0-9+/]{22}==$" },
+                "wrapped": { "type": "string", "pattern": "^[A-Za-z0-9+/]{82}==$" },
+                "recoveryKey": { "type": "string", "format": "uuid" },
+                "revision": { "type": "integer", "minimum": 1 },
+                "since": { "type": "string", "format": "date-time" },
+                "changed": { "type": "string", "format": "date-time" }
+              }
+            }
+          ]
+        },
+        "recovery": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false, "required": ["id", "publicKey", "since"],
+              "properties": {
+                "id": { "type": "string", "format": "uuid" },
+                "publicKey": { "$ref": "#/$defs/publicKey" },
+                "since": { "type": "string", "format": "date-time" }
+              }
+            }
+          ]
+        },
+        "mayMakeKit": { "type": "boolean" },
+        "mayRecover": { "type": "boolean" },
+        "waiting": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "object", "additionalProperties": false, "required": ["expires"], "properties": { "expires": { "type": "string", "format": "date-time" } } }
+          ]
+        },
+        "items": { "type": "integer", "minimum": 0 }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "items"],
+      "properties": { "ok": { "const": true }, "items": { "type": "array", "items": { "$ref": "#/$defs/item" } } }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "item"],
+      "properties": {
+        "ok": { "const": true },
+        "item": {
+          "type": "object", "additionalProperties": false, "required": ["id", "kind", "size", "created", "updated", "locked", "ciphertext"],
+          "properties": {
+            "id": { "type": "string", "format": "uuid" },
+            "kind": { "$ref": "#/$defs/kind" },
+            "size": { "$ref": "#/$defs/size" },
+            "created": { "type": "string", "format": "date-time" },
+            "updated": { "type": "string", "format": "date-time" },
+            "locked": { "type": "string", "format": "date-time" },
+            "ciphertext": { "type": "string", "minLength": 48, "maxLength": 7001432, "pattern": "^[A-Za-z0-9+/]+={0,2}$" }
+          }
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "item"],
+      "properties": { "ok": { "const": true }, "item": { "$ref": "#/$defs/item" }, "originals": { "type": "integer", "minimum": 0 } }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "notes"],
+      "properties": {
+        "ok": { "const": true },
+        "notes": {
+          "type": "array", "minItems": 1, "maxItems": 100,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["id", "lockable", "reason"],
+            "properties": {
+              "id": { "type": "string", "format": "uuid" },
+              "lockable": { "type": "boolean" },
+              "reason": { "oneOf": [{ "type": "null" }, { "type": "string", "minLength": 1, "maxLength": 400 }] }
+            }
+          }
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "id", "kind", "removed"],
+      "properties": { "ok": { "const": true }, "id": { "type": "string", "format": "uuid" }, "kind": { "$ref": "#/$defs/kind" }, "removed": { "const": true } }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "people"],
+      "properties": {
+        "ok": { "const": true },
+        "people": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["person", "since", "waiting"],
+            "properties": {
+              "person": { "$ref": "#/$defs/person" },
+              "since": { "type": "string", "format": "date-time" },
+              "waiting": { "type": ["string", "null"], "format": "date-time" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "person", "recoveryKey", "publicKey", "wrapped"],
+      "properties": {
+        "ok": { "const": true },
+        "person": { "$ref": "#/$defs/person" },
+        "recoveryKey": { "type": "string", "format": "uuid" },
+        "publicKey": { "$ref": "#/$defs/publicKey" },
+        "wrapped": { "type": "string", "pattern": "^[A-Za-z0-9+/]{168}$" }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "person", "expires"],
+      "properties": { "ok": { "const": true }, "person": { "$ref": "#/$defs/person" }, "expires": { "type": "string", "format": "date-time" } }
+    },
+    {
+      "additionalProperties": false,
+      "required": ["ok", "recovery"],
+      "properties": {
+        "ok": { "const": true },
+        "recovery": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false, "required": ["iterations", "package", "expires"],
+              "properties": {
+                "iterations": { "$ref": "#/$defs/iterations" },
+                "package": { "type": "string", "pattern": "^[A-Za-z0-9+/]{103}=$" },
+                "expires": { "type": "string", "format": "date-time" }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "person": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+    "kind": { "enum": ["note", "file"] },
+    "size": { "type": "integer", "minimum": 34, "maximum": 5251072 },
+    "iterations": { "type": "integer", "minimum": 600000, "maximum": 10000000 },
+    "publicKey": {
+      "type": "object", "additionalProperties": false, "required": ["kty", "crv", "x", "y"],
+      "properties": {
+        "kty": { "const": "EC" }, "crv": { "const": "P-256" },
+        "x": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }, "y": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+      }
+    },
+    "item": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind", "size", "created", "updated", "locked"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "size": { "$ref": "#/$defs/size" },
+        "created": { "type": "string", "format": "date-time" },
+        "updated": { "type": "string", "format": "date-time" },
+        "locked": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

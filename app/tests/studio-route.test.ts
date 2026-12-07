@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
 import { withEngine, rpc, called } from "./engine";
 import { handleScreens } from "../server/screens";
+import { studioSession } from "../src/studioProtocol";
 const folders: string[] = [];
 afterEach(() => {
   for (const folder of folders.splice(0))
@@ -28,6 +29,67 @@ it("preserves forbidden responses so the browser purges revoked draft data", asy
       )
     ).status,
   ).toBe(403);
+});
+it("carries a candidate and a preview of 2,000,000 characters each, however heavily the engine writes them, and not one more", async () => {
+  folders.push(withEngine({ tools: ["app_studio"] }));
+  const page = (length: number, fill: string) =>
+    "<p>DEMO</p><!--" + fill.repeat(length).slice(0, length - 18) + "-->";
+  const draft = (html: string) => ({
+    html,
+    title: "DEMO",
+    feeds: [],
+    writes: [],
+    stars: [],
+  });
+  const session = (html: string) => ({
+    id,
+    screen,
+    dashboard: null,
+    revision: 1,
+    valid_revision: 1,
+    status: "active",
+    events: [],
+    feedback: [],
+    controls: [],
+    preview_controls: [],
+    candidate: draft(html),
+    preview: draft(html),
+  });
+  for (const fill of ["<>&'", String.fromCharCode(1)]) {
+    const html = page(2_000_000, fill);
+    const answer = JSON.stringify({
+      jsonrpc: "2.0",
+      id: "rhythm-app",
+      result: { structuredContent: { value: session(html) } },
+    }).replace(
+      /[<>&']/g,
+      (c) => "\\u00" + c.charCodeAt(0).toString(16).toUpperCase(),
+    );
+    // Two pages at about six bytes a character: over the old cap of 6,400,000.
+    expect(new TextEncoder().encode(answer).length).toBeGreaterThan(23_999_000);
+    const fetcher = vi.fn(
+      async () =>
+        new Response(answer, {
+          headers: { "content-type": "application/json" },
+        }),
+    );
+    const response = await handleScreens(
+      request({ op: "read", screen, sessionId: id }),
+      fetcher,
+    );
+    expect(response.status).toBe(200);
+    const { value } = await response.json();
+    expect(studioSession(value)).toEqual(session(html));
+  }
+  expect(() => studioSession(session(page(2_000_001, "<>&'")))).toThrow(
+    "Invalid Studio state",
+  );
+  expect(() =>
+    studioSession({
+      ...session("<p>DEMO</p>"),
+      preview: draft(page(2_000_001, "x")),
+    }),
+  ).toThrow("Invalid Studio state");
 });
 it("uses the existing screen facade and authenticated Studio tool", async () => {
   folders.push(withEngine({ tools: ["app_studio"] }));

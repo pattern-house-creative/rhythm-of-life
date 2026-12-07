@@ -346,9 +346,11 @@ public sealed partial class DispatchTests
     async Task<(Pool Pool, ModelOffer Offer, DateTimeOffset? At)> Kept() => await new ModelStore(fixture.Source).KeptPool(await Conn(), default);
 
     // A dispatching install with the pool above saved through the operator's command, checked against what T3 lists.
-    async Task<(Connection C, Guid Board)> Pooled(Stack s, FakeT3 t3, string pool = OwnerPool, string mode = DispatchSettings.On)
+    async Task<(Connection C, Guid Board)> Pooled(Stack s, FakeT3 t3, string pool = OwnerPool, string mode = DispatchSettings.On,
+        bool alignOrchestrator = true)
     {
-        var (c, board) = await Dispatching(s, t3, mode: mode);
+        if (alignOrchestrator && pool == OwnerPool) t3.Threads[FakeT3.Manual].Model = "model-three";
+        var (c, board) = await Dispatching(s, t3, mode: mode, defaultAccounts:false);
         await s.Runtime.ObserveAll(default);
         var (code, text) = await Command(pool, "pool", "set");
         Assert.True(code == 0, text);
@@ -367,14 +369,22 @@ public sealed partial class DispatchTests
 
     // An approved ticket handed to its lead, whose worker (a child it delegated, on the target the arrival named and a
     // branch of its own) claims it: Active, in that branch's lane, followed from the lane.
-    async Task<(Guid Item, Guid Grant, string Lead, string Worker)> Working(Stack s, FakeT3 t3, Guid board, string words)
+    async Task<(Guid Item, Guid Grant, string Lead, string Worker)> Working(Stack s, FakeT3 t3, Guid board, string words, string? launchTarget = null)
     {
         var item = await Work(s, words);
         var grant = await Receipt(s, board, $"dispatch/1 {Demo} +{item}");
         await Appoint(s, Demo);
         await s.Dispatch.Tick(default);
         var lead = (await LeadThread(item))!;
-        var target = await WorkerTarget(s, item);
+        var connection = (await s.Host.Store.Connection(await Conn(), default))!;
+        var approval = (await s.Store.ApprovalsOf([item], default))[item];
+        var target = (await s.Dispatch.Lines(connection, [approval], null, default)).Single().Target!;
+        if (launchTarget is not null)
+        {
+            var pool = (await Kept()).Pool;
+            var fallback = pool.Targets.Single(t => t.Name == launchTarget);
+            target = target with { Name = fallback.Name, Instance = fallback.Instance, Model = fallback.Model };
+        }
         var branch = $"t3/demo-{item:N}"[..20];
         var worker = Delegate(t3, lead, branch, target.Instance, target.Model);
         await s.Runtime.ObserveAll(default);
@@ -657,7 +667,7 @@ public sealed partial class DispatchTests
         await Pass(s);
         Finish(t3, worker);
         // Switched in T3 itself to the reserve: recorded as the owner's choice; nothing moves it back while alpha is out.
-        t3.Threads[worker].Provider = "acct-c"; t3.Threads[worker].Updated = DateTimeOffset.UtcNow;
+        t3.Threads[worker].Provider = "acct-c"; t3.Threads[worker].Model = "model-one"; t3.Threads[worker].Updated = DateTimeOffset.UtcNow;
         await Pass(s);
         Assert.Contains(await MovesOf(worker), m => m.Why == "outside" && m.ToInstance == "acct-c");
         Assert.All((await MovesOf(worker)).Where(m => m.Why == "limit"), m => Assert.NotNull(m.ReturnedAt));
@@ -689,7 +699,7 @@ public sealed partial class DispatchTests
         await Clean();
         var t3 = new FakeT3();
         var s = await Start(t3);
-        var (c, _) = await Pooled(s, t3);
+        var (c, _) = await Pooled(s, t3, alignOrchestrator: false);
         var orchestrator = FakeT3.Manual;
         Finish(t3, orchestrator);
         await s.Runtime.ObserveAll(default);
@@ -907,13 +917,23 @@ public sealed partial class DispatchTests
         Assert.Equal(("acct-b", "model-two"), (t3.Threads[worker].Provider, t3.Threads[worker].Model));
     }
 
+    // Observation before 141 saved the auto-built targets with auto=true.
+    async Task UpgradeBuiltPool(Stack s, Connection c)
+    {
+        var (_,offer) = await new ModelStore(fixture.Source).Pool(s.Runtime,c,default);
+        var snapshot = new JsonObject { ["targets"] = new JsonArray([.. ModelPool.Auto(offer,[]).Select(t => (JsonNode)t.Json(auto:true))]) };
+        await MemoryRows.Run(fixture.Source,"UPDATE dispatch_settings SET model_pool=dispatch_migrate_pool_document(@old::jsonb) WHERE connection_id=@c",
+            ("c",c.Id),("old",snapshot.ToJsonString()));
+    }
+
     // Right after the upgrade: no pool saved and dispatch paused. The orchestrator stays on the model it has.
     [PostgresFact] public async Task A_paused_install_with_no_pool_moves_no_orchestrator()
     {
         await Clean();
         var t3 = new FakeT3();
         var s = await Start(t3);
-        await Dispatching(s, t3, mode: DispatchSettings.Paused);
+        var (connection,_) = await Dispatching(s, t3, mode: DispatchSettings.Paused,defaultAccounts:false);
+        await UpgradeBuiltPool(s,connection);
         Finish(t3, FakeT3.Manual);
         t3.Threads[FakeT3.Manual].Provider = "acct-b"; t3.Threads[FakeT3.Manual].Model = "model-two";
         await Pass(s);
@@ -931,7 +951,8 @@ public sealed partial class DispatchTests
         await Clean();
         var t3 = new FakeT3();
         var s = await Start(t3);
-        var (c, board) = await Dispatching(s, t3);
+        var (c, board) = await Dispatching(s, t3,defaultAccounts:false);
+        await UpgradeBuiltPool(s,c);
         var (_, _, lead, worker) = await Working(s, t3, board, "unpooled work");
         Assert.True((await Kept()).Pool.Auto);
         Finish(t3, FakeT3.Manual);
@@ -991,6 +1012,7 @@ public sealed partial class DispatchTests
         await Pass(s);
         Assert.Equal(("acct-b", "model-two"), (t3.Threads[worker].Provider, t3.Threads[worker].Model));
         Assert.DoesNotContain(await MovesOf(worker), m => m.Why == "learned");
+        await Assert.ThrowsAsync<ConnectorRefused>(() => s.Runtime.CheckRoleTarget(c, worker, default));
     }
 
     // A target whose limit was a guess is not proven to have usage when the guess runs out: idle threads are not moved back
@@ -1127,7 +1149,7 @@ public sealed partial class DispatchTests
         await Clean();
         var t3 = new FakeT3();
         var s = await Start(t3);
-        var (c, _) = await Dispatching(s, t3, mode: DispatchSettings.Paused);
+        var (c, _) = await Dispatching(s, t3, mode: DispatchSettings.Paused, defaultAccounts: false);
         await s.Runtime.ObserveAll(default);
         // No pool saved: one target per instance T3 lists, printed ready to edit.
         var (code, auto) = await Command("", "pool", "auto");
@@ -1150,6 +1172,7 @@ public sealed partial class DispatchTests
         Assert.Contains("No usage limit is live", (await Command("", "limits")).Text);
         Assert.Contains("Name a target", (await Command("", "limit", "gamma", "--until", "2030-01-01T00:00Z")).Text);
         // The orchestrator's pin and a project's lead pin.
+        await Work(s, "prepare the project for a lead pin", state: "backlog");
         Assert.Contains("Orchestrator's pin: beta@high.", (await Command("", "pool", "orchestrator", "beta@high")).Text);
         Assert.Contains("names no target or family", (await Command("", "pool", "orchestrator", "gamma")).Text);
         Assert.Equal(0, (await Command("", "rules", Demo, "--lead", "model-require:driverb")).Code);
@@ -1161,12 +1184,15 @@ public sealed partial class DispatchTests
         // The old commands are gone.
         Assert.DoesNotContain("handoff <thread>", DispatchCommand.Usage);
         Assert.Equal(2, (await Command("", "resumes")).Code);
-        // Another T3 keeps settings of its own, with no pool saved; with two, a command names the one it means.
+        // A newly configured T3 has its own empty Default pool. Commands disambiguate the two connections.
         var other = Guid.NewGuid();
         await MemoryRows.Run(fixture.Source, "INSERT INTO connector_connections(id,connector,origin,subject_id,label,managed_by,mode,account) VALUES(@c,'t3','runtime','household','DEMO T3 two','rhythm','operate','env-demo-two')", ("c", other));
         Assert.Equal(0, (await Command("", "configure", "--connection", other.ToString("D"))).Code);
-        Assert.Null(await MemoryRows.Scalar(fixture.Source, "SELECT model_pool FROM dispatch_settings WHERE connection_id=@c", ("c", other)));
-        Assert.NotNull(await MemoryRows.Scalar(fixture.Source, "SELECT model_pool FROM dispatch_settings WHERE connection_id=@c", ("c", c.Id)));
+        var store = new ModelStore(fixture.Source);
+        var fresh = await store.Column(other, default);
+        Assert.Equal("Default", (string?)fresh?["routing"]?["defaultPool"]);
+        Assert.Empty(fresh!["routing"]!["pools"]!["Default"]!.AsArray());
+        Assert.Equal(["alpha", "beta", "spare", "lite"], (await store.KeptPool(c.Id, default)).Pool.Targets.Select(t => t.Name));
         Assert.Contains("More than one T3 dispatches", (await Command("", "pool")).Text);
         Assert.Contains("orchestrator pin beta@high", (await Command("", "status")).Text);
         Assert.Contains("Model pool: saved", (await Command("", "pool", "--connection", c.Id.ToString("D"))).Text);

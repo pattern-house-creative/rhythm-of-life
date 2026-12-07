@@ -7,4 +7,9 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+    <!-- An open page (ReaderActivity) comes out of a card on Home or out of Recents, which stay in sight until its first
+         frame: Android puts no window of its own in between. Where it would anyway: values-v31. -->
+    <style name="PageReader" parent="DashboardReader">
+        <item name="android:windowDisablePreview">true</item>
+    </style>
 </resources>

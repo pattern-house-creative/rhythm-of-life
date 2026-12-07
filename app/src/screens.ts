@@ -992,6 +992,17 @@ export function watchSettings(changed: () => void) {
   window.addEventListener("storage", listener);
   return () => window.removeEventListener("storage", listener);
 }
+// Forgets what this browser keeps of one person's Home: its layout, tiles, Home and Home grid
+// (signIn.ts, when someone else signs in here or the person signs out). A cleared browser takes the
+// engine's, which are the new login's own. The screen's id and name stay: they are the device's.
+export function forgetPersonSettings() {
+  for (const key of [layoutKey, tilesKey, homeKey, gridKey])
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Storage this browser doesn't let the page change holds nothing to forget.
+    }
+}
 // Whether this browser keeps its own copy of the settings; a cleared one takes the engine's.
 export function settingsStored() {
   try {

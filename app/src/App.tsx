@@ -22,6 +22,7 @@ import { When } from "./When";
 import { createApiSession } from "./apiClient";
 import { reloadFromNetwork } from "./appUpdates";
 import { catalogProvider, instance } from "./instance";
+import { askCard, opensCards } from "./launcherCards";
 import { launcherTarget } from "./launcherNavigation";
 import { useHealthRefresh } from "./useHealthRefresh";
 import { useKnowledge } from "./useKnowledge";
@@ -68,12 +69,17 @@ import {
 } from "./screens";
 import type { FullView, Home, Layout, Showing, Tile, Tiles } from "./screens";
 import { LiveScreen } from "./LiveScreen";
+import { ShareNotes } from "./ShareNotes";
+import { MoveNotes } from "./MoveNotes";
+import { focusShare } from "./sharingStore";
 import { FullScreen } from "./FullScreen";
 import { Studio } from "./Studio";
 import type { ScreenActions, ScreenView } from "./LiveScreen";
 import type { DemoState } from "./model";
 import { FeatureBoundary } from "./FeatureBoundary";
 import { RhythmMark } from "./RhythmMark";
+import { SignedIn } from "./SignIn";
+import { askSignIn } from "./signInState";
 import { ResurfaceCard } from "./ResurfaceCard";
 import { EarlierInsights, InsightCard } from "./InsightCard";
 import { useInsights } from "./useInsights";
@@ -97,7 +103,11 @@ import { nativeParts } from "./parts/nativeParts";
 import { garminOn, glucoseOn, insightsShown } from "./parts/partData";
 import { RecoveryPart } from "./parts/RecoveryPart";
 import { TrainingPart } from "./parts/TrainingPart";
-import { rememberScroll, screenAtEntry, outOf, placeHash, placeLayers, placesAtAddress, placeOf } from "./places";
+import { dashboardsAt, isOpenPlace, openedAt, rememberScroll, screenAtEntry, outOf, panesOf, placeHash, placeLayers, placesAtAddress, placeOf } from "./places";
+import { afterClosing, alongBar, boardsOf, closePlace, isBoard, keptOpen, maxOpen, nothingOpen, openPlace, phoneRule, markUsed } from "./openPlaces";
+import type { OpenPlaces } from "./openPlaces";
+import { PhoneBar } from "./PhoneBar";
+import { maxPanes, replacePane } from "./panes";
 import type { Place, Section } from "./places";
 import { fetchedAhead } from "./fetchedAhead";
 
@@ -115,6 +125,10 @@ const Settings = lazy(() =>
 const DashboardBrowser = lazy(() =>
   import("./DashboardBrowser").then((m) => ({ default: m.DashboardBrowser })),
 );
+const MemoriesPlace = lazy(() => import("./MemoriesPlace"));
+const PhoneDashboards = lazy(() =>
+  import("./DashboardBrowser").then((m) => ({ default: m.PhoneDashboards })),
+);
 const DashboardCard = lazy(() => import("./DashboardCard"));
 import "./App.css";
 import "./Settings.css";
@@ -130,6 +144,7 @@ export type View =
 // With no input for this long, an open view eases back to the ambient sky.
 export const idleReturnMs = 120_000;
 const noStars: readonly string[] = [];
+const noPlaces: string[] = [];
 // How the tiles sit around the sky: one in each corner, the main slot as a
 // full-height column on the left, or all four in a band along the bottom
 // (screens.ts keeps it, and where each tile sits, for this screen).
@@ -211,6 +226,8 @@ function HomeArranging({
     />
   );
 }
+const dashboardCard = (id: string) => askCard("dashboard", id);
+
 export default function App({ launcher = false, entry }: {
   launcher?: boolean;
   entry?: ReturnType<typeof launcherTarget>;
@@ -222,13 +239,60 @@ export default function App({ launcher = false, entry }: {
   const [launcherError, setLauncherError] = useState(false);
   const [launcherRetry, setLauncherRetry] = useState(0);
   const ambientScroll = useRef(0);
+  // The room the phone's bar takes (index.css --phone-bar): the web app's alone, since the launcher draws its own bar
+  // outside the page.
+  useLayoutEffect(() => {
+    if (launcher) return;
+    const root = document.documentElement;
+    root.setAttribute("data-phone-bar", "");
+    return () => root.removeAttribute("data-phone-bar");
+  }, [launcher]);
   const [restored] = useState(() => launcher || launcherEntry ? null : screenAtEntry());
-  const [view, setView] = useState<View>(restored?.view ?? "ambient"),
+  // A phone has one place per thing (docs/dev/screens.md, "One place per thing on a phone"): the dashboards open in
+  // Dashboards, Memories and the sky, each kept as it was left while another shows, with the bar to move between them
+  // (PhoneBar.tsx). The launcher's reader is one page at a time, with a bar of its own outside it.
+  const small = useMedia(phoneRule);
+  const phone = small && !launcher;
+  // In the launcher another dashboard, or a star a dashboard leads to, opens in a card of its own and this page stays.
+  const ownCards = launcher && opensCards();
+  // Where the address says the person was (places.ts). Memories and the sky are places of their own on a phone alone: a
+  // desktop opens their address in the explorer, which holds both.
+  const [start] = useState(() => {
+    const places = placesAtAddress(phone);
+    const last = places.at(-1);
+    return !phone && (last?.kind === "memories" || last?.kind === "sky")
+      ? { trail: [], explorer: last.kind }
+      : { trail: places, explorer: null };
+  });
+  const [view, setView] = useState<View>(
+      start.explorer ? "explore" : (restored?.view ?? "ambient"),
+    ),
     [selected, setSelected] = useState<string | null>(null);
   // Settings or Dashboards, when the person went there (places.ts): from the address the app opened at, so a reload or
   // a tab the browser discarded opens the same place.
-  const [routeTrail, setRouteTrail] = useState(placesAtAddress);
+  const [routeTrail, setRouteTrail] = useState<Place[]>(start.trail);
   const place = routeTrail.at(-1) ?? null;
+  // The pane last used in Dashboards ("Dashboards side by side"); on a phone, the dashboard shown there.
+  const [paneUsed, setPaneUsed] = useState<string | null>(() => restored?.pane ?? null);
+  // What is open on a phone (openPlaces.ts), from the address and what its history entry kept: opaque ids alone.
+  const [opened, setOpened] = useState<OpenPlaces>(() =>
+    phone
+      ? openedAt({ order: keptOpen(history.state?.rhythmOpen) ?? [], used: [] }, start.trail)
+      : nothingOpen,
+  );
+  // The bar's list unfolded, over the entries it unfolded on: their addresses stay as they were until it folds, whatever
+  // is closed from it, so folding is one step back.
+  const [listed, setListed] = useState<{ over: string[] | null } | null>(() =>
+    phone && restored?.list ? { over: null } : null,
+  );
+  // Where Memories opens at, for the explorer's "Open in Memories".
+  const [memoriesAt, setMemoriesAt] = useState<{ start: string | null; project: string | null; nonce: number }>(
+    { start: null, project: null, nonce: 0 },
+  );
+  // The place chosen last and how often, so the keyboard goes to its heading; and the dashboards shown again whose page
+  // should take a focus held for it meanwhile.
+  const [chosen, setChosen] = useState<{ id: string; n: number } | null>(null);
+  const [asks, setAsks] = useState<Record<string, number>>({});
   const [state, setState] = useState<DemoState>("ready"),
     [paused, setPaused] = useState(false);
   const {
@@ -243,6 +307,8 @@ export default function App({ launcher = false, entry }: {
       setView("ambient");
       setSelected(null);
       setRouteTrail([]);
+      setOpened(nothingOpen);
+      setListed(null);
       setFull(null);
       setCardPanel(null);
       setReader(null);
@@ -257,6 +323,7 @@ export default function App({ launcher = false, entry }: {
       explorerState.current = { selected: null, reader: null, query: "" };
       setState(failed ? "error" : "ready");
     }, []),
+    launcher,
   );
   const [online, setOnline] = useState(navigator.onLine);
   const hasData = !!rawData;
@@ -281,11 +348,11 @@ export default function App({ launcher = false, entry }: {
     [keptDashboard, setKeptDashboard] = useState<string | null>(null);
   // The stars a dashboard's focused map lit in the explorer (its Explore), kept until Home too.
   const [keptLit, setKeptLit] = useState<readonly string[]>(noStars);
-  const knowledge = useKnowledge(session, keptStar, keptLit);
-  const insights = useInsights(session);
+  const knowledge = useKnowledge(session, keptStar, keptLit, launcher);
+  const insights = useInsights(session, launcher);
   // Saved dashboards join the sky as stars of their own, linked to every star
   // they read.
-  const dashboards = useDashboards(session);
+  const dashboards = useDashboards(session, launcher);
   const skyPage = useMemo(
     () =>
       withDashboards(knowledge.page, dashboards.list, graphDemo, keptDashboard),
@@ -315,8 +382,10 @@ export default function App({ launcher = false, entry }: {
     star?: string;
     reader?: string;
     search?: string;
+    typing?: boolean;
     trail?: Trail;
-  } | null>(null);
+    memories?: true;
+  } | null>(start.explorer === "memories" ? { nonce: 0, memories: true } : null);
   const requests = useRef(0);
   const explorerState = useRef<{
     selected: string | null;
@@ -459,18 +528,23 @@ export default function App({ launcher = false, entry }: {
   // entry the app pushed carries, the lowest first.
   const pushed = useRef<string[]>([]);
   // The sky and tiles, with nothing open.
-  const toSky = useCallback(() => {
-    setView("ambient");
+  const clearSky = useCallback(() => {
     setSelected(null);
     setTrail(null);
     setRequest(null);
-    setHeld(false);
     setKeptStar(null);
     setKeptDashboard(null);
     setKeptLit(noStars);
+  }, []);
+  const toSky = useCallback(() => {
+    setView("ambient");
+    setHeld(false);
     setFull(null);
     setRouteTrail([]);
-  }, []);
+    setListed(null);
+    // A phone keeps the sky open as it was left, until the person closes it.
+    if (!phone) clearSky();
+  }, [phone, clearSky]);
   // A Home dashboard that was deleted gives way to the default Home (and the
   // screen says so): only the engine's whole list can tell, so a failed read,
   // or one at the most it lists, leaves it shown. One not read yet is shown,
@@ -524,7 +598,14 @@ export default function App({ launcher = false, entry }: {
   );
   // A dashboard full screen over what is open; over the Home dashboard, it
   // keeps that to go back to (the Home's own is already shown).
-  const fullScreen = (id: string) =>
+  const fullScreen = (id: string) => {
+    if (ownCards) return askCard("dashboard", id);
+    if (phone) {
+      // One of the open ones, filling the screen: leaving it shows it among them again.
+      if (at !== id) showPlace(id);
+      if (id !== homeShown) setFull({ id, home: false });
+      return;
+    }
     setFull((f) =>
       f?.home && f.id === id
         ? f
@@ -534,29 +615,172 @@ export default function App({ launcher = false, entry }: {
             ...(f?.home || f?.overHome ? { overHome: true } : {}),
           },
     );
+  };
+  // Along a phone's bar: the open ones in order, with this phone's Home dashboard, which is always one of them.
+  const along = useMemo(
+    () => (phone ? alongBar(opened.order, homeShown) : noPlaces),
+    [phone, opened.order, homeShown],
+  );
+  // The dashboards open in Dashboards' panes, left to right, and the pane last used ("Dashboards side by side"): a
+  // screen command acts on it and the screen reports it. A reload brings it back with the address.
+  const named = panesOf(place);
+  // On a phone they are every dashboard open, and one just chosen, which is opened below.
+  const panes = phone && named.length ? [...new Set([...boardsOf(along), ...named])] : named;
+  const usedPane =
+    paneUsed !== null && panes.includes(paneUsed) ? paneUsed : (named[0] ?? null);
+  // Crossing the phone rule (a window made narrow, a folding phone opened) keeps what is shown: a phone's place becomes the
+  // desktop's view of it, and back.
+  const [wasPhone, setWasPhone] = useState(phone);
+  if (wasPhone !== phone) {
+    setWasPhone(phone);
+    setListed(null);
+    if (phone) {
+      const card = view === "dashboard" ? cardPanel?.id : undefined;
+      const trail: Place[] = card
+        ? [{ kind: "dashboards", dashboard: card }]
+        : view === "explore"
+          ? [{ kind: "sky" }]
+          : place && isOpenPlace(place)
+            ? [place]
+            : routeTrail;
+      setRouteTrail(trail);
+      setOpened((open) => openedAt(open, trail));
+      if (card) setPaneUsed(card);
+      if (card || view === "explore") setView("ambient");
+    } else if (place?.kind === "memories" || place?.kind === "sky") {
+      setRouteTrail([]);
+      setRequest(place.kind === "memories" ? { nonce: -1, memories: true } : null);
+      setView("explore");
+    } else if (named.length) {
+      const boards = boardsOf(opened.order);
+      const first = boards.slice(0, maxPanes);
+      setRouteTrail(
+        placeLayers(
+          dashboardsAt(
+            paneUsed === null || first.includes(paneUsed) || !boards.includes(paneUsed)
+              ? first
+              : [...first.slice(0, maxPanes - 1), paneUsed],
+          ),
+        ),
+      );
+    }
+  }
+  // The open place a phone shows, under a panel too: a dashboard, Memories or the sky. Null at Home's own sky, in Settings
+  // and on the list of dashboards. Shown, it is open and the one used last.
+  const at: string | null = !phone
+    ? null
+    : (full?.id ?? (place?.kind === "memories" || place?.kind === "sky" ? place.kind : usedPane));
+  if (at !== null && (opened.used.at(-1) !== at || !along.includes(at)))
+    setOpened(at === homeShown ? markUsed(opened, at) : openPlace(opened, at, homeShown));
+  // Those shown this visit are drawn, in sight or not; one only named by the address waits until it is shown.
+  const drawn = useMemo(
+    () => along.filter((id) => opened.used.includes(id)),
+    [along, opened.used],
+  );
   const returnFocus = useRef<HTMLElement | null>(null);
   const leave = () => {
     ambientScroll.current = window.scrollY;
     returnFocus.current = document.activeElement as HTMLElement | null;
   };
+  // On a phone every way to a dashboard, Memories or the sky ends here: a Home card, the bar, its list, a mark on a page,
+  // the sky, a command. It is shown where it is open, else opened after the others. Moved to along the bar it leaves the
+  // keyboard there and stays full screen; chosen, the keyboard goes to its heading.
+  const showPlace = (id: string, how: "along" | "chosen" = "chosen") => {
+    if (view === "ambient" && !place) leave();
+    setView("ambient");
+    setPanelFrom(null);
+    setListed(null);
+    if (id === homeShown) {
+      setRouteTrail([]);
+      setFull({ id, home: true });
+    } else if (isBoard(id)) {
+      setPaneUsed(id);
+      setRouteTrail([{ kind: "dashboards", dashboard: id }]);
+      setFull(how === "along" && full !== null && !full.home ? { id, home: false } : null);
+    } else {
+      setRouteTrail([{ kind: id as "memories" | "sky" }]);
+      setFull(null);
+    }
+    if (isBoard(id)) setAsks((was) => ({ ...was, [id]: (was[id] ?? 0) + 1 }));
+    if (how === "chosen") setChosen((was) => ({ id, n: (was?.n ?? 0) + 1 }));
+  };
+  // One that was open already has nothing that opens, so its heading is given the keyboard here; one drawn for the first
+  // time takes it itself.
+  useEffect(() => {
+    if (chosen)
+      document
+        .querySelector<HTMLElement>(`[data-open-place="${chosen.id}"] :is(h1, h2)[tabindex="-1"]`)
+        ?.focus({ preventScroll: true });
+  }, [chosen]);
+  // Closing one from the list: what shows next is the one after it, else the one before it, else Home.
+  const closeOpen = (id: string) => {
+    if (id === at) {
+      const then = afterClosing(along, id);
+      if (then === null) close();
+      else {
+        showPlace(then, "along");
+        setListed(listed);
+      }
+    }
+    setOpened((open) => closePlace(open, id));
+    if (id === "sky") clearSky();
+  };
+  // A dashboard deleted since is no longer open, once the engine's whole list says so; the one in sight says it itself.
+  const [pruned, setPruned] = useState(dashboards.list);
+  if (phone && dashboards.complete && pruned !== dashboards.list) {
+    setPruned(dashboards.list);
+    const gone = boardsOf(opened.order).filter(
+      (id) => id !== at && !dashboards.list.some((d) => d.id === id),
+    );
+    if (gone.length) setOpened(gone.reduce(closePlace, opened));
+  }
+  // Whether Memories is offered in the bar's list: only while the engine serves it, as in the explorer.
+  const [memoriesServed, setMemoriesServed] = useState(false);
+  const memoryClient = session?.memories;
+  useEffect(() => {
+    if (!phone || !memoryClient) return;
+    const controller = new AbortController();
+    memoryClient.available(controller.signal).then(
+      (on) => !controller.signal.aborted && setMemoriesServed(on),
+      () => {},
+    );
+    return () => controller.abort();
+  }, [phone, memoryClient]);
   const layered = view !== "ambient";
   // Anywhere but Home: a view, Settings or Dashboards.
   const away = layered || place !== null;
   // A full screen with an entry of its own: any but the Home dashboard's.
   const fullOver = full !== null && !full.home;
+  // Full screen on a dashboard open in a pane of Dashboards, shown now: that pane itself fills the screen, its frame as
+  // it was, and leaving gives it back to its place among the panes ("Dashboards side by side"). Any other full screen
+  // draws over what is open (FullScreen).
+  // On a phone every full screen, Home's dashboard included, is one of the open ones filling the screen.
+  const fullPane =
+    full !== null && (phone || (!full.home && view === "ambient" && panes.includes(full.id)))
+      ? full.id
+      : null;
   // The address of each layer's entry, the lowest first: a place's own path for each of its layers, then a view and a
   // full screen over it at the same address.
-  const layers = routeTrail.map(placeHash);
-  const top = layers.at(-1) ?? "";
-  if (layered) layers.push(top);
-  if (fullOver) layers.push(top);
+  // On a phone Dashboards names every dashboard open there, in their order, and the bar's list is one more layer.
+  const openBoards = boardsOf(opened.order);
+  const openHash = placeHash(
+    dashboardsAt(openBoards.length > maxOpen ? openBoards.filter((id) => id !== homeShown) : openBoards, maxOpen),
+  );
+  const below = routeTrail.map((p) => (phone && panesOf(p).length ? openHash : placeHash(p)));
+  const top = below.at(-1) ?? "";
+  if (layered) below.push(top);
+  if (fullOver) below.push(top);
+  const under = listed?.over ?? below;
+  const layers = listed ? [...under, under.at(-1) ?? ""] : below;
   const fullOpen = useRef(false),
     fullEntry = useRef(false),
     viewOpen = useRef(false),
     placeNow = useRef(place),
     wanted = useRef(layers),
+    listOpen = useRef(listed !== null),
     homeNow = useRef(homeId);
   useLayoutEffect(() => {
+    listOpen.current = listed !== null;
     fullOpen.current = full !== null;
     fullEntry.current = fullOver;
     viewOpen.current = layered;
@@ -582,10 +806,11 @@ export default function App({ launcher = false, entry }: {
   const closeView = useCallback(() => {
     if (!placeNow.current) return close();
     setView("ambient");
+    if (phone) return;
     setSelected(null);
     setTrail(null);
     setRequest(null);
-  }, [close]);
+  }, [close, phone]);
   // The entries follow what is shown once it is drawn, so a view that gives way
   // to another (a star after a full screen, Undo's full screen after a star)
   // keeps its entry, and what closes takes its own off again: a layer whose
@@ -602,7 +827,7 @@ export default function App({ launcher = false, entry }: {
     // Opened at a place's address: the entry it opened on is Home, and the place's layers go over it.
     if (!settled.current) {
       settled.current = true;
-      const initial = placeOf(location.hash);
+      const initial = placeOf(location.hash, phone);
       if (history.state?.rhythmLayer && history.state.rhythmPlace === location.hash) {
         pushed.current = [...wanted.current];
       } else if (initial) history.replaceState(history.state, "", path);
@@ -623,8 +848,12 @@ export default function App({ launcher = false, entry }: {
         have[same] = want[same];
         same++;
       } else {
-        const steps = have.length - same;
-        have.length = same;
+        // On a phone, where only the top entry wanted differs, the one it takes the place of is kept and replaced once
+        // stepped back to: Home's own entry is then never stepped onto and pushed over without the person's touch, which
+        // Chrome would have Back skip.
+        const keep = phone && want.length === same + 1 ? same + 1 : same;
+        const steps = have.length - keep;
+        have.length = keep;
         backing.current++;
         if (steps === 1) history.back();
         else history.go(-steps);
@@ -639,7 +868,7 @@ export default function App({ launcher = false, entry }: {
       );
       have.push(want[same]);
     }
-  }, []);
+  }, [phone]);
   // Finish the browser traversal before revealing the previous layer. A new dashboard
   // can then open immediately without cancelling an outstanding Back with pushState.
   const exitFull = useCallback(() => {
@@ -651,13 +880,24 @@ export default function App({ launcher = false, entry }: {
     }
   }, [leaveFull]);
   useEffect(reconcile);
-  useEffect(() => {
-    if (launcher || !hasData || backing.current || !history.state?.rhythmLayer) return;
+  // What a reload needs, on the entry the person is at. A phone keeps what is open there too, on Home's own entry as well:
+  // a phone's browser drops a tab it needs the memory of, and opens it again.
+  const remember = () => {
+    if (launcher || !hasData || backing.current) return;
+    if (phone && JSON.stringify(history.state?.rhythmOpen ?? []) !== JSON.stringify(opened.order))
+      history.replaceState({ ...history.state, rhythmOpen: opened.order }, "");
+    if (!history.state?.rhythmLayer) return;
     const screen = { view, card: view === "dashboard" ? cardPanel?.id : undefined,
-      insight: view === "insight" ? insightId : undefined, full: fullOver ? full?.id : undefined };
+      insight: view === "insight" ? insightId : undefined, full: fullOver ? full?.id : undefined,
+      pane: panes.length > 1 ? (usedPane ?? undefined) : undefined, ...(listed ? { list: true } : {}) };
     if (JSON.stringify(history.state.rhythmScreen) !== JSON.stringify(screen))
       history.replaceState({ ...history.state, rhythmScreen: screen }, "");
-  }, [view, cardPanel, insightId, full, fullOver, launcher, hasData, place]);
+  };
+  const rememberNow = useRef(remember);
+  useLayoutEffect(() => {
+    rememberNow.current = remember;
+  });
+  useEffect(() => rememberNow.current(), [view, cardPanel, insightId, full, fullOver, launcher, hasData, place, usedPane, panes.length, phone, opened.order, listed]);
   useEffect(() => {
     // Back leaves a full screen for what is under it, as Escape does, a view for
     // the place under it or Home, a section of Settings or a dashboard open in
@@ -668,13 +908,34 @@ export default function App({ launcher = false, entry }: {
       if (backing.current > 0) {
         backing.current--;
         reconcile();
+        rememberNow.current();
         return;
       }
-      const address = placeOf(location.hash);
+      // A phone's Back folds the bar's list first.
+      if (listOpen.current) {
+        setListed(null);
+        if (location.hash === (pushed.current.at(-2) ?? "") && pushed.current.length) {
+          pushed.current.pop();
+          return;
+        }
+      }
+      const address = placeOf(location.hash, phone);
       if (address && !fullEntry.current && !viewOpen.current) {
-        const restored = placesAtAddress();
+        const restored = placesAtAddress(phone);
         pushed.current = restored.map(placeHash);
-        setRouteTrail(restored);
+        if (phone) {
+          // Forward to an open place, or Back to it from Settings: shown as it was left, or opened again.
+          setPaneUsed(screenAtEntry().pane ?? panesOf(address)[0] ?? null);
+          setOpened((open) => openedAt(open, restored));
+          setRouteTrail(restored);
+        } else if (address.kind === "memories" || address.kind === "sky") {
+          // A phone's address on a desktop: the explorer holds both.
+          setRouteTrail([]);
+          setRequest(
+            address.kind === "memories" ? { nonce: ++requests.current, memories: true } : null,
+          );
+          setView("explore");
+        } else setRouteTrail(restored);
         return;
       }
       if (pushed.current.length === 0) return;
@@ -682,7 +943,8 @@ export default function App({ launcher = false, entry }: {
       const at = placeNow.current;
       if (fullEntry.current) leaveFull();
       else if (viewOpen.current) closeView();
-      else if (at) setRouteTrail(placesAtAddress());
+      // A phone's open place stands on Home, and Home may be a dashboard.
+      else if (at && !(phone && !address)) setRouteTrail(placesAtAddress(phone));
       else close();
     };
     // Escape leaves a full screen for what is under it, a view for the place under it or Home, and Settings or
@@ -695,6 +957,7 @@ export default function App({ launcher = false, entry }: {
         return;
       if (fullOpen.current) exitFull();
       else if (viewOpen.current) closeView();
+      else if (phone && placeNow.current && wanted.current.length < 2) close();
       else if (placeNow.current) setRouteTrail(trail => trail.slice(0, -1));
     };
     window.addEventListener("popstate", back);
@@ -703,7 +966,7 @@ export default function App({ launcher = false, entry }: {
       window.removeEventListener("popstate", back);
       window.removeEventListener("keydown", key);
     };
-  }, [close, closeView, exitFull, leaveFull, reconcile]);
+  }, [close, closeView, exitFull, leaveFull, reconcile, phone]);
   // An open view left alone drifts back to the ambient sky, unless someone is
   // typing, reading a source inside an embedded viewer, or waiting for what
   // they asked for (a document being added marks itself data-keep-open). Anyone who reads
@@ -839,6 +1102,12 @@ export default function App({ launcher = false, entry }: {
       try {
         if (launcherEntry.kind === "builtin") {
           setView("glucose");
+        } else if (launcherEntry.kind === "place") {
+          // Memories, the sky, or Search: the sky with its search field ready to type.
+          if (launcherEntry.id === "memories") setRouteTrail([{ kind: "memories" }]);
+          else setView("explore");
+          if (launcherEntry.id === "search")
+            setRequest({ nonce: ++requests.current, search: "", typing: true });
         } else if (launcherEntry.kind === "star") {
           const page = await session.retrieve(
             "neighbors",
@@ -905,7 +1174,24 @@ export default function App({ launcher = false, entry }: {
         )}
       </main>
     );
+  // The sky on a phone, asked for something: the explorer may be open already, so it is asked as a command asks it.
+  const skyPlace = (next: Omit<NonNullable<typeof request>, "nonce">) => {
+    // A search to type gives the keyboard to its field (Explorer.tsx), not to the sky's heading.
+    showPlace("sky", next.typing ? "along" : "chosen");
+    ask(next);
+  };
+  // Memories from the sky: at the memory or project chosen there, else as it was left.
+  const openMemories = (from: { start: string | null; project: string | null }) => {
+    if (from.start || from.project) setMemoriesAt((was) => ({ ...from, nonce: was.nonce + 1 }));
+    showPlace("memories");
+  };
   const selectNode = (id: string) => {
+    if (phone) {
+      skyPlace({ star: id });
+      setSelected(id);
+      setReader(null);
+      return;
+    }
     if (!away) leave();
     setFull(null);
     setSelected(id);
@@ -917,6 +1203,8 @@ export default function App({ launcher = false, entry }: {
   // A corner's dashboard card grows into the full dashboard, in the reader
   // beside its star.
   const openDashboard = (dashboard: string) => {
+    if (phone) return showPlace(dashboard);
+    if (ownCards) return askCard("dashboard", dashboard);
     const star = dashboardStarId(dashboard);
     if (!skyPage.nodes.some((n) => n.id === star)) return;
     selectNode(star);
@@ -948,6 +1236,12 @@ export default function App({ launcher = false, entry }: {
   const mainShape: CardShape = layout === "band" && wide ? "compact" : "tall";
   const shapeOf = (corner: Corner): CardShape =>
     placed[corner] === "main" ? mainShape : "compact";
+  // A card opens its dashboard: in a panel grown from it, or on a phone as one of the open ones.
+  const openCard = (id: string, corner: Corner) => {
+    if (phone) return showPlace(id);
+    setCardPanel({ id, corner });
+    open("dashboard");
+  };
   const cardIn = (corner: Corner) => {
     const chosen = dashboards.list.find(
       (d) => d.id === dashboards.cards[corner],
@@ -969,10 +1263,7 @@ export default function App({ launcher = false, entry }: {
             session={session}
             shape={shape}
             unavailable={blocked}
-            onOpen={() => {
-              setCardPanel({ id: chosen.id, corner });
-              open("dashboard");
-            }}
+            onOpen={() => openCard(chosen.id, corner)}
           />
         </Suspense>
       </PartBoundary>
@@ -1046,31 +1337,40 @@ export default function App({ launcher = false, entry }: {
     view === "insight" ||
     view === "dashboard";
   const open = (next: View) => {
+    if (phone && next === "explore") return showPlace("sky");
     if (!away) leave();
     setFull(null);
     setView(next);
+    setPanelFrom(null);
+    if (phone) return setListed(null);
     setSelected(null);
     setTrail(null);
     setRequest(null);
-    setPanelFrom(null);
   };
   // Settings, one of its sections, Dashboards or a dashboard there (places.ts), in place of what was open; null is
   // Home. A view or full screen open over the place gives way to it.
   const go = (next: Place | null) => {
     if (!next) return close();
+    if (phone && isOpenPlace(next))
+      return showPlace(next.kind === "dashboards" ? next.dashboard! : next.kind);
     if (!away) leave();
     setFull(null);
     setView("ambient");
-    setSelected(null);
-    setTrail(null);
-    setRequest(null);
+    setListed(null);
+    if (!phone) {
+      setSelected(null);
+      setTrail(null);
+      setRequest(null);
+    }
     setPanelFrom(null);
     setRouteTrail(trail => {
       if (!trail.length) return placeLayers(next);
       const existing = trail.findIndex(p => placeHash(p) === placeHash(next));
       if (existing >= 0) return trail.slice(0, existing + 1);
       const parent = outOf(next);
-      const needsParent = parent && !trail.some(p => placeHash(p) === placeHash(parent));
+      // Opening, closing or replacing a pane is one step from the dashboards open now, which Back takes back.
+      const fromPanes = panesOf(trail.at(-1) ?? null).length > 0 && panesOf(next).length > 0;
+      const needsParent = !fromPanes && parent && !trail.some(p => placeHash(p) === placeHash(parent));
       return [...trail, ...(needsParent ? [parent] : []), next];
     });
   };
@@ -1091,6 +1391,15 @@ export default function App({ launcher = false, entry }: {
   };
   // Its trail: the explorer opens with the insight's stars lit and framed.
   const showTrail = (insight: DailyInsight) => {
+    if (phone) {
+      setSelected(null);
+      return skyPlace({
+        trail: {
+          title: insight.title,
+          stars: insight.stars.map((s) => ({ id: s.graphId, title: s.title })),
+        },
+      });
+    }
     if (!away) leave();
     setFull(null);
     setSelected(null);
@@ -1108,6 +1417,10 @@ export default function App({ launcher = false, entry }: {
     setRequest({ nonce: ++requests.current, ...next });
   const node = (id: string) => skyPage.nodes.find((n) => n.id === id);
   const showDashboard = (id: string) => {
+    if (phone) {
+      showPlace(id);
+      return setHeld(true);
+    }
     const star = dashboardStarId(id);
     if (!node(star)) return;
     openDashboard(id);
@@ -1128,13 +1441,18 @@ export default function App({ launcher = false, entry }: {
     explorerState.current = { selected: id, reader: null, query: "" };
   };
   const showSearch = (query: string) => {
-    if (!away) leave();
-    setFull(null);
-    setSelected(null);
-    setTrail(null);
-    setReader(null);
-    setView("explore");
-    ask({ search: query });
+    if (phone) {
+      skyPlace({ search: query });
+      setSelected(null);
+    } else {
+      if (!away) leave();
+      setFull(null);
+      setSelected(null);
+      setTrail(null);
+      setReader(null);
+      setView("explore");
+      ask({ search: query });
+    }
     setHeld(true);
     explorerState.current = { selected: null, reader: null, query };
     // The same stars the explorer's search lights.
@@ -1168,6 +1486,27 @@ export default function App({ launcher = false, entry }: {
   };
   // What this screen shows now, and the title of its star or dashboard.
   const openNow = (): { at: ScreenView; title?: string } => {
+    // On a phone, the open place in sight, with what else is open there for Undo.
+    if (phone) {
+      const now = inSight();
+      return { ...now, at: { ...now.at, open: opened.order } };
+    }
+    return inView();
+  };
+  const inSight = (): { at: ScreenView; title?: string } => {
+    if (view !== "ambient") return { at: { view: "other", other: view } };
+    if (at === null || (full?.home ?? false)) return { at: { view: "home" } };
+    if (at === "memories") return { at: { view: "other", other: "memories" } };
+    if (at === "sky") return inExplorer();
+    return { at: { view: "dashboard", dashboard: at }, title: titleOf(at) };
+  };
+  const inView = (): { at: ScreenView; title?: string } => {
+    // Dashboards with dashboards open shows the one in the pane last used ("Dashboards side by side").
+    if (view === "ambient" && usedPane)
+      return {
+        at: { view: "dashboard", dashboard: usedPane, panes },
+        title: titleOf(usedPane),
+      };
     if (view === "ambient") return { at: { view: "home" } };
     if (view === "dashboard" && cardPanel)
       return {
@@ -1175,6 +1514,9 @@ export default function App({ launcher = false, entry }: {
         title: dashboards.list.find((d) => d.id === cardPanel.id)?.title,
       };
     if (view !== "explore") return { at: { view: "other", other: view } };
+    return inExplorer();
+  };
+  const inExplorer = (): { at: ScreenView; title?: string } => {
     const s = explorerState.current;
     const reading = s.reader ? node(s.reader) : undefined;
     if (reading && isDashboardStar(reading))
@@ -1190,6 +1532,8 @@ export default function App({ launcher = false, entry }: {
   };
   // A card part opens its dashboard in the reader, as a command does.
   const openBoard = (id: string) => {
+    if (phone) return showPlace(id);
+    if (ownCards) return askCard("dashboard", id);
     const star = dashboardStarId(id);
     if (!node(star)) return;
     openDashboard(id);
@@ -1201,6 +1545,7 @@ export default function App({ launcher = false, entry }: {
   const openPartStar = async (id: string) => {
     const known = node(id);
     if (known && isDashboardStar(known)) return openBoard(dashboardOf(known)!);
+    if (ownCards) return askCard("star", id);
     if (!known && session)
       try {
         knowledge.accept(await session.retrieve("neighbors", id), [id]);
@@ -1215,12 +1560,15 @@ export default function App({ launcher = false, entry }: {
   // explorer, or for a focus that is only a query, that search; the whole sky
   // for a part with no focus.
   const exploreLit = (lit: ExploreLit | null) => {
-    if (!away) leave();
-    setFull(null);
+    if (phone) showPlace("sky");
+    else {
+      if (!away) leave();
+      setFull(null);
+      setTrail(null);
+      setReader(null);
+      setView("explore");
+    }
     setSelected(null);
-    setTrail(null);
-    setReader(null);
-    setView("explore");
     if (lit && "page" in lit) {
       const ids = lit.page.nodes.map((n) => n.id);
       knowledge.accept(lit.page, ids);
@@ -1373,15 +1721,32 @@ export default function App({ launcher = false, entry }: {
     },
     reread: rereadDashboards,
     openStar: showStar,
-    openDashboard: showDashboard,
+    // At Dashboards with dashboards open, a saved dashboard opens in the pane last used (shown where it is open
+    // already, else in that pane in place of its own); anywhere else, in the explorer's reader as always.
+    openDashboard: (id) => {
+      if (phone || view !== "ambient" || !usedPane || !dashboards.list.some((d) => d.id === id))
+        return showDashboard(id);
+      setPaneUsed(id);
+      go(dashboardsAt(replacePane(panes, usedPane, id)));
+    },
     search: showSearch,
     fullScreen,
     exitFullScreen: () => setFull(null),
     home: close,
     // The view first, then the full screen that was over it, if any.
     restore: (to) => {
+      // A phone's open ones as they were first, so one the command closed for room is open again, where it was.
+      const were = to.open;
+      if (phone && were)
+        setOpened((open) => ({ order: were, used: open.used.filter((id) => were.includes(id) || id === homeShown) }));
       if (to.view === "home") toSky();
-      else if (to.view === "star" && to.star) showStar(to.star);
+      else if (phone && to.view === "dashboard" && to.dashboard) showPlace(to.dashboard);
+      else if (phone && to.other === "memories") showPlace("memories");
+      else if (to.view === "dashboard" && to.dashboard && to.panes?.length) {
+        // Dashboards as it was: the same panes, and the same one in use.
+        setPaneUsed(to.dashboard);
+        go(dashboardsAt(to.panes));
+      } else if (to.view === "star" && to.star) showStar(to.star);
       else if (to.view === "dashboard" && to.dashboard)
         showDashboard(to.dashboard);
       else if (to.view === "search" && to.query) showSearch(to.query);
@@ -1429,12 +1794,21 @@ export default function App({ launcher = false, entry }: {
             ),
         }
       : undefined;
+  // Settings → Sharing at a share, from a dashboard's "Shared with N" (docs/dev/sharing.md). The launcher's app
+  // offers no Share: a phone's Home reader is not where a household shares a dashboard.
+  const openShare = launcher
+    ? undefined
+    : (share: string) => {
+        focusShare(share);
+        toSettings("sharing");
+      };
   // What this screen can do with a dashboard in the reader or a panel.
   const dashboardScreen = {
     fullScreen,
     saved: (id: string) => dashboards.list.some((d) => d.id === id),
     home: homeId,
     setHome: (id: string) => setHome(id),
+    openShare,
   };
   // A new name for this screen, kept on this browser (this tab in the demo)
   // and sent on; the next listen carries it too, and while the engine keeps
@@ -1496,13 +1870,30 @@ export default function App({ launcher = false, entry }: {
   // always as saved: each part lays itself out for its cell, and a corner with
   // neither its source nor a card keeps its cells, saying so quietly.
   const gridded = wide && grid !== null;
+  // Memories standing alone: one of a phone's open ones, or in the launcher's reader.
+  const memoriesHere = phone ? drawn.includes("memories") : place?.kind === "memories";
+  const skyHere = phone ? drawn.includes("sky") : view === "explore";
+  // Memories or the sky in sight covers Home as the explorer does (App.css), whatever is open over it.
+  const coversHome = phone ? at === "memories" || at === "sky" : memoriesHere;
+  // What the bar says and its list offers: the open ones, and every other saved dashboard by name.
+  const rowOf = (id: string) => ({
+    id,
+    title:
+      id === "memories" ? "Memories" : id === "sky" ? "Sky" : displayTitle(titleOf(id) ?? "Dashboard"),
+  });
+  const openRows = along.map(rowOf);
+  const moreRows = dashboards.list
+    .filter((d) => !along.includes(d.id))
+    .map((d) => ({ id: d.id, title: displayTitle(d.title) }))
+    .sort((a, b) => a.title.localeCompare(b.title));
   const homeSkyPart = (
     <MapPart
       sky={homeSky}
       blocked={blocked}
       paused={paused || modal || view === "explore" || place !== null || full !== null}
       own={false}
-      selected={selected}
+      // A phone's sky is a place of its own, kept with its star: Home's shows none chosen.
+      selected={phone ? null : selected}
       healthFocus={view === "glucose"}
       onStar={selectNode}
       onExplore={() => open("explore")}
@@ -1535,10 +1926,7 @@ export default function App({ launcher = false, entry }: {
             session={session}
             blocked={blocked}
             folded={false}
-            onOpen={() => {
-              setCardPanel({ id: chosen.id, corner });
-              open("dashboard");
-            }}
+            onOpen={() => openCard(chosen.id, corner)}
           />
         </PartBoundary>
       </motion.div>
@@ -1626,14 +2014,17 @@ export default function App({ launcher = false, entry }: {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        className={`app ${paused ? "motion-paused" : ""} view-${view}`}
-        data-place={place?.kind}
+        className={`app ${paused ? "motion-paused" : ""} view-${view}${coversHome ? " view-explore" : ""}`}
+        data-place={coversHome ? undefined : place?.kind}
         data-layout={layout}
       >
         <div className="atmosphere" aria-hidden="true" />
         <div className="starfield" aria-hidden="true" />
-        <div className="main-content" inert={modal || full !== null}>
-          <header className="topbar">
+        <div
+          className="main-content"
+          inert={modal || listed !== null || (full !== null && fullPane === null)}
+        >
+          <header className="topbar" inert={fullPane !== null}>
             <a
               className="brand"
               href="#"
@@ -1666,6 +2057,7 @@ export default function App({ launcher = false, entry }: {
                   className={refreshing ? "refresh-spinning" : ""}
                 />
               </button>
+              <SignedIn onSignIn={askSignIn} onMembers={() => toSettings("members")} />
               <Clock />
               <button
                 className="icon-button settings"
@@ -1677,7 +2069,7 @@ export default function App({ launcher = false, entry }: {
               </button>
             </div>
           </header>
-          <div className="source-strip">
+          <div className="source-strip" inert={fullPane !== null}>
             <button onClick={() => toSettings("sources")}>
               {online ? <i /> : <WifiOff size={12} aria-label="Offline" />}
               {!online
@@ -1718,7 +2110,77 @@ export default function App({ launcher = false, entry }: {
           <main>
             {/* Settings or Dashboards: a place of its own over the sky, which stays mounted under a view opened from
                 it (the explorer, a panel, a full screen), so closing that comes back to it as it was. */}
-            {place && (
+            {/* A phone's open ones stay mounted, each as it was left, while another, Home or Settings shows: out of sight,
+                never taken out of the document, so no frame loads again. */}
+            {phone && session && drawn.some(isBoard) && (
+              <FeatureBoundary close={close}>
+                <Suspense
+                  fallback={
+                    <div role="status" className="sr-only" aria-busy="true">
+                      Opening this dashboard…
+                    </div>
+                  }
+                >
+                  <PhoneDashboards
+                    boards={drawn.filter(isBoard)}
+                    shown={at !== null && isBoard(at) ? at : null}
+                    fulls={(id) => fullOver || full?.id === id || (id === homeShown && id !== at)}
+                    asks={asks}
+                    list={dashboards.list}
+                    complete={dashboards.complete}
+                    session={session}
+                    nodes={skyPage.nodes}
+                    cards={dashboards.cards}
+                    screen={dashboardScreen}
+                    parts={partsIn(modal)}
+                    resting={partsIn(true)}
+                    onExitFull={exitFull}
+                    onFailed={fullFailed}
+                    onHome={close}
+                    onOpenDashboard={showPlace}
+                    onOpenStar={(id) => {
+                      if (node(id)) selectNode(id);
+                    }}
+                    // "Open in the explorer": its star on the sky, where a phone has the rest about it.
+                    onReader={(id) =>
+                      node(dashboardStarId(id))
+                        ? selectNode(dashboardStarId(id))
+                        : undefined
+                    }
+                  />
+                </Suspense>
+              </FeatureBoundary>
+            )}
+            {memoriesHere && (
+              <div
+                className="open-place"
+                data-open-place={phone ? "memories" : undefined}
+                data-away={(phone && at !== "memories") || undefined}
+                inert={phone && at !== "memories"}
+                aria-hidden={(phone && at !== "memories") || undefined}
+              >
+                <FeatureBoundary close={close}>
+                  <Suspense
+                    fallback={
+                      <div role="status" className="sr-only" aria-busy="true">
+                        Opening Memories…
+                      </div>
+                    }
+                  >
+                    <MemoriesPlace
+                      key={memoriesAt.nonce}
+                      client={session?.memories}
+                      start={memoriesAt.start}
+                      project={memoriesAt.project}
+                      behind={layered || full !== null || listed !== null || (phone && at !== "memories")}
+                      onClose={close}
+                      onSaved={rebuildMap}
+                    />
+                  </Suspense>
+                </FeatureBoundary>
+              </div>
+            )}
+            {place && (place.kind === "settings" || (place.kind === "dashboards" && !(phone && named.length > 0))) && (
               <div
                 className="place-view"
                 onScroll={(event) => rememberScroll(event.currentTarget)}
@@ -1728,7 +2190,7 @@ export default function App({ launcher = false, entry }: {
                 <FeatureBoundary close={close}>
                   <Suspense
                     fallback={
-                      <div role="status" className="sr-only">
+                      <div role="status" className="sr-only" aria-busy="true">
                         Opening {place.kind === "settings" ? "Settings" : "Dashboards"}…
                       </div>
                     }
@@ -1788,7 +2250,9 @@ export default function App({ launcher = false, entry }: {
                     ) : (
                       session && (
                         <DashboardBrowser
-                          open={place.dashboard}
+                          panes={panes}
+                          used={usedPane}
+                          onUse={setPaneUsed}
                           go={go}
                           list={dashboards.list}
                           complete={dashboards.complete}
@@ -1796,7 +2260,9 @@ export default function App({ launcher = false, entry }: {
                           nodes={skyPage.nodes}
                           cards={dashboards.cards}
                           screen={dashboardScreen}
-                          parts={partsIn(full !== null)}
+                          parts={partsIn(full !== null && fullPane === null)}
+                          full={fullPane}
+                          onExitFull={exitFull}
                           onOpenStar={(id) => {
                             if (node(id)) selectNode(id);
                           }}
@@ -1812,51 +2278,62 @@ export default function App({ launcher = false, entry }: {
                 </FeatureBoundary>
               </div>
             )}
-            {view === "explore" && (
-              <FeatureBoundary close={closeView}>
-                <Suspense
-                  fallback={
-                    <div role="status" className="sr-only">
-                      Opening Explorer…
-                    </div>
-                  }
-                >
-                  <Explorer
-                    nativeReader={launcher}
-                    knowledge={sky}
-                    selected={selected}
-                    onSelect={setSelected}
-                    close={closeView}
-                    paused={paused || full !== null}
-                    state={state}
-                    onOpenPanel={open}
-                    trail={trail}
-                    reader={reader}
-                    onRebuild={rebuildMap}
-                    request={request}
-                    onState={onExplorerState}
-                    showOn={showOn}
-                    dashboardScreen={dashboardScreen}
-                    dashboardParts={partsIn(full !== null)}
-                    behind={full !== null}
-                    automaticLinks={automaticLinks}
-                    workItems={workItems}
-                    // A search finds every saved dashboard, and what it found
-                    // off the sky stays there once opened, until Home.
-                    dashboards={dashboards.list}
-                    keepStar={setKeptStar}
-                    keepDashboard={setKeptDashboard}
-                  />
-                </Suspense>
-              </FeatureBoundary>
+            {skyHere && (
+              <div
+                className="open-place"
+                data-open-place={phone ? "sky" : undefined}
+                data-away={(phone && at !== "sky") || undefined}
+                inert={phone && at !== "sky"}
+                aria-hidden={(phone && at !== "sky") || undefined}
+              >
+                <FeatureBoundary close={phone ? close : closeView}>
+                  <Suspense
+                    fallback={
+                      <div role="status" className="sr-only" aria-busy="true">
+                        Opening Explorer…
+                      </div>
+                    }
+                  >
+                    <Explorer
+                      nativeReader={launcher}
+                      knowledge={sky}
+                      selected={selected}
+                      onSelect={setSelected}
+                      close={phone ? close : closeView}
+                      paused={paused || full !== null || (phone && (modal || at !== "sky"))}
+                      // On a phone a dashboard and Memories are places of their own, never drawn over the sky.
+                      onDashboard={phone ? showPlace : ownCards ? dashboardCard : undefined}
+                      onMemories={phone ? openMemories : undefined}
+                      state={state}
+                      onOpenPanel={open}
+                      trail={trail}
+                      reader={reader}
+                      onRebuild={rebuildMap}
+                      request={request}
+                      onState={onExplorerState}
+                      showOn={showOn}
+                      dashboardScreen={dashboardScreen}
+                      dashboardParts={partsIn(full !== null)}
+                      behind={full !== null || (phone && (modal || listed !== null || at !== "sky"))}
+                      automaticLinks={automaticLinks}
+                      workItems={workItems}
+                      // A search finds every saved dashboard, and what it found
+                      // off the sky stays there once opened, until Home.
+                      dashboards={dashboards.list}
+                      keepStar={setKeptStar}
+                      keepDashboard={setKeptDashboard}
+                    />
+                  </Suspense>
+                </FeatureBoundary>
+              </div>
             )}
             <div
               ref={homeRef}
               className="observatory"
               data-empty={gridded ? undefined : empty}
               data-grid={gridded ? "" : undefined}
-              inert={view === "explore" || place !== null}
-              aria-hidden={view === "explore" || place !== null || undefined}
+              inert={view === "explore" || place !== null || at !== null}
+              aria-hidden={view === "explore" || place !== null || at !== null || undefined}
             >
               {gridded ? (
                 <PartsGrid
@@ -2051,6 +2528,10 @@ export default function App({ launcher = false, entry }: {
               named={adoptName}
               taken={takeScreenId}
             />
+            {/* A shared dashboard opened for the first time, while sharing is on (design 6.8). */}
+            <ShareNotes />
+            {/* Another member made something of the Household's private, with memory scopes on (family-accounts.md 4 (f)). */}
+            <MoveNotes session={session} />
             <Studio
               requireRunner
               screen={screen.id}
@@ -2065,9 +2546,25 @@ export default function App({ launcher = false, entry }: {
             />
           </>
         )}
-        {full && session && (
+        {phone && at !== null && !modal && (
+          <PhoneBar
+            order={openRows}
+            shown={at}
+            home={homeShown}
+            more={moreRows}
+            memories={memoriesServed && !along.includes("memories")}
+            unfolded={listed !== null}
+            onFold={(unfolded) => setListed(unfolded ? { over: below } : null)}
+            onShow={showPlace}
+            onSearch={() => skyPlace({ search: explorerState.current.query, typing: true })}
+            onClose={closeOpen}
+            onHome={close}
+          />
+        )}
+        {full && session && fullPane === null && (
           // A full screen that can't open gives way to what is under it by
-          // itself, not to Home, which may be this same dashboard.
+          // itself, not to Home, which may be this same dashboard. A pane of
+          // Dashboards fills the screen itself (fullPane, above).
           <FeatureBoundary
             key={full.id}
             close={leaveFull}
@@ -2079,6 +2576,7 @@ export default function App({ launcher = false, entry }: {
               session={session}
               exit={exitFull}
               nativeReader={launcher}
+              openShare={openShare}
               // A mark on the page leads into the sky, to a star on the map;
               // one that names a saved dashboard opens that dashboard here.
               onOpenStar={(id) => {
@@ -2089,6 +2587,7 @@ export default function App({ launcher = false, entry }: {
                 );
                 if (!to) return;
                 if ("dashboard" in to) fullScreen(to.dashboard);
+                else if (ownCards) askCard("star", to.star);
                 else selectNode(to.star);
               }}
               parts={partsIn(false)}
@@ -2100,7 +2599,7 @@ export default function App({ launcher = false, entry }: {
             <FeatureBoundary close={closeView}>
               <Suspense
                 fallback={
-                  <div className="detail-backdrop" role="status">
+                  <div className="detail-backdrop" role="status" aria-busy="true">
                     <span className="sr-only">Opening details…</span>
                   </div>
                 }

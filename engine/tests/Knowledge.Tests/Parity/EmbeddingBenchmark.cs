@@ -297,11 +297,8 @@ public sealed class EmbeddingBenchmarkRun(ITestOutputHelper output)
 
     async Task<JsonObject> Measure(BenchVariant variant, ParityMode mode, string modelFolder, ParityCorpus corpus, ParityGolden golden, string folder, List<string> problems)
     {
-        var server = Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!;
         var name = "rhythm_bench_" + Guid.NewGuid().ToString("N")[..12];
-        await using (var admin = NpgsqlDataSource.Create(server))
-        await using (var create = admin.CreateCommand($"CREATE DATABASE {name}")) await create.ExecuteNonQueryAsync();
-        var source = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString);
+        var source = await MemoryRows.NewDatabase(name);
         try
         {
             var modeName = ParityReport.ModeName(mode);
@@ -374,11 +371,7 @@ public sealed class EmbeddingBenchmarkRun(ITestOutputHelper output)
         }
         finally
         {
-            await source.DisposeAsync();
-            NpgsqlConnection.ClearAllPools();
-            await using var admin = NpgsqlDataSource.Create(server);
-            await using var drop = admin.CreateCommand($"DROP DATABASE IF EXISTS {name} WITH (FORCE)");
-            await drop.ExecuteNonQueryAsync();
+            await MemoryRows.DropDatabase(source, name);
             TestSettings.Use();
         }
     }

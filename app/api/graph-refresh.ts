@@ -1,5 +1,7 @@
 import { handleGraphRefresh } from "../server/routes.js";
-// Hosted front end (deploy/vercel/): the same handler the Node server runs.
-export const POST = handleGraphRefresh;
-export const GET = handleGraphRefresh;
-export const OPTIONS = handleGraphRefresh;
+import { hostedRoute } from "../server/viewer.js";
+// Hosted front end (deploy/vercel/): the same handler the Node server runs, through the hosted sign-in guard.
+const handle = hostedRoute(handleGraphRefresh);
+export const POST = handle;
+export const GET = handle;
+export const OPTIONS = handle;

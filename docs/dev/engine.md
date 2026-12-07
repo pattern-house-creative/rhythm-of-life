@@ -404,7 +404,8 @@ restored database gets it again):
   idempotency keys of memory writes, which hold no memory's words; migration 037: `admin_events`, the admin audit,
   which triggers on the tables it records write, so the login's own host commands are recorded too; migration 042:
   `recall_log` and `recall_counts`, the opt-in recall log and its counts; migration 043: `memory_origins`, the import's
-  origin map). The login changes those only by calling
+  origin map; migration 122: `dashboard_shares`, `dashboard_share_people` and `dashboard_share_history`, dashboard sharing's,
+  changed only through its owner and door functions, [sharing.md](sharing.md)). The login changes those only by calling
   their checked functions: `SECURITY DEFINER`, the caller's role checked first, the scope and author rules of
   [memory.md](memory.md) inside. The memory writers are 033's (`create_memory`, `append_memory`, `update_memory`,
   `set_memory_status`), 035's project writers, 036's `release_memory_hold`, 038's `forget_memory`, `restore_memory`
@@ -453,7 +454,12 @@ backup is restored.
 - `harness`: 29 tools (the private engine's 25 less `resync_carelink_csv`, which left with the CareLink plugin, plus
   `list_screens` and `control_screen` for live screens, and Studio's `studio_dashboard`, `discover_dashboard_controls`
   and `invoke_dashboard_action`, `Mcp/StudioTools.cs`, [studio.md](studio.md)), served by the MCP SDK, stateless; no
-  adapter here adds one yet. `semantic_search` is listed only while the local model is on, so a client sees 28 without
+  adapter here adds one yet. A call's body is at most 512 KiB (`Engine.Limits`, Kestrel's limit for every request), except
+  one `tools/call` of `save_dashboard` or `studio_dashboard`, which carries a dashboard page of up to 2,000,000
+  characters (`DashboardDraft.MaxHtml`): 12,524,288 bytes (`HarnessDoor.PageBody`), the page at six bytes a character and
+  512 KiB for the rest. The door lifts the request's limit to that, reads the body counting, and refuses a body over
+  512 KiB that is not such a call with `413` `too_large` before any tool runs (`Mcp/HarnessDoor.cs`); the SDK then reads
+  the same bytes. `semantic_search` is listed only while the local model is on, so a client sees 28 without
   it. `recall` (combined retrieval, SB-P2-09) is a 30th, listed only with `engine.recall: on` (`RecallSettings`, `Mcp/RecallReply.cs`);
   `get_prompt_capsule` only with `memory.capsules: on`; and the 41 memory tools (`MemoryTools.Names`; SB-P3-09:
   `remember`, `append`, `update`, `get`, `list_recent`, `set_status`, `forget`, `undo`, `history`, `list_projects`, `list_teams`; and Rhythm's
@@ -516,8 +522,11 @@ backup is restored.
   the lists the brief heads, tasks and commitments, what is due and decisions with their outcomes, and a person's word on each
   through the app's channel), `app_studio` (Studio for the screen a draft is on: its state, the draft's data and a
   saved version's controls to read, and the screen's validate, feedback, cancel, discard and save, `Mcp/StudioTools.cs`,
-  [studio.md](studio.md)), and `app_viewer` only while
-  `app.viewers` is on, which this version refuses (viewer sessions, `ViewerSessions`, `docs/security.md`).
+  [studio.md](studio.md)), and `app_viewer`, `app_members` and `app_vault` only while
+  `app.viewers` is `on` or `required` (signing in, `ViewerSessions` and `Members`, `Mcp/AppMembers.cs`;
+  `docs/security.md`, Signing in; locked things, `Vault`, `Mcp/AppVault.cs`, migration 139, `docs/security.md`, Locked
+  things: ciphertext and wrapped keys only, for a person's own session; a lock of a file also removes its archived
+  original once no record names it, the archive's one removal).
   `app_graph`'s `content` answer names a document's archived original (`resource.original`), which
   `GET /app/documents/<id>` serves. Old `observatory_*` names and `get_relationship_graph` are accepted as aliases.
   Enabled adapters add their own app tools (`AppTool`): with `adapters.garmin` on, `app_garmin_summary` and
@@ -574,10 +583,14 @@ schema), 404, 413, 503, each with a JSON-RPC body whose `result.isError` is true
 Each authenticated call writes an information line with the principal UUID, role and fixed route class.
 Migration 086 records last authentication and optional expiry. Each refusal and failure is a warning line in the engine's log (`Mcp/RequestLog.cs`, Q-137), with fixed fields only:
 `Request refused: <status> <reason>` at the door (`origin_present`, `host_not_allowed`, `not_found`, `not_ready`,
-`no_token`, `unknown_token`, `method_not_allowed`, `wrong_role`, `plugin_off`, with the caller's role where known), and
+`no_token`, `unknown_token`, `method_not_allowed`, `wrong_role`, `plugin_off`, `too_large` for a harness body over its
+limit, with the caller's role where known), and
 `Call failed: <role> <tool>, <status> <code> (<exception type>)` from an endpoint or a harness tool. The tool is the
 engine's own name (`unknown_tool` for one the role does not have); no body, argument, token, header or exception
 message is logged. The same line is written at most once a minute, then says how many more there were.
+An app call that took 500 ms or longer to answer writes an information line with the same fixed fields,
+`Slow call: <role> <tool>, <ms> ms`, at most once a minute for each role and tool, so a slow page shows in the log
+without anyone signing in to time it.
 
 ### App tool shapes
 

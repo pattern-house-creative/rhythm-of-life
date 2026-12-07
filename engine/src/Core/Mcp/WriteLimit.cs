@@ -81,7 +81,8 @@ public sealed class WriteLimit(Func<TimeSpan>? clock = null)
     public static CallToolResult? Refused(Tool tool, IServiceProvider? services)
     {
         if (tool.Annotations?.ReadOnlyHint == true || services is null || Of(services) is not { } limit
-            || services.GetService<IHttpContextAccessor>()?.HttpContext?.Items["principal"] is not Guid token
+            || services.GetService<IHttpContextAccessor>()?.HttpContext is not { } context
+            || (SharedAccount.Token(context) ?? context.Items["principal"]) is not Guid token
             || limit.Take(token) is not { } wait) return null;
         services.GetService<RequestLog>()?.Failed("harness", tool.Name, 429, Code);
         return MemoryTools.Answers(tool.Name) ? MemoryTools.Limited(Message(wait))

@@ -5,7 +5,7 @@ namespace Knowledge.Cli;
 // broken. The host wrappers (rhythm, rhythm.ps1 at the repository root) add up, down, logs, backup, restore, upgrade.
 public static class CliCommands
 {
-    public static readonly string[] Names = ["init", "starter", "connect", "disconnect", "doctor", "connector", "dispatch", "preflight", "ready", "token", "person", "family", "share", "scopes", "viewer", "export", "import", "remember", "recall", "list", "release", "capsule", "delete-forever", "forget", "set-status", "link", "unlink", "still-true", "clear-flags", "undismiss", "queues", "duplicates", "contradictions", "insight-candidates", "insights", "resolve", "share-memory", "night", "import-second-brain", "help", "capture"];
+    public static readonly string[] Names = ["init", "starter", "connect", "disconnect", "doctor", "connector", "dispatch", "preflight", "ready", "token", "person", "family", "share", "scopes", "viewer", "export", "import", "remember", "recall", "list", "release", "capsule", "delete-forever", "forget", "set-status", "link", "unlink", "still-true", "clear-flags", "undismiss", "queues", "duplicates", "contradictions", "insight-candidates", "insights", "resolve", "share-memory", "night", "import-second-brain", "help", "capture", "grill"];
 
     public static async Task<int> Run(string command, string[] args, CancellationToken ct)
     {
@@ -64,12 +64,15 @@ public static class CliCommands
             // A capture connection (SB-P7-01), only with memory.capture on beside memory.tools; off, as a command the engine
             // does not know, as before.
             case CaptureCommand.Name: return await CaptureCommand.Run(deploy, args, Console.Out, ct: ct);
+            // The grill's instructions (docs/dev/grill.md), only with memory.grill on beside memory.tools; off, as a command the
+            // engine does not know, as before.
+            case GrillCommand.Name: return await GrillCommand.Run(args, Console.Out, ct: ct);
             // The Second Brain export importer (SB-P8-01), only with memory.secondBrainImport on; off, it answers as a command
             // the engine does not know, as before.
             case SecondBrainImportCommand.Name: return await SecondBrainImportCommand.Run(deploy, args, Console.Out, ct: ct);
             default:
                 var (steps, share) = PersonStepsOffered();
-                Console.WriteLine(Help(steps, share, NightOffered(), ImportOffered(), CaptureOffered()));
+                Console.WriteLine(Help(steps, share, NightOffered(), ImportOffered(), CaptureOffered(), GrillOffered()));
                 return 0;
         }
     }
@@ -107,13 +110,26 @@ public static class CliCommands
         catch (Exception e) when (e is ConfigException or IOException or UnauthorizedAccessException or ArgumentException) { return false; }
     }
 
+    // Whether help lists the grill's instructions: only when rhythm.yaml loads and says memory.grill on beside memory.tools.
+    static bool GrillOffered()
+    {
+        try { return GrillCommand.Offered(MemoryCommands.Settings()); }
+        catch (Exception e) when (e is ConfigException or IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
     // The list. With the person's steps, their lines come before the engine's own commands (the share's last, with
     // memory.share on beside memory.tools), and so does the night summary's line when it is offered, and then the
-    // Second Brain importer's, and then the capture connections'; without any of them, it is the list as before, character
-    // for character.
-    public static string Help(bool personSteps, bool share = false, bool night = false, bool import = false, bool capture = false) =>
+    // Second Brain importer's, and then the capture connections', and then the grill's; without any of them, it is the list
+    // as before, character for character.
+    public static string Help(bool personSteps, bool share = false, bool night = false, bool import = false, bool capture = false, bool grill = false) =>
         Head + "\n" + (personSteps ? Steps + "\n" + (share ? ShareStep + "\n" : "") : "")
-        + (night ? Night + "\n" : "") + (import ? Import + "\n" : "") + (capture ? Capture + "\n" : "") + "  check-config | refresh | migrate | serve";
+        + (night ? Night + "\n" : "") + (import ? Import + "\n" : "") + (capture ? Capture + "\n" : "") + (grill ? Grill + "\n" : "")
+        + "  check-config | refresh | migrate | serve";
+
+    const string Grill = """
+          grill show | grill set --file <file> [--reason ..] | grill default [--reason ..] | grill history
+                                                                the grill's instructions: the words in force, a change, the changes
+        """;
 
     static readonly string Night = "  " + NightCommand.Usage.PadRight(54) + "what the daily jobs did, a line a job (the latest night kept)";
 
@@ -177,7 +193,7 @@ public static class CliCommands
                       connector list                                        installed connector providers and every connection: health, data age
                       connector manifest | token <id> | register <id> --service <name> --port <n> --version <v>
                                                                            the steps of ./rhythm connector install <folder> (host)
-                      dispatch status | configure .. | pause | resume | off | orchestrator | rules | queue | appoint | end | bind | inbox | pool ..
+                      dispatch status | configure .. | pause | resume | off | orchestrator | rules | policy | completion | queue | appoint | end | bind | inbox | pool ..
                                                                            dispatch of approved work to project leads (--connection <id>)
                       token create <name> [--person <id>] [--out <file>] [--role harness|ingest|reader] [--plugin <name>] [--project <shared collection UUID> | --read-as <harness name>] [--expires-at <UTC timestamp>]
                                                                            a token file; --person: it speaks for that person

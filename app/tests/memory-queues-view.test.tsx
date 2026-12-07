@@ -17,7 +17,9 @@ import type { KnowledgeController } from "../src/useKnowledge";
 import type { GraphPage } from "../src/knowledge";
 import type { Contradiction, MemoryClient } from "../src/memories";
 import { uuid } from "./memoryFake";
+import { backToList } from "./memoryReach";
 import { conflict, copy, fakeQueues, insight, pair } from "./queueFake";
+import { fromView } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -82,9 +84,7 @@ async function opened(client: MemoryClient, onRebuild?: () => void) {
       onRebuild={onRebuild}
     />,
   );
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Memories" }),
-  );
+  await userEvent.click(await fromView("Memories"));
   return screen.findByRole("region", { name: "Memories" });
 }
 
@@ -1318,7 +1318,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       await within(region).findByRole("heading", { name: "Memory" }),
     ).toBeInTheDocument();
     await userEvent.click(
-      within(region).getByRole("button", { name: "Back to the list" }),
+      within(region).getByRole("button", { name: backToList }),
     );
     expect(
       await within(region).findByRole("heading", {

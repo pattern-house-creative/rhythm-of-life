@@ -22,9 +22,12 @@ export interface Settings {
   // case and without a port: app.allowedHosts, the host of app.publicUrl, engine.allowedHosts and
   // adapters.cloudflare.hostname. Any other Host is refused, which stops DNS rebinding.
   hosts: string[];
-  // app.viewers: whether someone at the app may open a viewer session (docs/security.md, Viewer
-  // sessions). Off unless the file says on, which this version refuses (viewerGate.ts).
+  // app.viewers: whether someone at the app may sign in (docs/security.md, Signing in): on or
+  // required. Off unless the file says so.
   viewers: boolean;
+  // app.viewers: required: every data route answers 401 to a request with no session, the sign-in
+  // page, its static files and /api/health excepted (viewer.ts).
+  viewersRequired: boolean;
 }
 
 // Without a settings file the app runs in demo mode with fictional people.
@@ -39,6 +42,7 @@ export const defaultSettings: Settings = Object.freeze({
   credentialExpiry: null,
   hosts: [],
   viewers: false,
+  viewersRequired: false,
 });
 
 const defaultPath = "/etc/rhythm/rhythm.yaml";
@@ -159,10 +163,11 @@ export function parseSettings(text: string): Settings {
   )
     issues.push("app.allowedHosts");
   const viewers = record(app) ? (app.viewers ?? "off") : "off";
-  if (viewers !== "off" && viewers !== "on") issues.push("app.viewers");
-  else if (viewers === "on" && !viewersAccepted)
+  if (viewers !== "off" && viewers !== "on" && viewers !== "required")
+    issues.push("app.viewers (off, on or required)");
+  else if (viewers !== "off" && !viewersAccepted)
     issues.push(
-      "app.viewers (on is refused by this version: viewer sessions wait for the owner's approval)",
+      "app.viewers (on and required are refused by this build because it does not support viewer sessions)",
     );
   const adapters = record(doc.adapters) ? doc.adapters : {};
   const hosts = [
@@ -187,7 +192,8 @@ export function parseSettings(text: string): Settings {
           ? expiry.toISOString()
           : (expiry as string),
     hosts: [...new Set(hosts)],
-    viewers: viewers === "on",
+    viewers: viewers === "on" || viewers === "required",
+    viewersRequired: viewers === "required",
   };
 }
 

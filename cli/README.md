@@ -22,7 +22,7 @@ On Windows PowerShell use `.\rhythm.ps1 init` and `.\rhythm.ps1 up`; every comma
 | Command | Runs | Does |
 |---|---|---|
 | `init` | in the engine image | the questions of a new install (below), then `rhythm.yaml`, `.env` and every secret |
-| `starter workspace` / `starter project <slug>` / `starter groceries` / `starter agents <dashboard id>` / `starter projects <dashboard id>` | in the engine image | install the shared dashboards and starter capsules, add a project capsule, add the optional native grocery list, or install the newest Agent Team (version 16) or Projects (version 5) page over an existing dashboard (a new version, same id and title). A page changed since the starter installed it is refused, changing nothing, unless `--replace`. See the [starter guide](../harness/starter-workspace.md). |
+| `starter workspace` / `starter project <slug>` / `starter groceries` / `starter agents <dashboard id>` / `starter tower` / `starter planets` / `starter projects [<dashboard id>]` / `starter projects consolidate <Projects id> <duplicate id>` / `starter projects unmerge <duplicate id>` | in the engine image | install the shared dashboards and starter capsules, add a project capsule, add the optional native grocery list, install the newest Agent Team Sky (version 26) or Projects (version 18) page over an existing dashboard (a new version, same id and title; Projects is the install's one Projects dashboard, and `consolidate` makes two into one, `--dry-run` first, `--retire` to leave the second a notice that `unmerge` undoes), or make Agent Team's Tower or Planets, each a dashboard of its own, and later install over the one it made. A page changed since the starter installed it is refused, changing nothing, unless `--replace`. See the [starter guide](../harness/starter-workspace.md). |
 | `up` | host | `preflight`, `docker compose up -d --wait`, then `ready`: prints the app URL, the MCP URL and the **path** of the harness token file, never a token. The first `up` makes a harness token named `assistant` |
 | `down [-v]` | host | stops the stack. `-v` also deletes its volumes: the database and the archive, for good. It names the project it removes first, and is refused in a checkout that names none (no `.env`, or no `COMPOSE_PROJECT_NAME` in it or in the environment), where Compose would take the default project, `rhythm`, whichever install that is |
 | `logs [-f] [<service>]` | host | the services' logs |
@@ -30,17 +30,18 @@ On Windows PowerShell use `.\rhythm.ps1 init` and `.\rhythm.ps1 up`; every comma
 | `disconnect <adapter>` | in the engine image | turns it off; its secret files stay |
 | `connector install <folder>` | host, then the engine image | installs or upgrades a connector provider packaged apart from the engine: its manifest checked, its host token made once, its own compose project started on the stack's internal network, then its descriptor checked and recorded ([below](#connector)). The engine is not rebuilt or restarted |
 | `connector list` | in the engine image | every connector (installed providers, account adapters, plugins) and connection, with health apart from data age |
-| `dispatch status`, `dispatch configure --connection <id> [--board <id>] [--writes a,b] [--brief-file <f> \| --no-brief] [--page-settings on\|off]`, `dispatch pause\|resume\|off`, `dispatch orchestrator <thread>\|none`, `dispatch rules [<project> ...]`, `dispatch queue <project>`, `dispatch appoint`, `dispatch end`, `dispatch bind`, `dispatch inbox`, `dispatch ack`, `dispatch pool ...`, `dispatch limits`, `dispatch limit ...`, `dispatch moves`, `dispatch move` | in the engine image | the operator's side of dispatch to T3: each T3's settings, its mode, its orchestrator, each project's rules, the model pool and its limits, and what waits for a person. `--page-settings on` (alone, while dispatch runs, with `--connection` only when more than one T3 dispatches) lets Agent Team and Projects change the pool, a project's ship rule and its lead pin. See [docs/dev/dispatch.md](../docs/dev/dispatch.md#the-operators-commands) and [docs/dev/model-pool.md](../docs/dev/model-pool.md#the-operators-commands). |
+| `dispatch status`, `dispatch configure --connection <id> [--board <id>] [--writes a,b] [--brief-file <f> \| --no-brief] [--page-settings on\|off]`, `dispatch pause\|resume\|off`, `dispatch orchestrator <thread>\|none`, `dispatch rules [<project> ...]`, `dispatch policy <project>`, `dispatch completion <ticket>`, `dispatch queue <project>`, `dispatch appoint`, `dispatch end`, `dispatch bind`, `dispatch inbox`, `dispatch ack`, `dispatch pool ...`, `dispatch limits`, `dispatch limit ...`, `dispatch moves`, `dispatch move` | in the engine image | the operator's side of dispatch to T3: each T3's settings, its mode, its orchestrator, each project's rules and, read only for a publisher, its delivery policy and, for a lead's completion check, a ticket's checks, the model pool and its limits, and what waits for a person. `--page-settings on` (alone, while dispatch runs, with `--connection` only when more than one T3 dispatches) lets Agent Team and Projects change the pool, a project's ship rule and its lead and worker pins. See [docs/dev/dispatch.md](../docs/dev/dispatch.md#the-operators-commands) and [docs/dev/model-pool.md](../docs/dev/model-pool.md#the-operators-commands). |
 | `doctor` | in the engine image | checks settings, secret files and modes, secret-shaped values, enabled adapters' secrets and, when the stack is up, the engine, MCP, the app and the memory scope reports ([below](#doctor)). Exit 1 when something failed |
-| `token create <name>` | in the engine image | a harness token in `secrets/harness_<name>_token` (`--person <id>`: it speaks for that person, [below](#tokens-and-people); `--out <file>` elsewhere; `--role ingest --plugin <name>` for a plugin, in `secrets/plugin_<name>_token`; `--role work-hook` for a computer's work hooks, in `secrets/work-hook_<name>_token`, `--person <id>` to read as that person, [harness/hooks/work-hooks.md](../harness/hooks/work-hooks.md)) |
+| `token create <name>` | in the engine image | a harness token in `secrets/harness_<name>_token` (`--person <id>`: it speaks for that person, [below](#tokens-and-people); `--shared-account`: one for a household's shared AI account, which acts per call for the adult its `speaker` names, [below](#tokens-and-people); `--out <file>` elsewhere; `--role ingest --plugin <name>` for a plugin, in `secrets/plugin_<name>_token`; `--role work-hook` for a computer's work hooks, in `secrets/work-hook_<name>_token`, `--person <id>` to read as that person, [harness/hooks/work-hooks.md](../harness/hooks/work-hooks.md); `token create share-door --role share-door` for the share container, in `secrets/share-door_token`, with `sharing.enabled` on, [docs/dev/sharing.md](../docs/dev/sharing.md)) |
 | `token list`, `token revoke <name>`, `token revoke --all` | in the engine image | the enabled tokens and whom each speaks for; disable one, or every token at once after a leak |
+| `token mark <login> [--client <label>]`, `token unmark <login>` | in the engine image | marks an AI client's login as speaking for its person, or takes the mark off: a chat on it changes a project's charter, and sets the project's ship rule and permission mode, on that person's word ([docs/security.md](../docs/security.md#a-projects-charter)). Off for every login until marked. A login bound to one person, or one adult's login on a shared account (`<token>/<person>`, made the first time that adult uses it), never the shared account's own token. `--client` limits the mark to one client label, which is the client's own word. `token list` shows each mark |
 | `capture connect <name> [--person <id>] [--out <file>]`, `capture list`, `capture disconnect <name>` | in the engine image | with `memory.capture` on beside `memory.tools`: a token for `POST /capture`, the connections, and removing one, its mirrors moved to the trash ([below](#capture-connections)) |
 | `person list`, `person suspend <id>`, `person unsuspend <id>` | in the engine image | the people the install knows; suspend one, which disables their tokens at once, or lift it |
 | `person offboard <id>` | in the engine image | someone leaves: the access bound to them ends at once and their private memories go to the trash, after a preview and the id typed ([below](#offboarding-a-person)) |
 | `family add <id>`, `family remove <id>`, `family admin <id>`, `family unadmin <id>` | in the engine image | who reads Family's records once memory scopes are on, and who may change Family records others wrote ([below](#family-and-source-shares)) |
 | `share list`, `share add <person> <provider>`, `share revoke <person> <provider>` | in the engine image | one person's records from one source that Family reads once memory scopes are on ([below](#family-and-source-shares)) |
 | `scopes off` | in the engine image | switch memory scopes off on purpose, after a preview of what everyone would read ([below](#switching-memory-scopes-off)) |
-| `viewer invite <person> [--minutes <1-60>]`, `viewer list`, `viewer revoke <name>`, `viewer revoke --person <id>` | in the engine image | viewer sessions in the app, only while `app.viewers` is on, which this version refuses ([below](#viewer-sessions)) |
+| `viewer invite <person> [--minutes <1-60>]`, `viewer invite --screen <name>`, `viewer list`, `viewer revoke <name>`, `viewer revoke --person <id>`, `viewer revoke --screen <name>` | in the engine image | signing in to the app, for a person or a shared screen, only while `app.viewers` is `on` or `required` ([below](#signing-in)) |
 | `export [--person <id>] [--out <file>]` | in the engine image | native memories, as that person (or, without `--person`, the household view) reads them, into a file in Rhythm's own format ([below](#export-and-import)) |
 | `import <file> [--person <id>] [--family] [--dry-run]` | in the engine image | such a file back in: only into the scopes it names, only what that reader may write, never over anything that is here ([below](#export-and-import)) |
 | `import-second-brain <file> --person <id> [--scope-map <file>] [--write]` | in the engine image | with `memory.secondBrainImport` on: a Second Brain service's own export, for that person: what it would import, hold and skip, per scope and why, and with `--write` the import itself, never over anything that is here ([below](#importing-a-second-brain-export)) |
@@ -229,11 +230,19 @@ optional.
 
 ```sh
 ./rhythm token create alex-phone --person alex   # Alex's AI client; secrets/harness_alex-phone_token
+./rhythm token create family-ai --shared-account # the household's one shared AI account (below)
 ./rhythm token list                              # name, role, identity, creation, public ID, last use and expiry
 ./rhythm person suspend alex                     # every token bound to Alex stops working at once
 ./rhythm token revoke --all                      # after a leak: every harness, plugin and capture token, at once
 ```
 
+- `--shared-account` is for the one AI account several adults share (`../docs/security.md`, The shared AI account).
+  The token holds no person: each call names the adult in its `speaker` argument, which every tool takes, and the
+  engine reads and writes as that adult alone; a call that names nobody acts for the owner, the one current Family
+  admin (with none, or more than one, such a call is refused: name the speaker).
+  Anyone using the account can name any adult, so it is a convenience, not protection: give each person their own
+  `--person` token where they need privacy from each other. `token list` shows it as `shared-account`; `token revoke`
+  ends it and every adult it acted for.
 - `token create` and `capture connect` accept `--expires-at yyyy-MM-ddTHH:mm:ssZ`, a future UTC time.
   Without that option the token has no explicit expiry. The `id=` from `token list` identifies it in the
   engine's authenticated-call log. Last use is unknown until the next successful authentication after upgrade.
@@ -323,8 +332,9 @@ MCP or in the app does, and nothing joins or shares on its own.
   suspended person included, who reads nothing until `person unsuspend`). Taking someone out of `people` takes them
   out of Family and ends their shares at the next start.
 - An admin is a member with the admin role: `family admin` adds them to Family when they are not in it, `family
-  unadmin` leaves them a member. An admin never reads anyone's private records. Each command says when Family is left
-  without an admin, and `doctor` warns about it while scopes are on.
+  unadmin` leaves them a member. The admin role never reads anyone's private records, though with sign-in on an admin
+  can make any member's sign-in code on the Members page and sign in as them (`../docs/security.md`, Signing in). Each
+  command says when Family is left without an admin, and `doctor` warns about it while scopes are on.
 - `family remove` is refused while scopes are off and have never been on: everyone reads Family then, and the first
   start with scopes on adds everyone in `people` to Family, so it would be undone. Take someone out once scopes are on.
   Only that first start adds anyone: switching on again after `scopes off` leaves Family as it was, so after it
@@ -342,17 +352,21 @@ MCP or in the app does, and nothing joins or shares on its own.
   (someone taken out of `people`, the switch's first start). The trail is never changed or removed; nothing shows it
   yet ([docs/dev/memory.md](../docs/dev/memory.md) section 4).
 
-## Viewer sessions
+## Signing in
 
-Off unless `rhythm.yaml` says `app.viewers: on`, which this version refuses (`../docs/security.md`, Viewer sessions).
-With them on, someone at the app can see what one person sees by typing a code the operator made for that person:
+Off unless `rhythm.yaml` says `app.viewers: on` or `required` (`../docs/security.md`, Signing in). With it on, someone
+at the app signs in as one person by typing a code made for that person, and a shared screen signs in with a screen
+code to see the household's things only. A Family admin makes the same codes on the app's Members page; these commands
+work on the host whatever the app shows:
 
 ```sh
 ./rhythm viewer invite alex                # prints a code such as 7K3M-Q9TD-2HXA: once, within 15 minutes
 ./rhythm viewer invite alex --minutes 60   # at most an hour
-./rhythm viewer list                       # viewer-alex-1a2b3c4d  alex  2026-11-01, and codes still waiting
+./rhythm viewer invite --screen kitchen    # a code for the kitchen screen: the household's things only
+./rhythm viewer list                       # viewer-alex-1a2b3c4d  alex  2026-11-01, screens, and codes still waiting
 ./rhythm viewer revoke viewer-alex-1a2b3c4d
 ./rhythm viewer revoke --person alex       # every session of Alex's and their unused codes
+./rhythm viewer revoke --screen kitchen    # the kitchen screen's sessions and unused codes
 ```
 
 - A code opens one session in one browser, once, and is shown only here; the database keeps its SHA-256. Give it to
@@ -599,7 +613,8 @@ so they read `rhythm.yaml` (and need it valid), and `help` lists them only then.
   revision; one that has stays held, and the answer says to read it again. `--family`, `--private`, `--reason` and
   `--limit`/`--next` narrow and page the queue.
 - `capsule` puts a memory into a slot of its own scope's capsule (theirs, or Family's): `core` with `identity`,
-  `preferences`, `constraints` or `principles`, or `project` with `current-state`, `decisions` or `open-questions` for a
+  `preferences`, `constraints`, `principles` or `agent-rules` (the standing rules for agents, a Family memory only), or
+  `project` with `current-state`, `decisions` or `open-questions` for a
   memory in a project (that project's capsule); `none` takes it out. Every AI client of that scope reads the capsule
   first, and it serves a slotted memory only while it is confirmed (canonical) and not held; the answer says when it
   waits for either, and a slot two memories fill is left out until one leaves it. `--revision` changes it only as of
@@ -724,6 +739,26 @@ curl -X POST http://127.0.0.1:8181/capture -H "Authorization: Bearer $(cat deplo
   overwritten), or name another with `--out`. `token list` shows capture tokens too, and `doctor` checks their files.
 - With memory scopes off a token bound to a person writes into the household, where everyone reads it; `capture connect` and
   `capture list` say so, in the mode the install is in.
+
+## The grill's instructions
+
+With `memory.grill: on` beside `memory.tools: on` in `rhythm.yaml` (each off by default; off, the command answers as one
+the engine does not know), AI clients get the `grill` tool, and these commands show and change the words it hands them
+([docs/dev/grill.md](../docs/dev/grill.md)):
+
+```sh
+./rhythm grill show                                  # the words in force: the shipped default, or the revision stored
+./rhythm grill set --file grill.md --reason "shorter" # a file's words in force (1-20 000 characters of text)
+./rhythm grill default                               # the shipped default again
+./rhythm grill history --limit 5                     # the changes, newest first: revision, when, length, reason
+```
+
+- The next grill reads the change: no release, no restart. Each change is a row of its own, so `history` keeps them
+  all; `default` writes one too.
+- Only this command changes them. No AI client has a tool that does, so no conversation can rewrite what every later
+  grill asks.
+- The file is read in the engine image, so give a path under the deploy folder (`/work`), as `--grill-prompt-file`
+  takes one.
 
 ## What the daily jobs did
 
@@ -868,6 +903,13 @@ restored state ([backups](../docs/backups.md)).
   setting off by default, a connector turned off and a token revoked, and at its end with every setting on but
   `app.viewers`, a capture connection made and one disconnected, each time for an upgrade and for one that rolls back;
   the last upgrade moves to a new tag, and from there `.env` alone says which images run.
+  Its last step before `down -v` switches signing in on: Alex signs in with a one-time code, sets up her vault and
+  locks a Private note and a file through the app's `/api/vault`, with the app's own vault code run by Node
+  (`cli/e2e-vault.mjs`, which is why the run needs Node 22.18 or later). A backup snapshot made after the lock (restored
+  to a folder, its database dump made plain), the database dumped plain, the engine's data folder with the archive,
+  the stack's logs, the search index and her AI token's search and recall then hold no word of either and no form of
+  her passphrase, the recovery kit or the vault key; the same scans, run on a backup made just before the lock, must
+  find the words first. It prints one line of counts, never a key.
   A step that proves part of a story names it, and its line in the output says so (`== <step>  [story 1]`).
 - `sh cli/lifecycle.sh` in a checkout without an install (SB-P3-16): a fresh install's native memory lifecycle with
   Rhythm alone, in a throwaway stack of its own (project, tag and ports from the environment, default

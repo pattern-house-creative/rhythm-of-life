@@ -66,7 +66,10 @@ server reaches a function.
 Vercel Functions take and answer at most 4.5 MB. So a document added here may be smaller than the 5 MiB the app
 allows, and the reader shows a document's original file (`/api/document-file`) only up to 4 MiB: a larger one shows
 its saved text, saying so, and opens in full from the install's own address
-([docs/adapters/documents.md](../../docs/adapters/documents.md)).
+([docs/adapters/documents.md](../../docs/adapters/documents.md)). A dashboard's page (up to 2,000,000 characters) reaches
+the browser as JSON in one answer: about 2 MB for a page of plain ASCII, more for one with other characters, and twice
+that in Studio, which carries a candidate and a preview. A page whose answer is over 4.5 MB does not open here; it opens
+from the install's own address.
 
 The app reads those files from the engine's `GET /app/documents/<id>`, beside `/mcp` (`contracts/README.md` 1.5). An
 exposure that passes only `/mcp`, such as the Cloudflare recipe's MCP host name, leaves every document showing its

@@ -22,11 +22,17 @@ services:
       TUNNEL_TOKEN_FILE: /run/secrets/cloudflare_tunnel_token
       # A container never replaces its own binary; a new version comes with a new image. The image sets this too.
       NO_AUTOUPDATE: "true"
+      # Its metrics server (/metrics, /ready) on this container alone: in a container cloudflared binds it to every
+      # interface by default (0.0.0.0:20241), which would put it on each network it joins, the share network included.
+      # Nothing in the stack reads it; `docker compose exec cloudflared` reaches it if you need to.
+      TUNNEL_METRICS: 127.0.0.1:20241
     secrets:
       - cloudflare_tunnel_token
     networks:
       # A two-host tunnel needs the app and engine. An MCP-only tunnel can use egress.
       - ${RHYTHM_CLOUDFLARE_NETWORK:-edge}
+      # The share address's service, http://share:8080, when the share profile runs (docs/dev/sharing.md).
+      - share
     read_only: true
     cap_drop:
       - ALL

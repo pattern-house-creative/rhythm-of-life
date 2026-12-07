@@ -213,7 +213,7 @@ const searches = (retrieve: ReturnType<typeof vi.fn<Retrieve>>) =>
   retrieve.mock.calls.filter(([operation]) => operation === "search");
 async function type(text: string, paste = false) {
   const user = userEvent.setup();
-  const box = screen.getByRole("textbox", { name: "Search knowledge" });
+  const box = screen.getByRole("textbox", { name: "Search the sky" });
   if (paste) {
     await user.click(box);
     await user.paste(text);
@@ -364,7 +364,7 @@ it("opens a star it found off the sky with its links, kept until Home, the sky's
   await act(async () => {});
   expect(drawn(container)).toEqual([...before, gate.id, orchard.id].sort());
   expect(drawn(container)).not.toContain(fence.id);
-  expect(screen.getByRole("textbox", { name: "Search knowledge" })).toHaveValue(
+  expect(screen.getByRole("textbox", { name: "Search the sky" })).toHaveValue(
     "",
   );
   expect(

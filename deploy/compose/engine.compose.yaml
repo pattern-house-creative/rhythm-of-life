@@ -113,6 +113,8 @@ services:
       - internal
       - egress
       - edge
+      # The share container reaches its door here, POST /share, with the share door's token (docs/dev/sharing.md).
+      - share
     healthcheck:
       test: ["CMD", "rhythm-engine", "healthcheck"]
       interval: 15s

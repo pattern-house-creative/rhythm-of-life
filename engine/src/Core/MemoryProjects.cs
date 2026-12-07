@@ -221,6 +221,16 @@ public sealed partial class MemoryStore
         return known;
     }
 
+    public async Task<JsonObject> CollectionPrivacy(Guid principal, Guid id, string scope, string? basis, Guid[]? selected,
+        MemoryCall call, CancellationToken ct)
+    {
+        NoKey(call);
+        using var doc = await ProjectWrite("SELECT collection_privacy(@principal,@id,@scope,@basis,@selected,@channel,@client)::text",
+            principal, call, ct, ("id", NpgsqlDbType.Uuid, id), ("scope", NpgsqlDbType.Text, scope),
+            ("basis", NpgsqlDbType.Text, basis), ("selected", NpgsqlDbType.Array | NpgsqlDbType.Uuid, selected));
+        return JsonObject.Create(doc.RootElement.Clone())!;
+    }
+
     // A readable project's slug, or null.
     async Task<string?> Slug(Guid principal, Guid project, CancellationToken ct)
     {

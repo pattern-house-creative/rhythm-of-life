@@ -5,10 +5,10 @@ using Npgsql;
 namespace Knowledge.Connectors;
 
 // dispatch_handoff (docs/dev/dispatch.md, The hand-off tool): the orchestrator appoints, splits, routes and wakes leads
-// and replaces a project lead; a lead gives tickets back (propose) or raises a conflict (escalate), and a project lead
-// settles one (settle). Who works a ticket is the lead's own choice, made with T3's delegate_task and never asked of
-// Rhythm (D21). The caller is checked in T3 (its active run holds the exact call), the decision is recorded once under
-// its id, and a retry answers what was recorded.
+// and replaces a project lead; a lead gives tickets back (propose), raises a conflict (escalate) or ends a claim no live
+// thread can use (recover, DispatchRecovery.cs), and a project lead settles one (settle). Who works a ticket is the
+// lead's own choice, made with T3's delegate_task and never asked of Rhythm (D21). The caller is checked in T3 (its active
+// run holds the exact call), the decision is recorded once under its id, and a retry answers what was recorded.
 public sealed partial class Dispatcher
 {
     public const int MaxChoiceChars = 8000, MaxTickets = 100;
@@ -55,7 +55,7 @@ public sealed partial class Dispatcher
         var project = Field(choice, "project", 64);
         var op = Field(choice, "op", 20);
         if (op is "self" or "worker" or "attach") throw new ConnectorRefused(NoExecutionOps);
-        var tickets = Tickets(choice, op is not ("appoint" or "escalate" or "settle" or "file"));
+        var tickets = Tickets(choice, op is not ("assessment" or "appoint" or "escalate" or "settle" or "file" or "look" or "check" or "dispute"));
         var (k, connection, _) = await ProjectT3(project, ct);
         if (k.Mode != DispatchSettings.On) throw new ConnectorRefused("Dispatch is not on for this project's T3 now: try again once it is.");
         var readable = await ConnectorStatus.Readable(store.Source, caller, ct);
@@ -69,10 +69,12 @@ public sealed partial class Dispatcher
                 """, ct, ("ids", tickets), ("p", project), ("all", readable is null), ("subjects", readable?.ToArray() ?? []));
             if (visible.Count != tickets.Length) throw new ConnectorRefused("The selected tickets are unavailable in this project.");
         }
-        var coordinator = op is "appoint" or "route" or "split" or "wake";
+        var coordinator = op is "assessment" or "appoint" or "route" or "split" or "wake";
         string? actor;
         // The orchestrator settles an escalation that came to it without naming a lead of its own, and files with none.
         if (coordinator || op is "settle" or "file" && choice["lead"] is null) actor = k.Orchestrator;
+        // The checker's findings come from the thread Rhythm started for the goal's running look (migration 135).
+        else if (op == "check") actor = await CheckerThread(connection, choice, ct);
         else
         {
             var lead = await store.Lead(Id(choice, "lead"), ct);
@@ -82,13 +84,27 @@ public sealed partial class Dispatcher
         // A filing longer than T3's record of the call can hold whole could never be confirmed: refused before it is looked for.
         if (op == "file" && FiledChoiceTooLong(SentLength(choice)) is { } tooLong) throw new ConnectorRefused(tooLong);
         if (actor is null) throw new ConnectorRefused(op == "file" ? NotYoursToFile
+            : op == "check" ? "No look of this goal is running on this project's T3 now: nothing was recorded."
             : coordinator || op == "settle" && choice["lead"] is null ? "No orchestrator thread is set for this T3." : "That lead is not an open lead of this project.");
-        if (!await runtime.CalledHandoff(connection, actor, decisionId, choice, ct))
+        // The orchestrator's thread is usually idle when a lead acts, and T3 then shows it with no active run to read. For an
+        // orchestrator's op that only ends the look at its thread: the lead's threads are still read below.
+        bool called, idle = false;
+        try { called = await runtime.CalledHandoff(connection, actor, decisionId, choice, ct); }
+        catch (ConnectorRefused e) when (coordinator && e.Message == T3Runtime.NoActiveRun) { called = false; idle = true; }
+        if (!called)
         {
+            // An orchestrator's op that T3 shows in one of the project's lead threads instead: that lead could repeat it forever
+            // and never confirm it, so it is refused, naming who sends it and what the lead asks for. Nothing is recorded,
+            // and what a lead may do is unchanged.
+            if (coordinator && await LeadThatCalled(connection, project, actor, decisionId, choice, ct) is { } sender)
+                throw new ConnectorRefused(OrchestratorsOp(op, actor, sender.Id));
+            // Shown nowhere, with the orchestrator idle: refused as before, saying who sends it. Nothing is recorded.
+            if (idle) throw new ConnectorRefused($"{T3Runtime.NoActiveRun} {OnlyTheOrchestrator(op, actor)}");
             // Some providers publish the tool input only after its response. This read-only acknowledgement can then be
             // observed as a successful local call. Only a subsequent verified call may change anything.
             return new() { ["decisionId"] = decisionId, ["sourceConfirmed"] = false, ["status"] = AwaitingSource,
                 ["detail"] = "Repeat the identical call now from the responsible thread in this active run. This response authorizes no work."
+                    + (coordinator ? " " + OnlyTheOrchestrator(op, actor) : "")
                     + (op == "file" ? " If you are the orchestrator or this project's lead, repeat the identical call from your own thread; a worker tells its lead instead." : "") };
         }
         // Concurrent callers of one decision receive the same completed attempt; a lost connection releases this lock.
@@ -97,6 +113,14 @@ public sealed partial class Dispatcher
         var decision = await Decide(decisionId, actor, choice, ct, filer);
         var answer = new JsonObject { ["decisionId"] = decisionId, ["sourceConfirmed"] = true };
         var named = decision["tickets"] is JsonArray chosen ? chosen.Select(t => (Guid)t!).ToArray() : tickets;
+        if (op == "assessment")
+        {
+            answer["status"] = "Review recorded.";
+            answer["finding"] = decision["finding"]?.DeepClone();
+            if (decision["rule"] is { } rule) answer["rule"] = rule.DeepClone();
+            await tx.CommitAsync(ct);
+            return answer;
+        }
         if (!coordinator)
         {
             var (said, detail) = op switch
@@ -104,15 +128,38 @@ public sealed partial class Dispatcher
                 "escalate" => Escalated(decision),
                 "settle" => ("Settled: each lead named in tell is told.", (string?)null),
                 "file" => (FiledWords(decision), null),
+                "select" => decision["target"] is null ? ("Worker is waiting for an eligible account and model.", (string?)decision["reason"])
+                    : ("Worker target resolved. Use the returned target to delegate this ticket.", null),
+                "assign" => ("Worker assigned to this grant. The worker can now claim from its own thread.", null),
+                "recover" => (RecoveredWords, null),
+                "look" or "check" or "dispute" => (LookWords(op, decision), null),
                 _ => ("Tickets given back: the orchestrator is asked to route them.", null),
             };
             answer["status"] = said;
             if (detail is not null) answer["detail"] = detail;
+            if (op == "select")
+            {
+                foreach (var key in new[] { "target", "name", "reason" }) answer[key] = decision[key]?.DeepClone();
+                // Keep the confirmed selection in the decision log. The catalog can be larger
+                // than one log entry and a replay needs the currently available alternatives.
+                var ticket = (await store.Tickets(named, ct)).GetValueOrDefault(named.Single());
+                if (ticket?.ProjectId is Guid projectId)
+                {
+                    var (pool, offer) = await Models.Pool(runtime, connection, ct, write: false, requested: choice["selection"] as JsonObject);
+                    var scoped = AccountRouting.Scope(pool, offer, projectId, "worker", Pin.Of(ticket.Tags), choice["selection"] as JsonObject);
+                    answer["choices"] = ModelPool.SwitchChoices(scoped, offer, await Models.Limits(connection.Id, ct), time.GetUtcNow());
+                }
+            }
             if (op == "escalate") answer["recipient"] = decision["recipient"]?.DeepClone();
+            // The claim it ended: its label, when it was taken and by which thread, never its id.
+            if (op == "recover") answer["ended"] = decision["ended"]?.DeepClone();
+            if (op is "look" or "check" or "dispute")
+                foreach (var field in new[] { "goal", "look", "number", "state", "unchanged", "outcome", "findings", "lead", "cards", "finding", "card" })
+                    if (decision[field] is { } value) answer[field] = value.DeepClone();
             answer["tickets"] = await store.Deliveries(named, ct);
             if (op == "file")
             {
-                foreach (var field in new[] { "filed", "type", "state", "approved", "grant", "differs" }) answer[field] = decision[field]?.DeepClone();
+                foreach (var field in new[] { "filed", "type", "state", "approved", "grant", "differs", "goal", "done_line", "source" }) answer[field] = decision[field]?.DeepClone();
                 // Its links on save, now that the ticket and its record have committed (MemoryStore.CreateWorkIn draws none).
                 if (filer?.Memories.Inference is { } inference && Guid.TryParse(decision["filed"]?.ToString(), out var filedTicket) && (bool?)decision["hold"] != true)
                     try { await inference.Run(filer.Caller, filedTicket, new MemoryCall("mcp", filer.Client), ct); }
@@ -146,9 +193,38 @@ public sealed partial class Dispatcher
         foreach (var field in status) answer[field.Key] = field.Value?.DeepClone();
         if ((string?)status["thread"] is { } acknowledged) answer["link"] = T3Runtime.DeepLink(connection, acknowledged);
         answer["tickets"] = await store.Deliveries(named, ct);
+        // The approved tickets handed with the chosen ones because they wait on them (Tickets that wait on others).
+        if (decision["waiting"] is JsonArray waiting) answer["waiting"] = waiting.DeepClone();
         if (notes.FirstOrDefault() is { } note) answer["detail"] = note;
         await tx.CommitAsync(ct);
         return answer;
+    }
+
+    // How a lead reaches the orchestrator: a message to its thread. Said by the refusals that send a lead there.
+    internal static string AskOrchestrator(string? orchestrator) =>
+        $"message the orchestrator's thread{(orchestrator is null ? "" : $" ({orchestrator})")} with t3_thread_send, naming the tickets and why";
+
+    // Who sends an orchestrator's op (appoint, split, route, wake, assessment), said wherever the sender is not yet known.
+    internal static string OnlyTheOrchestrator(string op, string orchestrator) =>
+        $"Only the orchestrator sends op {op}, from its own thread: a lead or worker does not repeat it, and asks the orchestrator instead: {AskOrchestrator(orchestrator)}.";
+
+    // Said to a lead whose thread sent an op only the orchestrator sends (appoint, split, route, wake, assessment).
+    internal static string OrchestratorsOp(string op, string orchestrator, Guid lead) =>
+        $"Only the orchestrator sends dispatch_handoff op {op}. This call came from lead {lead:D}'s thread, so it can never be confirmed; nothing was recorded. Do not repeat it. "
+        + (op is "wake" or "route"
+            ? $"For a fresh arrival of your tickets (Rhythm picks their worker target again), ask the orchestrator: {AskOrchestrator(orchestrator)}. To see a ticket's current worker target yourself, use op select."
+            : $"Ask the orchestrator for it: {AskOrchestrator(orchestrator)}.");
+
+    // The open lead of this project whose own thread holds this exact call, the lead the choice names first. A thread T3
+    // cannot show now (no active run, a failed read) holds no evidence, so it is passed over.
+    async Task<DispatchLead?> LeadThatCalled(Connection connection, string project, string orchestrator, Guid decisionId, JsonObject choice, CancellationToken ct)
+    {
+        var named = choice["lead"] is JsonValue value && Guid.TryParse(value.ToString(), out var id) ? id : Guid.Empty;
+        foreach (var lead in (await store.Leads(connection.Id, true, ct))
+                     .Where(l => l.Project == project && l.Thread is { } thread && thread != orchestrator).OrderBy(l => l.Id == named ? 0 : 1))
+            try { if (await runtime.CalledHandoff(connection, lead.Thread!, decisionId, choice, ct)) return lead; }
+            catch (Exception e) when (e is ConnectorRefused or RuntimeCallFailed) { }
+        return null;
     }
 
     // A decision, once under its id: a retry with the same actor and choice answers what was recorded (a refusal too);
@@ -158,8 +234,8 @@ public sealed partial class Dispatcher
         var project = Field(d, "project", 64);
         var op = Field(d, "op", 20);
         if (op is "self" or "worker" or "attach") throw new ConnectorRefused(NoExecutionOps);
-        if (op is not ("appoint" or "split" or "route" or "wake" or "propose" or "escalate" or "settle" or "file"))
-            throw new ConnectorRefused("op is appoint, split, route, wake, propose, escalate, settle or file.");
+        if (op is not ("assessment" or "appoint" or "split" or "route" or "wake" or "propose" or "escalate" or "settle" or "file" or "select" or "assign" or "recover" or "look" or "check" or "dispute"))
+            throw new ConnectorRefused("op is appoint, split, route, wake, propose, escalate, settle, file, select, assign, recover, look, check, dispute or assessment.");
         if (d.ToJsonString().Length > MaxChoiceChars) throw new ConnectorRefused($"A choice is at most {MaxChoiceChars} characters.");
         var (k, connection, t3Project) = await ProjectT3(project, ct);
         if (k.Mode != DispatchSettings.On) throw new ConnectorRefused("Dispatch is not on for this project's T3 now.");
@@ -226,8 +302,17 @@ public sealed partial class Dispatcher
         var orchestrating = op is "appoint" or "split" or "route" or "wake";
         if (orchestrating && k.Orchestrator != actor) throw new ConnectorRefused("Only the configured orchestrator appoints, splits, routes or wakes leads.");
         if (op == "escalate") return await Escalate(db, connection, projectId, project, actor, id, d, ct);
+        if (op == "assessment") return await Assessment(db, connection, project, actor, d, ct);
         if (op == "settle") return await Settle(db, connection, k, projectId, project, actor, d, ct);
         if (op == "file") return await File(db, connection, k, projectId, project, actor, id, d, filer, ct);
+        if (d.ContainsKey("selection") && op is not ("appoint" or "split" or "select"))
+            throw new ConnectorRefused("A model selection belongs to appoint, split or a lead's select decision.");
+        if (op == "select") return await SelectWorker(db, principal, connection, projectId, actor, d, ct);
+        if (op == "assign") return await AssignWork(db, principal, connection, projectId, t3Project, actor, id, d, k.Orchestrator, ct);
+        if (op == "recover") return await RecoverClaim(db, principal, connection, projectId, actor, d, ct);
+        if (op == "look") return await Look(db, principal, connection, projectId, actor, d, ct);
+        if (op == "check") return await Check(db, principal, projectId, actor, id, d, ct);
+        if (op == "dispute") return await Dispute(db, principal, connection, projectId, actor, d, ct);
         var tickets = Tickets(d, op is not "appoint");
         // Replacing the project lead: the project's current project lead (or its newest, closed since), whose tickets the
         // new lead takes.
@@ -284,7 +369,8 @@ public sealed partial class Dispatcher
         if (op == "route")
         {
             destinationLead = Id(d, "lead");
-            if (!live.Any(l => (Guid)l["id"]! == destinationLead && WithinCap(l))) throw new ConnectorRefused("That lead cannot take work in this project.");
+            if (!live.Any(l => (Guid)l["id"]! == destinationLead && WithinCap(l)))
+                throw new ConnectorRefused(await NotRoutable(db, connection.Id, projectId, destinationLead, live, cap, ct));
             if (approvals.Any(a => a!["lead"] is not null && (string?)a["lead_state"] != DispatchLead.Closed && !Unstarted(a)))
                 throw new ConnectorRefused("A named ticket was started under another lead: only its own lead gives it back.");
         }
@@ -311,16 +397,16 @@ public sealed partial class Dispatcher
             }
             if (approvals.Any(a => a!["lead"] is not null && (string?)a["lead_state"] != DispatchLead.Closed))
                 throw new ConnectorRefused("A named ticket is handed to a lead already: route it instead.");
-            // Rhythm picks the lead's model when it launches it; a model an older brief names is ignored.
+            var selection = await LeadSelection(connection, projectId, d, ct);
             var title = Field(d, "title", T3Runtime.MaxTitle);
             string? baseRef = d["baseRef"] is null ? null : Field(d, "baseRef", 180);
             if (baseRef is not null && (!Regex.IsMatch(baseRef, "^[A-Za-z0-9][A-Za-z0-9./_-]*$") || baseRef.Contains(".."))) throw new ConnectorRefused("Use the verified Git base ref.");
             destinationLead = Guid.NewGuid();
             await DispatchStore.Write(db, """
-                INSERT INTO dispatch_leads(id,connection_id,project_id,t3_project,request,title,state,source,scope,base_ref,from_origin,requested_mode)
-                VALUES(@id,@c,@p,@t,gen_random_uuid(),@title,'launching','orchestrator',nullif(@s,''),nullif(@b,''),@origin,@cap)
+                INSERT INTO dispatch_leads(id,connection_id,project_id,t3_project,request,title,state,source,scope,base_ref,from_origin,requested_mode,model_choice)
+                VALUES(@id,@c,@p,@t,gen_random_uuid(),@title,'launching','orchestrator',nullif(@s,''),nullif(@b,''),@origin,@cap,@choice::jsonb)
                 """, ct, ("id", destinationLead), ("c", connection.Id), ("p", projectId), ("t", t3Project), ("title", title), ("s", scope), ("b", baseRef ?? ""),
-                ("origin", (bool?)d["startFromOrigin"] ?? false), ("cap", cap));
+                ("origin", (bool?)d["startFromOrigin"] ?? false), ("cap", cap), ("choice", selection?.ToJsonString()));
             if (replaced is not null)
             {
                 // The new project lead takes the old one's open tickets (started ones too: their own lead changed) with every
@@ -375,12 +461,17 @@ public sealed partial class Dispatcher
         foreach (var ticket in tickets)
             if (!await DispatchStore.Hand(db, principal, ticket, destinationLead, replaced is null ? op : "route", ct))
                 throw new ConnectorRefused("A selected ticket changed, was claimed or withdrawn.");
+        // The approved tickets that wait only on work this lead holds now go to it with that work (docs/dev/dispatch.md,
+        // Tickets that wait on others): named in the answer beside the tickets chosen, and in waiting.
+        var behind = await HandWaiting(db, principal, connection.Id, destinationLead, replaced is null ? op : "route", ct);
+        tickets = [.. tickets, .. behind];
         // A request answered: the next pass asks again if tickets still wait.
         await DispatchStore.Write(db, """
             UPDATE dispatch_log SET closed_at=now() WHERE kind='notice' AND event IN ('request','missing_lead') AND connection_id=@c AND closed_at IS NULL
               AND (detail->>'project'=@p::text OR ticket=ANY(@t))
             """, ct, ("c", connection.Id), ("p", projectId), ("t", tickets));
         var answer = new JsonObject { ["lead"] = destinationLead, ["count"] = tickets.Length, ["tickets"] = new JsonArray([.. tickets.Select(t => (JsonNode)t)]) };
+        if (behind.Count > 0) answer["waiting"] = new JsonArray([.. behind.Select(t => (JsonNode)t)]);
         if (replaced is not null)
         {
             answer["replaced"] = replaced.Id;
@@ -431,7 +522,8 @@ public sealed partial class Dispatcher
         var projectLead = await store.ProjectLead(connection.Id, projectId, ct);
         var seen = projectLead?.Thread is { } plThread ? await Seen(db, connection.Id, plThread, ct) : null;
         var canStart = projectLead is not { State: DispatchLead.Launching } || await DispatchStore.CanStart(db, projectLead.Id, ct);
-        var route = DispatchRouting.Recipient(caller, about, other, projectLead is null ? null : new(projectLead, seen, canStart), time.GetUtcNow());
+        var holds = projectLead is not null && await DispatchStore.Holds(db, projectLead.Id, ct);
+        var route = DispatchRouting.Recipient(caller, about, other, projectLead is null ? null : new(projectLead, seen, canStart, holds), time.GetUtcNow());
         if (route.Refusal is { } refused) throw new ConnectorRefused(refused);
         var result = new JsonObject
         {
@@ -457,6 +549,28 @@ public sealed partial class Dispatcher
             }
         }
         return result;
+    }
+
+    // Why a route to this lead is refused, with what to do (docs/dev/dispatch.md, Leads): a lead of this project's above its
+    // permission mode, or one dispatch_routable_leads leaves out, named by its state or its thread's as T3 last showed it,
+    // at the database's time (the view's).
+    static async Task<string> NotRoutable(NpgsqlConnection db, Guid connection, Guid projectId, Guid lead, JsonObject[] live, string cap, CancellationToken ct)
+    {
+        if (live.FirstOrDefault(l => (Guid)l["id"]! == lead) is { } above)
+            return DispatchRouting.AboveMode((string?)above["mode"] ?? "full-access", cap);
+        var row = (await DispatchStore.Rows(db, $"""
+            SELECT l.state,l.created_at,t.thread_id IS NULL AS unknown,t.gone_at IS NOT NULL AS gone,coalesce(t.archived,false) AS archived,
+              coalesce(t.settled,false) AS settled,t.observed_at,t.status,t.collection IS DISTINCT FROM p.slug AS elsewhere,now() AS at,
+              {DispatchStore.HoldsWork("l.id")} AS holds
+            FROM dispatch_leads l JOIN memory_projects p ON p.id=l.project_id
+            LEFT JOIN agent_threads t ON t.connection_id=l.connection_id AND t.thread_id=l.thread
+            WHERE l.id=@l AND l.project_id=@p AND l.connection_id=@c
+            """, ct, ("l", lead), ("p", projectId), ("c", connection))).FirstOrDefault();
+        if (row is null) return DispatchRouting.NotALead;
+        var thread = (bool)row["unknown"]! ? new DispatchRouting.ThreadSeen(true, false, false, false, null)
+            : new DispatchRouting.ThreadSeen(false, (bool)row["gone"]!, (bool)row["archived"]!, (bool)row["settled"]!, (DateTimeOffset?)row["observed_at"]);
+        return DispatchRouting.Unroutable((string)row["state"]!, (DateTimeOffset)row["created_at"]!, thread, (string?)row["status"], (bool)row["elsewhere"]!,
+            (bool)row["holds"]!, (DateTimeOffset)row["at"]!) ?? DispatchRouting.CannotTakeWork + ".";
     }
 
     // What T3 last showed of a thread, for the routing's availability check.
@@ -527,7 +641,8 @@ public static class DispatchRouting
     // What T3 last showed of a thread: unknown to Rhythm, gone, archived, settled, and when it was last observed.
     public sealed record ThreadSeen(bool Unknown, bool Gone, bool Archived, bool Settled, DateTimeOffset? ObservedAt);
     // CanStart: for a launching project lead, whether it holds a ticket its launch can start (it launches with none otherwise).
-    public sealed record ProjectLeadSeen(DispatchLead Lead, ThreadSeen? Thread, bool CanStart = true);
+    // Holds: whether it holds an unfinished ticket (DispatchStore.HoldsWork), so a settled thread keeps it from nothing.
+    public sealed record ProjectLeadSeen(DispatchLead Lead, ThreadSeen? Thread, bool CanStart = true, bool Holds = false);
     // recipient owner, self, project_lead or orchestrator; the notice's event, role and lead (none for owner and self); why;
     // or the refusal.
     public sealed record Route(string? Recipient, string? Event, string? Role, Guid? To, string? Why, string? Refusal = null);
@@ -536,9 +651,10 @@ public static class DispatchRouting
     public const string NameTheOther = "Name the other open lead (other) from dispatch queue";
 
     // Why a project lead cannot take a conflict now, or null when it can: closed or held; launching with no ticket it can
-    // start (it never launches); its thread gone, archived or settled; or not observed in the last five minutes. Launching
-    // with a ticket to start, waiting for usage or holding a question for the owner is available: its notice waits for it.
-    public static string? Unavailable(string state, ThreadSeen? thread, DateTimeOffset now, bool canStart = true) => state switch
+    // start (it never launches); its thread gone, archived, or settled while it holds no unfinished ticket (holds: a
+    // message still reaches a settled thread); or not observed in the last five minutes. Launching with a ticket to start,
+    // waiting for usage or holding a question for the owner is available: its notice waits for it.
+    public static string? Unavailable(string state, ThreadSeen? thread, DateTimeOffset now, bool canStart = true, bool holds = false) => state switch
     {
         DispatchLead.Closed => "it is closed",
         DispatchLead.Held => "it is held: its launch outcome is uncertain",
@@ -546,10 +662,51 @@ public static class DispatchRouting
         _ when thread is null || thread.Unknown => "T3 has not shown its thread",
         _ when thread.Gone => "its thread is gone from T3",
         _ when thread.Archived => "its thread is archived",
-        _ when thread.Settled => "its thread is settled",
+        _ when thread.Settled && !holds => "its thread is settled and it holds no unfinished ticket",
         _ when thread.ObservedAt is not { } seen || seen < now - Observed => "its thread was not observed in the last five minutes",
         _ => null,
     };
+
+    // A route refused (docs/dev/dispatch.md, Leads): which state keeps the lead from new work, and what to do about it.
+    public const string CannotTakeWork = "That lead cannot take work in this project";
+    public const string NotALead = CannotTakeWork + ": it is not a lead of this project on this T3. Name one from dispatch queue.";
+    static string Refused(string why, string todo) => $"{CannotTakeWork}: {why}. {todo}";
+    const string AgainOrAppoint = "and route again, or appoint a new lead.";
+
+    // A lead of the project running in a mode above the project's (T3's names for both).
+    public static string AboveMode(string mode, string cap) =>
+        Refused($"it runs in {T3Runtime.ModeLabel(mode) ?? mode}, above this project's {T3Runtime.ModeLabel(cap) ?? cap}", "Route to a lead within it, or appoint one.");
+
+    // Why a lead of the project takes no new work, with what to do, or null when it does: the lead and its thread as
+    // dispatch_routable_leads reads them (migration 123), the first that applies in this order. created: when the lead was
+    // made (a running lead T3 has not shown yet takes work for five minutes); status: its thread's in T3; elsewhere: its
+    // thread is in another T3 project; holds: an approval in force handed to it names a ticket not Done or Cancelled, so a
+    // settled thread keeps it from nothing.
+    public static string? Unroutable(string state, DateTimeOffset created, ThreadSeen? thread, string? status, bool elsewhere, bool holds, DateTimeOffset now)
+    {
+        if (state == DispatchLead.Launching) return null;
+        if (state == DispatchLead.Closed) return Refused("it is closed", "Route to an open lead of this project, or appoint one.");
+        if (state == DispatchLead.Held)
+            return Refused("it is held: T3's answer to its launch was lost, and only the owner binds or ends it (rhythm dispatch bind or end)",
+                "Route to another lead meanwhile, or appoint one.");
+        if (state != DispatchLead.Running) return CannotTakeWork + ".";
+        if (thread is null || thread.Unknown)
+            return created > now - Observed ? null : Refused("T3 has not shown its thread in the five minutes since it launched",
+                "Wait until dispatch queue shows it routable " + AgainOrAppoint);
+        if (thread.Gone) return Refused("its T3 thread is gone from T3", "Route to another open lead, or appoint a new lead.");
+        if (thread.Archived) return Refused("its T3 thread is archived", "Unarchive it in T3 (t3_thread_organize unarchive) " + AgainOrAppoint);
+        if (elsewhere) return Refused("its T3 thread is in another T3 project", "Route to a lead of this project, or appoint one.");
+        if (thread.ObservedAt is not { } seen || seen < now - Observed)
+            return Refused("Rhythm has not seen its T3 thread in the last five minutes",
+                "Check that T3 is reachable, wait until dispatch queue shows the lead routable " + AgainOrAppoint);
+        if (status is "cancelled" or "rolled_back")
+            return Refused($"its T3 thread is {(status == "cancelled" ? "cancelled" : "rolled back")}",
+                "Send it a message in T3 to start a new turn " + AgainOrAppoint);
+        if (thread.Settled && !holds)
+            return Refused("its T3 thread is settled and it holds no unfinished ticket",
+                "Unsettle its thread in T3 (t3_thread_organize unsettle) " + AgainOrAppoint);
+        return null;
+    }
 
     public static Route Recipient(DispatchLead caller, string about, DispatchLead? other, ProjectLeadSeen? projectLead, DateTimeOffset now)
     {
@@ -562,7 +719,7 @@ public static class DispatchRouting
         var pl = projectLead?.Lead;
         if (pl is { State: not DispatchLead.Closed } && pl.Id == caller.Id) return new("self", null, null, null, "you are this project's lead");
         if (pl is null) return new("orchestrator", "lead_unavailable", "orchestrator", caller.Id, "this project has no project lead yet");
-        if (Unavailable(pl.State, projectLead!.Thread, now, projectLead.CanStart) is { } why)
+        if (Unavailable(pl.State, projectLead!.Thread, now, projectLead.CanStart, projectLead.Holds) is { } why)
             return new("orchestrator", "lead_unavailable", "orchestrator", caller.Id, $"its project lead {pl.Id:D} is unavailable: {why}");
         return new("project_lead", "conflict", "lead", pl.Id, $"its project lead {pl.Id:D} decides it");
     }

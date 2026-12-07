@@ -29,13 +29,18 @@ export interface MemoryProjectRef {
   slug: string;
   name: string | null;
 }
-// A capsule slot a person put a memory in (SB-P3-22): core with one of its four, or project (its project's capsule)
-// with one of its three. A capsule serves it only while it is canonical and not held.
+// A capsule slot a person put a memory in (SB-P3-22): core with one of its five: the standing rules for agents, a box
+// of its own on top for a Family memory (migration 145), then the four that share the capsule's budget; or project (its
+// project's capsule) with one of its four: the charter, a box of its own on top (migration 130), then the three that
+// share the capsule's budget. A capsule serves it only while it is canonical and not held.
 export type CapsuleKind = "core" | "project";
+export const charterSlot = "charter";
+export const agentRulesSlot = "agent-rules";
 export const capsuleSlots: Record<CapsuleKind, readonly string[]> = {
-  core: ["identity", "preferences", "constraints", "principles"],
-  project: ["current-state", "decisions", "open-questions"],
+  core: [agentRulesSlot, "identity", "preferences", "constraints", "principles"],
+  project: [charterSlot, "current-state", "decisions", "open-questions"],
 };
+const boxSlots: readonly string[] = [charterSlot, agentRulesSlot];
 export interface MemoryCapsule {
   kind: CapsuleKind;
   slot: string;
@@ -224,6 +229,7 @@ export interface MemoryWritten {
     | "restore"
     | "delete"
     | "share"
+    | "make_private"
     | "clear_flags"
     | "resolve_loop"
     | "resolve_due"
@@ -248,6 +254,8 @@ export interface MemoryWritten {
   capsule: MemoryCapsule | null;
   // share: its project did not come with it, so it is in no project where it landed.
   projectLeft: boolean;
+  // make_private: a Family memory nobody wrote was made the caller's own (Make it mine).
+  madeMine?: boolean;
   // What its retraction cascade did, when it did something (a status, an undo, a forget or a restore); else null.
   cascade: MemoryCascade | null;
   // resolve_loop and resolve_due: what was asked. resolve_loop: which way the loop runs and the other person's name.
@@ -772,7 +780,14 @@ export interface TicketStatusControl {
   ends: TicketEnds[];
   warning: string | null;
   pieces: string | null;
+  // Done takes the ticket's public release call, picked inline (migration 149): a code ticket of a project that makes the
+  // calls, with none yet. False from an engine before it.
+  releaseCall?: boolean;
 }
+// A public release call: ready (public-safe, it waits in the Releases queue), private (it stays private) or pending (its
+// project lead settles it at its next batch).
+export type ReleaseCall = "ready" | "private" | "pending";
+export const releaseCalls: readonly ReleaseCall[] = ["ready", "private", "pending"];
 export interface TicketGrill {
   ok: boolean;
   reason: string | null;
@@ -788,7 +803,13 @@ export interface TicketControls {
   revision: number;
   state: WorkState;
   status: TicketStatusControl | null;
-  close: { ok: boolean; reason: string | null; revision: number } | null;
+  // releaseCall: Close takes the ticket's public release call, as status.releaseCall.
+  close: {
+    ok: boolean;
+    reason: string | null;
+    revision: number;
+    releaseCall?: boolean;
+  } | null;
   note: {
     ok: boolean;
     reason: string | null;
@@ -1041,6 +1062,22 @@ export type MemoryProjectWritten = {
   changed: string[];
   unchanged: boolean;
 };
+export type CollectionPrivacyPreview = {
+  id: string;
+  name: string;
+  scope: MemoryScope;
+  basis: string;
+  blockers: string[];
+  items: {
+    id: string | null;
+    title: string | null;
+    kind: string;
+    revision: number;
+    direct: boolean;
+    claim: boolean;
+    reason: string | null;
+  }[];
+};
 export type MemoryProjectDeleted = {
   op: "project_delete";
   id: string;
@@ -1128,6 +1165,8 @@ export type MemoryOp =
   | MemoryDeletedAll["op"]
   | MemorySharedAll["op"]
   | MemoryGroupUndone["op"]
+  | "project_privacy_preview"
+  | "project_privacy_confirm"
   | MemoryProjectWritten["op"]
   | MemoryProjectDeleted["op"]
   | MemoryResolvedAll["op"]
@@ -1164,6 +1203,7 @@ const shapes: Record<MemoryOp, [string[], string[]]> = {
   capture: [
     ["content"],
     [
+      "projectId",
       "scope",
       "tags",
       "project",
@@ -1187,6 +1227,7 @@ const shapes: Record<MemoryOp, [string[], string[]]> = {
       "importance",
       "volatility",
       "project",
+      "projectId",
       "clear",
       "expected",
       "key",
@@ -1208,6 +1249,9 @@ const shapes: Record<MemoryOp, [string[], string[]]> = {
   delete: [["id", "nonce", "confirm"], []],
   // A person's share (run 14), which the engine takes only with memory.share on (the facade checks its listing).
   share: [["id"], ["scope", "expected"]],
+  // Make private (docs/dev/family-accounts.md section 7), which the engine takes only with memory.share and memory
+  // scopes on (the facade checks its listing): a Family memory nobody wrote becomes the caller's own.
+  make_private: [["id"], ["expected"]],
   // The map's kept dismissals (SB-P4-05): the list, Discover's Dismiss of one suggestion by its id on the map, and
   // taking one back by its id.
   dismissals: [[], ["limit"]],
@@ -1263,6 +1307,8 @@ const shapes: Record<MemoryOp, [string[], string[]]> = {
       "expected",
     ],
   ],
+  project_privacy_preview: [["id", "scope"], []],
+  project_privacy_confirm: [["id", "scope", "basis", "selected"], []],
   project_update: [
     ["id"],
     [
@@ -1308,9 +1354,9 @@ const shapes: Record<MemoryOp, [string[], string[]]> = {
   // A ticket's own view (docs/dev/agent-team.md, A ticket in Memories): its card's controls, and the card's own writes, each at the
   // revision read; only with memory.work on.
   ticket: [["id"], []],
-  ticket_status: [["id", "expected", "state"], ["summary"]],
+  ticket_status: [["id", "expected", "state"], ["summary", "call"]],
   ticket_delete: [["id", "expected"], []],
-  ticket_close: [["id", "expected", "summary"], []],
+  ticket_close: [["id", "expected", "summary"], ["call"]],
   ticket_note: [["id", "expected", "text"], []],
   ticket_grill: [["id", "request"], ["retry"]],
 };
@@ -1362,6 +1408,12 @@ export const personLinkOps: readonly string[] = [
 ];
 // The ops the facade passes on only while the engine's listing names a person's share (memory.share on, memory scopes on).
 export const personShareOps: readonly string[] = ["share", "share_all"];
+// The ops passed on only while the listing names the levels' Make private (memory.share and memory scopes on).
+export const personLevelOps: readonly string[] = [
+  "make_private",
+  "project_privacy_preview",
+  "project_privacy_confirm",
+];
 export const memoryReads: readonly string[] = [
   "queues",
   "duplicates",
@@ -1465,7 +1517,11 @@ const outcomes: readonly MemoryOutcome[] = [
   "unknown",
 ];
 const checks: Record<string, (v: unknown, op: string) => boolean> = {
+  basis: (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v),
+  selected: (v) =>
+    Array.isArray(v) && v.every(id) && new Set(v).size === v.length,
   id: (v) => typeof v === "string" && uuid.test(v),
+  projectId: (v) => typeof v === "string" && uuid.test(v),
   nonce: (v) => typeof v === "string" && uuid.test(v),
   confirm: (v) => typeof v === "string" && uuid.test(v),
   version: (v) => count(v, 1, 2_147_483_647),
@@ -1524,6 +1580,8 @@ const checks: Record<string, (v: unknown, op: string) => boolean> = {
     !/[\u0000-\u001f\u007f-\u009f]/.test(v),
   request: (v) => typeof v === "string" && uuid.test(v),
   retry: (v) => v === true,
+  // A ticket's public release call, picked inline on Done or Close (migration 149).
+  call: (v) => one(v, releaseCalls),
   source: (v) => one(v, ["stated", "inferred"]),
   // One word per op: a review queue's, a loop's, a due date's, or an insight's review.
   action: (v, op) =>
@@ -2092,12 +2150,17 @@ function cleanCapsuleStatus(
     !count(v.chars, 0, 2_147_483_647) ||
     !count(v.maxChars, 1, 2_147_483_647) ||
     typeof v.served !== "boolean" ||
-    !Array.isArray(v.slots) ||
-    v.slots.length !== capsuleSlots[v.kind].length
+    !Array.isArray(v.slots)
   )
     return null;
+  // A box (a project's charter, the core's standing rules for agents) is listed only when something is in its slot: a
+  // capsule with none has its others.
+  const first: unknown = v.slots[0];
+  const order = capsuleSlots[v.kind].filter(
+    (s) => !boxSlots.includes(s) || (object(first) && first.slot === s),
+  );
+  if (v.slots.length !== order.length) return null;
   const slots = v.slots.map(cleanCapsuleSlot);
-  const order = capsuleSlots[v.kind];
   if (slots.some((x, i) => x === null || x.slot !== order[i])) return null;
   return {
     kind: v.kind,
@@ -2972,7 +3035,9 @@ function cleanWritten(
     held,
     trash,
     capsule,
-    projectLeft: op === "share" && v.projectLeft === true,
+    projectLeft:
+      (op === "share" || op === "make_private") && v.projectLeft === true,
+    ...(op === "make_private" ? { madeMine: v.madeMine === true } : {}),
     cascade: cleanCascade(v.cascade),
     ...said,
   };
@@ -3466,7 +3531,8 @@ function cleanTicketStatus(v: unknown): TicketStatusControl | null {
     !v.ends.every((e) => one(e, ticketEnds)) ||
     new Set(v.ends).size !== v.ends.length ||
     !(v.warning === null || text(v.warning, 1000)) ||
-    !(v.pieces === null || text(v.pieces, 200))
+    !(v.pieces === null || text(v.pieces, 200)) ||
+    !(v.releaseCall === undefined || typeof v.releaseCall === "boolean")
   )
     return null;
   return {
@@ -3476,6 +3542,7 @@ function cleanTicketStatus(v: unknown): TicketStatusControl | null {
     ends: [...(v.ends as TicketEnds[])],
     warning: v.warning as string | null,
     pieces: v.pieces as string | null,
+    releaseCall: v.releaseCall === true,
   };
 }
 function cleanTicketGrill(v: unknown): TicketGrill | null {
@@ -3519,8 +3586,14 @@ export function cleanTicket(v: unknown): TicketControls | null {
       : object(c) &&
           typeof c.ok === "boolean" &&
           why(c.reason) &&
-          revised(c.revision)
-        ? { ok: c.ok, reason: c.reason, revision: c.revision }
+          revised(c.revision) &&
+          (c.releaseCall === undefined || typeof c.releaseCall === "boolean")
+        ? {
+            ok: c.ok,
+            reason: c.reason,
+            revision: c.revision,
+            releaseCall: c.releaseCall === true,
+          }
         : undefined;
   const note =
     n === null
@@ -4078,6 +4151,59 @@ export function cleanMemoryAnswer(
         ? { ok: true, op: "resolve_all", action: v.action, results }
         : null;
     }
+    case "project_privacy_preview": {
+      if (
+        v.op !== op ||
+        !id(v.id) ||
+        !text(v.name, 120) ||
+        !scope(v.scope) ||
+        !checks.basis(v.basis, op) ||
+        !Array.isArray(v.blockers) ||
+        !v.blockers.every((s) => typeof s === "string") ||
+        !Array.isArray(v.items)
+      )
+        return null;
+      const items = [];
+      for (const item of v.items) {
+        if (
+          !object(item) ||
+          !(item.id === null || id(item.id)) ||
+          !(item.title === null || preview(item.title, 120)) ||
+          !text(item.kind, 40) ||
+          !count(item.revision, 1, 2_147_483_647) ||
+          typeof item.direct !== "boolean" ||
+          typeof item.claim !== "boolean" ||
+          !(item.reason === null || typeof item.reason === "string")
+        )
+          return null;
+        items.push({
+          id: item.id,
+          title: item.title,
+          kind: item.kind,
+          revision: item.revision,
+          direct: item.direct,
+          claim: item.claim,
+          reason: item.reason,
+        });
+      }
+      return {
+        ok: true,
+        op,
+        id: v.id,
+        name: v.name,
+        scope: v.scope,
+        basis: v.basis,
+        blockers: v.blockers,
+        items,
+      };
+    }
+    case "project_privacy_confirm":
+      return v.op === op &&
+        id(v.id) &&
+        scope(v.scope) &&
+        count(v.revision, 1, 2_147_483_647)
+        ? { ok: true, op, id: v.id, scope: v.scope, revision: v.revision }
+        : null;
     case "project_create":
     case "project_update": {
       const project = cleanProject(v.project);
@@ -4319,6 +4445,8 @@ export function cleanPassedAnswer(
     case "share_all":
     case "project_create":
     case "project_update":
+    case "project_privacy_preview":
+    case "project_privacy_confirm":
     case "project_delete":
     case "queues":
     case "duplicates":
@@ -4487,6 +4615,8 @@ export const slotNames: Record<string, string> = {
   "current-state": "Current state",
   decisions: "Decisions",
   "open-questions": "Open questions",
+  charter: "Charter",
+  "agent-rules": "Standing rules for agents",
 };
 
 // The characters a person can't see, shown as a code each (U+200B), so reviewing a held memory shows what it holds: tag
@@ -4510,6 +4640,9 @@ export interface MemoryClient {
   available: (signal?: AbortSignal) => Promise<boolean>;
   // Whether the engine takes a person's share too (memory.share on, and memory scopes on): false, or absent, otherwise.
   sharing?: (signal?: AbortSignal) => Promise<boolean>;
+  // Whether the engine takes Make private and Make it mine (memory.share and memory scopes on): false, or absent,
+  // otherwise, and nothing about levels shows.
+  levels?: (signal?: AbortSignal) => Promise<boolean>;
   call: <T = Record<string, unknown>>(
     request: Record<string, unknown>,
     signal?: AbortSignal,

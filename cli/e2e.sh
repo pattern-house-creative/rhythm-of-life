@@ -17,7 +17,10 @@
 #   the revision read (release); shared with Family, which Sam lists, and taken back (share-memory), which Sam may not;
 #   forgotten into the trash (forget) and deleted for good once its id is typed (delete-forever) -> every setting on, a
 #   capture connection made and one disconnected -> upgrade to a new tag, and a failed upgrade rolled back, with every
-#   setting on -> down -v
+#   setting on -> signing in on: Alex sets up her vault and locks a Private note and file through the app with its own
+#   vault code (cli/e2e-vault.mjs); a backup snapshot made after, the database, the archive, the logs, the search index
+#   and her AI token's answers hold no word of either and no key, where the same scans found the words before the lock
+#   -> down -v
 #
 # Each upgrade step checks what an upgrade must leave as it is (SB-P7-11, story 17): rhythm.yaml, .env but for its tag,
 # every secret and token file with its owner and mode, the ports and services running, the tools a token is offered, the
@@ -66,6 +69,9 @@ if [ -z "$model" ] || [ ! -f "$model/model_quantized.onnx" ] || [ ! -f "$model/v
     "without them the engine's first start would download the model (D-041)."
 fi
 command -v curl >/dev/null 2>&1 || refuse "needs curl."
+# The locked-things step plays a person's browser with the app's own vault code, TypeScript that Node runs as it is.
+node -e 'process.exit(process.features.typescript ? 0 : 1)' >/dev/null 2>&1 ||
+  refuse "needs Node 22.18 or later, which runs the app's vault code (app/src/vault/crypto.ts) for the locked-things step."
 # Its cleanup removes everything in its project, volumes included, and the upgrade steps rebuild and retag its images:
 # so a project of its own, a tag no other stack runs, and ports nothing else answers on.
 label="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
@@ -547,13 +553,16 @@ echo "$out" | grep -q "Deleted for good: $hid, with " || fail "delete-forever di
 ./rhythm delete-forever --person alex 2>/dev/null | grep -q "$hid" && fail "the trash still lists the memory deleted for good"
 
 step "every setting on, as an operator turns them on, a capture connection made and one disconnected" 17
-# memory.scopes, memory.tools and memory.share are on already (above); app.viewers stays off, since this version refuses on,
+# memory.scopes, memory.tools and memory.share are on already (above); app.viewers stays off, as on every install by default,
 # and so does engine.rerank, since on the engine would fetch a reranker's files and this run never downloads a model.
+# sharing is on with a made-up address, team and application: the engine starts with POST /share and app_sharing, and no
+# share container runs (its profile is off), so nothing is reachable from outside.
 dc --profile cli run --rm --no-deps --entrypoint sed cli -i \
-  -e '/^memory:/a\  capsules: on' -e '/^memory:/a\  secondBrainImport: on' -e '/^memory:/a\  capture: on' -e '/^memory:/a\  capsuleWrites: on' -e '/^memory:/a\  work: on' \
+  -e '/^memory:/a\  capsules: on' -e '/^memory:/a\  secondBrainImport: on' -e '/^memory:/a\  capture: on' -e '/^memory:/a\  capsuleWrites: on' -e '/^memory:/a\  work: on' -e '/^memory:/a\  grill: on' \
   -e '/^engine:/a\  recall: on' -e '/^engine:/a\  searchKnowledge: combined' -e '/^engine:/a\  recallLog: on' -e '/^engine:/a\  nightSummary: on' -e '/^engine:/a\  writeLimit: on' -e '/^engine:/a\  rerank: off' \
-  -e '/^app:/a\  viewers: off' -e '/^graph:/a\  pluginLinks: on' -e '/^  embeddings:/a\    thresholds: tuned' /work/rhythm.yaml \
-  >/dev/null 2>&1 || fail "could not switch every setting on in rhythm.yaml"
+  -e '/^app:/a\  viewers: off' -e '/^graph:/a\  pluginLinks: on' -e '/^  embeddings:/a\    thresholds: tuned' \
+  -e '$a\sharing: { enabled: on, address: "https://share.example.invalid", team: demo-team, audience: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef }' \
+  /work/rhythm.yaml >/dev/null 2>&1 || fail "could not switch every setting on in rhythm.yaml"
 ./rhythm up >/dev/null 2>&1 || fail "up with every setting on"
 on=$(offered "$alex")
 for tool in remember recall get_prompt_capsule share; do echo "$on" | grep -q "\"$tool\"" || fail "$tool is not offered with every setting on: $on"; done
@@ -612,6 +621,62 @@ records > "$kept/records-now"
 cmp -s "$kept/records" "$kept/records-now" || { diff "$kept/records" "$kept/records-now" | head -n 20; fail "the rollback changed what people read"; }
 combined "$alex" || fail "search_knowledge left the combined list in the rollback"
 [ "$(capture $phone "DEMO: Medlar Lane, saved from a phone after the rollback.")" = 200 ] || fail "the capture token after the rollback"
+
+step "locked things: once Alex locks a Private note and file, no plain copy or key in a backup made after, the database, archive, logs, search index or AI answers"
+# Signing in on (app.viewers), as an operator turns it on (changed from inside a container, as above); memory scopes are
+# on already. Alex's browser is cli/e2e-vault.mjs, with the app's own vault code; its folder holds the session's cookie,
+# her passphrase, the kit and a copy of the vault key, which the scans look for, and goes with this run's own.
+began=$(date +%s)
+dc --profile cli run --rm --no-deps --entrypoint sed cli -i 's/^  viewers: off$/  viewers: on/' /work/rhythm.yaml >/dev/null 2>&1 ||
+  fail "could not switch signing in on in rhythm.yaml"
+grep -q '^  viewers: on$' $deploy/rhythm.yaml || fail "rhythm.yaml does not say app.viewers on"
+./rhythm up >/dev/null 2>&1 || fail "up with signing in on"
+mkdir "$kept/vault"
+v=$(cd "$kept/vault" && { pwd -W 2>/dev/null || pwd; })
+browser() { node cli/e2e-vault.mjs "$@"; }
+./rhythm viewer invite alex 2>/dev/null | sed -n 's/^Code for alex: //p' > "$v/code"
+[ -s "$v/code" ] || fail "no sign-in code for Alex"
+browser setup "http://127.0.0.1:$app" "$v" || fail "Alex's vault was not set up"
+out=$(./rhythm remember --person alex "$(cat "$v/note.txt")" 2>/dev/null) || fail "rhythm remember of the note to lock: $out"
+note=$(echo "$out" | grep -o '[0-9a-f]\{8\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{12\}' | head -n 1)
+sql() { dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAq -v ON_ERROR_STOP=1'; }
+revision=$(echo "SELECT revision FROM memories WHERE id='$note' AND subject_id='alex' AND scope='private'" | sql)
+file=$(echo "SELECT id FROM resources WHERE provider='documents' AND subject_id='alex' AND scope='private'
+  AND left(external_id,7)='upload:' AND content LIKE '%$(cat "$v/file-marker")%'" | sql)
+[ -n "$note" ] && [ -n "$revision" ] && echo "$file" | grep -Eqx '[0-9a-f-]{36}' || fail "no Private note or file of Alex's to lock"
+# Where a plain copy or a key could be, each on the scan's input: the backup snapshot restored to a folder (its database
+# dump made plain again, and its files), the database dumped plain, the engine's data folder with the archive, the
+# stack's logs, the search index's entries for each marker, and what Alex's AI token's search and recall answer, asked
+# in other words of the note and the file (the recall log keeps the words asked, never a marker).
+markers() { cat "$v/note-marker" "$v/file-marker"; }
+recall() { mcp "$1" "{\"jsonrpc\":\"2.0\",\"id\":\"m\",\"method\":\"tools/call\",\"params\":{\"name\":\"recall\",\"arguments\":{\"query\":\"$2\"}}}"; }
+scans() { # <before|after> <snapshot>
+  dc --profile backup run --rm --no-deps -T --entrypoint sh backup -c 'restic --no-cache -q restore "$1" --target /tmp/s >/dev/null &&
+    pg_restore -f - "$(find /tmp/s -name database.dump)" && tar -C /tmp/s -cf - .' sh "$2" 2>/dev/null |
+    browser scan "$v" "$1" snapshot note file || fail "the scan of the backup snapshot made $1 the lock"
+  dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' 2>/dev/null | browser scan "$v" "$1" database note file ||
+    fail "the scan of the database $1 the lock"
+  dc exec -T engine tar -C /var/lib/rhythm -cf - . 2>/dev/null | browser scan "$v" "$1" archive file || fail "the scan of the archive $1 the lock"
+  ./rhythm logs --no-color 2>&1 | browser scan "$v" "$1" logs || fail "the scan of the logs $1 the lock"
+  for m in $(markers); do
+    echo "SELECT to_tsvector('english',content)::text FROM memories WHERE to_tsvector('english',content) @@ plainto_tsquery('english','$m')
+      UNION ALL SELECT search_english::text FROM resources WHERE search_english @@ plainto_tsquery('english','$m')
+      UNION ALL SELECT to_tsvector('english',text_content)::text FROM resource_chunks
+        WHERE to_tsvector('english',text_content) @@ plainto_tsquery('english','$m');"
+  done | { sql; echo "searched memories, resources and resource_chunks"; } | browser scan "$v" "$1" index note file ||
+    fail "the scan of the search index $1 the lock"
+  { recall "$alex" "Medlar Lane shed key blue pot"; search "$alex" "boiler engineer Friday"; } | browser scan "$v" "$1" ai note file ||
+    fail "the scan of Alex's AI answers $1 the lock"
+}
+snapshot() { ./rhythm backup 2>/dev/null | sed -nE 's/^[[:space:]]*\{[[:space:]]*"snapshot":[[:space:]]*"([0-9a-f]{8,64})".*$/\1/p'; }
+# The positive control: every scan finds the markers where they are before the lock, so one that cannot see them fails.
+first=$(snapshot) && [ -n "$first" ] || fail "the backup before the lock"
+scans before "$first"
+browser lock "http://127.0.0.1:$app" "$v" "$note" "$revision" "$file" || fail "Alex's note and file were not locked"
+after=$(snapshot) && [ -n "$after" ] && [ "$after" != "$first" ] || fail "the backup after the lock"
+scans after "$after"
+browser end "http://127.0.0.1:$app" "$v" "$(($(date +%s) - began))" || fail "Alex's session did not end"
+rm -rf "$kept/vault"
 
 step "down -v"
 ./rhythm down -v >/dev/null 2>&1

@@ -99,6 +99,8 @@ public static class ConnectorStatus
                 ["runtime"] = c.Origin != Connection.Runtime ? null : new JsonObject
                 {
                     ["address"] = T3Runtime.Address(c), ["server"] = c.Settings["server"]?.DeepClone(), ["access"] = T3Runtime.Access(c),
+                    // Where every link to one of its sessions starts (T3Runtime.LinkPrefix): the launcher opens only those.
+                    ["linkPrefix"] = T3Runtime.LinkPrefix(c),
                     // The sign-in's level (read-only, below-full, full), null when it was not recorded (T3Runtime.Level).
                     ["level"] = T3Runtime.Level(c),
                     ["signIn"] = T3Runtime.SignIn(c), ["signedInAt"] = c.Settings["signedInAt"]?.DeepClone(), ["expiresAt"] = c.Settings["expiresAt"]?.DeepClone(),

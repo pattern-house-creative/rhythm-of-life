@@ -101,8 +101,9 @@ export function MapPart({
   // Clears the focus, as focus_map would; absent where nothing is arranged.
   onShowEverything?: () => void;
 }) {
-  // While a part's sky shows, the explorer's own rests (mapParts.ts).
-  useMapPartShowing(own);
+  // While a part's sky shows, the explorer's own rests (mapParts.ts); one out of sight, as in a dashboard a phone keeps
+  // open behind another place, rests itself.
+  useMapPartShowing(own && !paused);
   // The focus as stored: a new object with the same members is the same focus.
   const key = focus ? canonical(focus) : null;
   const wanted = useMemo(

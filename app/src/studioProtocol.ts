@@ -1,5 +1,5 @@
 import type { Dashboard, DashboardData } from "./dashboards";
-import { unarranged } from "./dashboards";
+import { maxPage, unarranged } from "./dashboards";
 import { cleanLayout } from "./parts";
 import { object } from "./validation";
 
@@ -156,7 +156,7 @@ export function studioSession(value: unknown): StudioSession | null {
         d !== null &&
         (!object(d) ||
           typeof d.html !== "string" ||
-          d.html.length > 300000 ||
+          d.html.length > maxPage ||
           typeof d.title !== "string" ||
           !Array.isArray(d.feeds) ||
           !Array.isArray(d.writes) ||

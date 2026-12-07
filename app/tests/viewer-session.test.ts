@@ -1,16 +1,39 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHmac, randomBytes } from "node:crypto";
-import { allAppTools, appToken, called, rpc, withEngine } from "./engine";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  allAppTools,
+  appToken,
+  called,
+  engineUrl,
+  rpc,
+  withEngine,
+} from "./engine";
 import {
   cookieValue,
   credentialOf,
   maxAgeSeconds,
 } from "../server/viewerScope";
 
-// Viewer sessions with app.viewers on (docs/security.md, Viewer sessions; SB-P1-11). This version
-// refuses on (viewerGate.ts), so these tests replace the gate to reach the path an approved version
-// would take. Everything here is fictional: the people alex and sam, the codes and the tokens.
+// Signing in with app.viewers on (docs/security.md, Signing in; SB-P1-11). The gate is replaced as
+// before, so these tests stay on the accepted path whatever a build's gate says. Everything here is
+// fictional: the people alex and sam, the codes and the tokens.
 vi.mock("../server/viewerGate", () => ({ viewersAccepted: true }));
+
+// What GET /api/viewer answers with no session, and for a person's.
+const signedOut = {
+  available: true,
+  required: false,
+  person: null,
+  screen: null,
+  admin: false,
+};
+const as = (id: string, name: string, admin = false) => ({
+  ...signedOut,
+  person: { id, name },
+  admin,
+});
 
 // The setup file has loaded the server's modules with the real gate already, so each test loads
 // them afresh, with the replaced one.
@@ -77,10 +100,7 @@ describe("viewer sessions, on", () => {
     on();
     const { response, header, cookie, credential, call } = await open();
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      available: true,
-      person: { id: "alex", name: "Alex" },
-    });
+    expect(await response.json()).toEqual(as("alex", "Alex"));
     // The code goes to the engine with the app token and a credential made here, never the token.
     expect(bearer()).toBe(`Bearer ${appToken}`);
     expect(call).toEqual({
@@ -189,21 +209,20 @@ describe("viewer sessions, on", () => {
     const who = await routes["/api/viewer"](
       new Request(`${origin}/api/viewer`, { headers: { Cookie: cookie } }),
     );
-    expect(await who.json()).toEqual({ available: true, person: null });
+    expect(await who.json()).toEqual(signedOut);
     expect(who.headers.get("set-cookie")).toMatch(/Max-Age=0/);
   });
 
   it("says who the session speaks for, as the engine reads it from the credential", async () => {
     on();
     const { cookie, credential } = await open();
-    vi.mocked(fetch).mockResolvedValueOnce(rpc({ person: "alex" }));
+    vi.mocked(fetch).mockResolvedValueOnce(
+      rpc({ person: "alex", screen: null, admin: true }),
+    );
     const who = await routes["/api/viewer"](
       new Request(`${origin}/api/viewer`, { headers: { Cookie: cookie } }),
     );
-    expect(await who.json()).toEqual({
-      available: true,
-      person: { id: "alex", name: "Alex" },
-    });
+    expect(await who.json()).toEqual(as("alex", "Alex", true));
     expect(bearer()).toBe(`Bearer ${credential}`);
     expect(called(vi.mocked(fetch).mock.calls.at(-1)?.[1])).toEqual({
       name: "app_viewer",
@@ -214,7 +233,7 @@ describe("viewer sessions, on", () => {
     const nobody = await routes["/api/viewer"](
       new Request(`${origin}/api/viewer`),
     );
-    expect(await nobody.json()).toEqual({ available: true, person: null });
+    expect(await nobody.json()).toEqual(signedOut);
     expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
   });
 
@@ -257,7 +276,7 @@ describe("viewer sessions, on", () => {
     const { cookie, credential } = await open();
     vi.mocked(fetch).mockResolvedValueOnce(rpc({ ended: true }));
     const out = await viewer({ op: "end" }, cookie);
-    expect(await out.json()).toEqual({ available: true, person: null });
+    expect(await out.json()).toEqual({ ...signedOut, ended: true });
     expect(out.headers.get("set-cookie")).toMatch(
       /^rhythm-viewer=; .*Max-Age=0/,
     );
@@ -266,6 +285,63 @@ describe("viewer sessions, on", () => {
       name: "app_viewer",
       arguments: { op: "end" },
     });
+  });
+
+  it("says when the engine did not end the session: the cookie goes all the same", async () => {
+    on();
+    const { cookie } = await open();
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError("fetch failed"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const out = await viewer({ op: "end" }, cookie);
+    expect(out.status).toBe(200);
+    expect(await out.json()).toEqual({ ...signedOut, ended: false });
+    expect(out.headers.get("set-cookie")).toMatch(/Max-Age=0/);
+    // A credential the engine already refuses (401) is ended there; a browser with no session has none to end.
+    const again = await open();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response("{}", {
+        status: 401,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    expect(
+      await (await viewer({ op: "end" }, again.cookie)).json(),
+    ).toMatchObject({ ended: true });
+    expect(await (await viewer({ op: "end" })).json()).toMatchObject({
+      ended: true,
+    });
+  });
+
+  it("fails closed when its settings can't be read: no data route answers as the household", async () => {
+    const dir = withEngine({
+      tools: [...allAppTools, "app_viewer"],
+      extra: "app:\n  viewers: on",
+    });
+    engine.resetEngine([...allAppTools, "app_viewer"]);
+    writeFileSync(join(dir, "rhythm.yaml"), "version: 1\napp:\n  viewers: [\n");
+    config.resetSettings();
+    const calls = vi.mocked(fetch).mock.calls.length;
+    const read = await insights();
+    expect(read.status).toBe(503);
+    expect(await read.json()).toEqual({
+      error: "The app's settings can't be read, so nothing is served.",
+    });
+    expect(
+      (await routes["/api/viewer"](new Request(`${origin}/api/viewer`))).status,
+    ).toBe(503);
+    expect((await viewer({ op: "enrol", code: "ABCD-EFGH-JKMN" })).status).toBe(
+      503,
+    );
+    expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
+    // A readable rhythm.yaml with no app.viewers key is signing in off, as before: the household view.
+    writeFileSync(
+      join(dir, "rhythm.yaml"),
+      `version: 1\ntimezone: UTC\npeople: [{ id: alex, name: Alex }]\nengine:\n  url: "${engineUrl}"\n`,
+    );
+    config.resetSettings();
+    vi.mocked(fetch).mockResolvedValueOnce(rpc({ insights: [], runs: [] }));
+    expect((await insights()).status).toBe(200);
   });
 
   it("offers nothing when the engine does not list viewer sessions", async () => {
@@ -319,10 +395,7 @@ describe("viewer sessions, on", () => {
     const back = await routes["/api/viewer"](
       new Request(`${origin}/api/viewer`, { headers: { Cookie: cookie } }),
     );
-    expect(await back.json()).toEqual({
-      available: true,
-      person: { id: "alex", name: "Alex" },
-    });
+    expect(await back.json()).toEqual(as("alex", "Alex"));
     expect(back.headers.get("set-cookie")).toBeNull();
   });
 
@@ -402,6 +475,25 @@ describe("viewer sessions, on", () => {
       ])
         expect((await upload(body, cookie)).status).toBe(400);
       expect(fetch).not.toHaveBeenCalled();
+    });
+
+    // Offered in the page only with memory scopes on (the engine lists the levels' steps then):
+    // the person picks Private or the Household after choosing a file (family-accounts.md section 7).
+    it("offers the Household choice to a session only with memory scopes on, and never to the household view", async () => {
+      const ask = (cookie?: string) =>
+        routes["/api/documents"](
+          new Request(`${origin}/api/documents`, {
+            headers: cookie ? { Cookie: cookie } : {},
+          }),
+        );
+      on();
+      const { cookie } = await open();
+      expect(await (await ask(cookie)).json()).not.toHaveProperty("family");
+      engine.resetEngine([...allAppTools, "app_viewer"], {
+        app_dashboards: ["id", "version", "level", "moves"],
+      });
+      expect((await (await ask(cookie)).json()).family).toBe(true);
+      expect(await (await ask()).json()).not.toHaveProperty("family");
     });
 
     it("takes no Family choice from the household view: its body is {name, content}, as before", async () => {

@@ -1,18 +1,31 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
-import { ArrowLeft, History, Link2, RotateCcw, Trash2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronLeft,
+  History,
+  Link2,
+  Plus,
+  RotateCcw,
+  Trash2,
+  X,
+} from "lucide-react";
 import { personName } from "./instance";
 import {
   capsuleSlots,
   cascadeWords,
   holdWhy,
   maxMemoryBytes,
+  maxQuery,
   newKey,
   releaseAllMax,
   slotNames,
   statusNames,
   utf8Bytes,
   visibleText,
+  workStateNames,
+  workTypeNames,
 } from "./memories";
 import type {
   Memory,
@@ -49,8 +62,8 @@ import { BulkBar, several, severalWords } from "./MemoryBulk";
 import { MemoryChanges } from "./MemoryChanges";
 import { MemoryDecisions, MemoryDueList, MemoryTasks } from "./MemoryPlans";
 import type { DecisionFilter, DueFilter } from "./MemoryPlans";
-import { filterArgs, MemoryList } from "./MemoryList";
-import type { MemoryFilters } from "./MemoryList";
+import { filterArgs, MemoryList, MemoryTop } from "./MemoryList";
+import type { MemoryFilters, MemoryFinding } from "./MemoryList";
 import { MemoryInsightStream, MemoryPairs } from "./MemoryInsightReview";
 import { MemoryProjects } from "./MemoryProjects";
 import { MemoryConflicts, MemoryCopies } from "./MemoryQueues";
@@ -60,6 +73,7 @@ import { MemoryTimeline } from "./MemoryTimeline";
 import { TicketForget, TicketNote, TicketWork } from "./MemoryTicket";
 import { leaveStrip, useMemoryFocus, walkStrip } from "./memoryFocus";
 import type { Place } from "./memoryFocus";
+import { useFold, useKeyboardRoom, usePhone } from "./memoryPhone";
 import {
   cascades,
   counted,
@@ -67,6 +81,8 @@ import {
   kindWords,
   rowGroup,
   scopeName,
+  setLevelWords,
+  shortDay,
   volatilityNames,
   volatilityWords,
   when,
@@ -79,6 +95,9 @@ import type {
   MemoryTools,
   Notice,
 } from "./memoryScreen";
+import { LockControl, LockNoteStep } from "./Vault";
+import { lockableNote, useVaultStatus } from "./vault/state";
+import { useSignIn } from "./signInState";
 import "./MemoryView.css";
 
 // The Memories view (SB-P3-13): native memories as a person keeps them, beside the explorer's panel where the reader
@@ -106,6 +125,10 @@ import "./MemoryView.css";
 // MemoryInsightReview.tsx for insights and pairs, each through op resolve_all). A work item opened here has its Projects card's
 // controls (MemoryTicket.tsx): the status menu on its "Work item:" line, Close and Grill it where the card shows them, Add a note in
 // place of Add an update, and Forget… as the menu's Delete, each the card's own write (docs/dev/agent-team.md, A ticket in Memories).
+// On a phone (docs/dev/design-system.md, Memories on a phone) the memories come first: the title, the words to look for with Filter,
+// and the sections stand over the list in one scroller, saving is one line at the bottom, and an open memory is its words and two
+// lines of facts with Edit, Add a note and More under them. Each unfolds in place (memoryPhone.ts): what is folded is hidden, never
+// taken away, so it is the same tree at both sizes.
 
 // The memory a native memory's star stands for (provider and account memory, its id the memory's; MemoryStars.Key in
 // the engine), or null for any other star.
@@ -152,10 +175,22 @@ type Step =
   | "forget"
   | "release"
   | "share"
+  | "mine"
   | "organise"
   | "startProject"
   | "classify"
+  | "lock"
   | null;
+// The steps that unfold under a phone's More; the others stand beside the memory's words.
+const moreSteps: readonly Step[] = [
+  "forget",
+  "share",
+  "mine",
+  "organise",
+  "startProject",
+  "classify",
+  "lock",
+];
 // The view's sections, in the order they are offered: its label on the strip and its title once chosen. A later section is one
 // more entry here, one more id and a component of its own file below.
 const sections = [
@@ -345,6 +380,7 @@ export default function MemoryView({
   // What the list filters by, the projects and tags it offers, and the memories chosen in it; kept here, so each survives
   // opening a memory and coming back.
   const [filters, setFiltersNow] = useState<MemoryFilters>({});
+  const [resumeRevision, setResumeRevision] = useState(0);
   const [tags, setTags] = useState<MemoryReads["tags"] | null>(null);
   const [projects, setProjects] = useState<MemoryProject[] | null>(null);
   const [chosenRows, setChosenRows] = useState<Memory[]>([]);
@@ -356,6 +392,7 @@ export default function MemoryView({
   // A memory's project and tags being changed (the reader's Organise).
   const [organising, setOrganising] = useState<{
     project: string;
+    projectId?: string;
     tags: string;
   } | null>(null);
   // Its kind, importance and how long it holds being changed (run 22), each "" for not said.
@@ -426,6 +463,13 @@ export default function MemoryView({
   const [off, setOff] = useState(false);
   // Whether the engine takes a person's share (memory.share on, and memory scopes on): asked once, false meanwhile.
   const [sharing, setSharing] = useState(false);
+  // Whether it takes Make private and Make it mine too (memory scopes on): asked once, false meanwhile.
+  const [levels, setLevels] = useState(false);
+  // Lock… (docs/security.md, Locked things): the person's own Private note, while their own session reaches a vault.
+  const who = useSignIn();
+  const [vaultRead] = useVaultStatus();
+  const lockable = (m: Memory) =>
+    vaultRead?.state === "shown" && lockableNote(m, who.person?.id ?? null);
   // A flagged memory's source being opened from it (Truth), and the memory it was opened from.
   const source = useRef<{ id: string; from: string } | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -435,6 +479,23 @@ export default function MemoryView({
   // Save pressed from the keyboard: it is disabled once the text has gone, so the box takes focus back for the next one.
   const keyedSave = useRef(false);
   const focus = useMemoryFocus(viewRoot, heading);
+  // On a phone: what unfolds in place, the box to save from it, and where the list was when a memory opened over it.
+  const phone = usePhone();
+  useKeyboardRoom(viewRoot, phone);
+  const filterFold = useFold();
+  const saveFold = useFold(captureBox);
+  const moreFold = useFold();
+  const scroller = useRef<HTMLDivElement>(null);
+  const listAt = useRef(0);
+  // Rows there have boxes only while several are being chosen: asked for in Filter, or with some chosen already.
+  const [picking, setPicking] = useState(false);
+  const choosing = picking || chosenRows.length > 0;
+  const setChoosing = (on: boolean) => {
+    setPicking(on);
+    if (!on) setChosenRows([]);
+  };
+  // A tap on Save, which folds the form once the words are kept.
+  const tappedSave = useRef(false);
   // The memory open now as the effect below last saw it, and where in the list it was opened from.
   const shownOpen = useRef(start);
   const openedFrom = useRef<Place | null>(null);
@@ -500,9 +561,13 @@ export default function MemoryView({
     if (asked === queueStamp.current) setQueues(reply);
   }
 
+  // The words in the box to look for, looked for once asked; what the list filters by is set back into it.
+  const [words, setWords] = useState("");
   const setFilters = (next: MemoryFilters) => {
     // The choice was of the rows shown, so it goes with them.
     setChosenRows([]);
+    setKey(null);
+    if (next.query !== filters.query) setWords(next.query ?? "");
     setFiltersNow(next);
   };
 
@@ -516,6 +581,28 @@ export default function MemoryView({
     sharing,
     settings,
     layer,
+  };
+
+  const finding: MemoryFinding = {
+    filters,
+    setFilters,
+    words,
+    setWords,
+    find: () => {
+      const query = words.trim().slice(0, maxQuery) || undefined;
+      if (query && tab !== "recent") {
+        setNotice(null);
+        setTab("recent");
+      }
+      if (query !== filters.query) setFilters({ ...filters, query });
+    },
+    clear: () => {
+      setFilters({});
+      setWords("");
+    },
+    tags,
+    projects,
+    tools,
   };
 
   // The tags and the count beside the list, for what it filters by now.
@@ -555,6 +642,15 @@ export default function MemoryView({
             return now ? [now] : more ? [m] : [];
           }),
         );
+      }
+      if (
+        !reply &&
+        !more &&
+        asked === stamp.current &&
+        (filters.project || resumeRevision)
+      ) {
+        setList(null);
+        setChosenRows([]);
       }
       if (!more) void readTags();
     } else if (tab === "review") {
@@ -623,8 +719,22 @@ export default function MemoryView({
   // closes back to the list, the refusal's notice staying.
   // A flagged memory's source that answers so (in the trash, or deleted for good, since it flagged it) is said to be
   // gone, and the flagged memory opens again.
-  async function read(id: string, said?: string) {
-    const reply = await call<MemoryReads["get"]>({ op: "get", id });
+  // returned: the page came back on screen. With nothing reached then (a phone waking before its network does), what is open stays as
+  // it was, and with it the words being typed.
+  const readStamp = useRef(0);
+  async function read(id: string, said?: string, returned = false) {
+    const stamp = ++readStamp.current;
+    const request = { op: "get", id };
+    const now = returned
+      ? await client.call<MemoryReads["get"]>(request)
+      : null;
+    if (now?.available && !now.ok && now.code === "unavailable") return;
+    if (stamp !== readStamp.current) return;
+    const reply =
+      now?.available && now.ok
+        ? (now as MemoryAnswer<MemoryReads["get"]>)
+        : await call<MemoryReads["get"]>(request);
+    if (stamp !== readStamp.current) return;
     const from = source.current?.id === id ? source.current.from : null;
     source.current = null;
     if (!reply?.memory) {
@@ -642,16 +752,18 @@ export default function MemoryView({
     }
     setMemory(reply.memory);
     if (said) setNotice({ text: said });
-    if (reply.memory.work) await readTicket(id);
+    if (reply.memory.work) await readTicket(id, returned);
     else setTicket(null);
     if (history) await readHistory(id);
   }
 
   // A work item's card controls, read quietly: an engine that doesn't give them leaves its "Work item:" line as it was.
-  async function readTicket(id: string) {
+  // Those shown stay when a return's read of them doesn't come, since a note being written stands on them.
+  async function readTicket(id: string, returned = false) {
     const asked = ++ticketStamp.current;
     const reply = await quiet<MemoryReads["ticket"]>({ op: "ticket", id });
-    if (asked === ticketStamp.current) setTicket(reply?.ticket ?? null);
+    if (asked === ticketStamp.current && (reply || !returned))
+      setTicket(reply?.ticket ?? null);
   }
 
   // A ticket's write, the card's own: its words of what it did and ended, or the card's refusal, then the ticket read again.
@@ -717,10 +829,25 @@ export default function MemoryView({
   }
 
   useEffect(() => {
+    const shown = () => {
+      if (!document.hidden) setResumeRevision((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => document.removeEventListener("visibilitychange", shown);
+  }, []);
+  useEffect(() => {
     if (!client.sharing) return;
     const controller = new AbortController();
     client.sharing(controller.signal).then(
       (on) => !controller.signal.aborted && setSharing(on),
+      () => {},
+    );
+    client.levels?.(controller.signal).then(
+      (on) => {
+        if (controller.signal.aborted) return;
+        setLevelWords(on);
+        setLevels(on);
+      },
       () => {},
     );
     return () => controller.abort();
@@ -742,7 +869,7 @@ export default function MemoryView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, open, filters]);
+  }, [tab, open, filters, resumeRevision]);
   // The strip's counts, read with whichever list is opened, and again when a release or a still true may have left one shorter.
   useEffect(() => {
     if (open) return;
@@ -757,13 +884,33 @@ export default function MemoryView({
       op: "projects",
       archived: true,
     }).then((reply) => {
-      if (live && reply) setProjects(reply.projects);
+      if (!live) return;
+      setProjects(reply?.projects ?? null);
+      const selected = filters.project;
+      if (
+        resumeRevision &&
+        reply &&
+        selected &&
+        !reply.projects.some(
+          (p) => p.id === selected.id && p.scope === selected.scope,
+        )
+      ) {
+        setFilters({ ...filters, project: undefined, scope: selected.scope });
+        setNotice({
+          text: `The collection changed. New captures here use ${selected.scope === "private" ? "Private" : "Household"} visibility.`,
+        });
+      }
     });
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, open]);
+  }, [tab, open, resumeRevision, filters.project]);
+  useEffect(() => {
+    if (resumeRevision && open) void read(open, undefined, true);
+    // The normal open effect handles navigation. A return checks the current item while preserving the form.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resumeRevision]);
   useEffect(() => {
     setMemory(null);
     setTicket(null);
@@ -775,23 +922,56 @@ export default function MemoryView({
     setLinking(null);
     setOrganising(null);
     setClassifying(null);
+    readStamp.current++;
     if (open) void read(open);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  // On a phone title, sections and list scroll as one: a memory opens at its first line, its list comes back where it was, and another
+  // section starts at its top with the strip where it stood.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!phone || !el) return;
+    const was = shownOpen.current;
+    if (open) el.scrollTop = 0;
+    else if (was) el.scrollTop = listAt.current;
+    else {
+      const at = el.scrollTop;
+      el.scrollTop = 0;
+      const ground = strip.current?.parentElement;
+      const stands = ground
+        ? ground.getBoundingClientRect().top - el.getBoundingClientRect().top
+        : 0;
+      el.scrollTop = Math.min(at, Math.max(0, stands));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab]);
   // Focus goes to the heading of what is now shown; back from a memory, on to the row it was opened from, once that is there.
   useEffect(() => {
     const was = shownOpen.current;
     shownOpen.current = open;
+    saveFold.set(false);
+    moreFold.set(false);
     if (!was && open) openedFrom.current = focus.place();
     heading.current?.focus({ preventScroll: true });
-    if (was && !open && openedFrom.current) focus.returnTo(openedFrom.current);
-    if (!open) openedFrom.current = null;
     // On a phone the strip scrolls across: the section shown is kept in sight, also when a count on Home opened one far along it.
     strip.current
       ?.querySelector('[aria-pressed="true"]')
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    if (was && !open && openedFrom.current) focus.returnTo(openedFrom.current);
+    if (!open) openedFrom.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tab]);
+  // What More unfolds starts in sight, a third of the way down at most, with the end of the memory's words over it.
+  const { open: moreOpen, inside: moreInside } = moreFold;
+  useEffect(() => {
+    const el = scroller.current;
+    if (!moreOpen || !el || !moreInside.current) return;
+    const past =
+      moreInside.current.getBoundingClientRect().top -
+      el.getBoundingClientRect().top -
+      el.clientHeight / 3;
+    if (past > 0) el.scrollTop += past;
+  }, [moreOpen, moreInside]);
   // Sections past either end of the strip: that end fades (MemoryView.css), so a strip that scrolls never looks
   // complete. Said on the strip itself, read as it scrolls or changes size, without drawing the view again.
   useEffect(() => {
@@ -840,6 +1020,18 @@ export default function MemoryView({
         setLinking(null);
         return true;
       }
+      // On a phone, what is unfolded folds first; the words typed in it stay.
+      const unfolded = !phone
+        ? undefined
+        : open
+          ? [moreFold].find((f) => f.open)
+          : tab === "recent"
+            ? [saveFold, filterFold].find((f) => f.open)
+            : undefined;
+      if (unfolded) {
+        unfolded.set(false);
+        return true;
+      }
       if (open) {
         setOpen(null);
         return true;
@@ -849,7 +1041,21 @@ export default function MemoryView({
     return () => {
       back.current = null;
     };
-  }, [back, step, deleting, version, open, releasing, unlinking, linking]);
+  }, [
+    back,
+    step,
+    deleting,
+    version,
+    open,
+    releasing,
+    unlinking,
+    linking,
+    phone,
+    tab,
+    moreFold,
+    saveFold,
+    filterFold,
+  ]);
 
   // A write done: what it did, in words, and the memory read again.
   async function wrote(reply: { written: MemoryWritten } | null, said: string) {
@@ -889,7 +1095,10 @@ export default function MemoryView({
       const reply = await call<{ written: MemoryWritten }>({
         op: "capture",
         content,
-        scope: "shared",
+        scope: filters.project?.scope ?? filters.scope ?? "shared",
+        ...(filters.project
+          ? { project: filters.project.slug, projectId: filters.project.id }
+          : {}),
         key: attempt,
       });
       if (!reply) return;
@@ -897,6 +1106,8 @@ export default function MemoryView({
       setDraft("");
       setKey(null);
       if (keyedSave.current) captureBox.current?.focus({ preventScroll: true });
+      // On a phone a tap on Save folds the form, so the list shows what it saved.
+      if (tappedSave.current) saveFold.set(false);
       const where =
         w.scopes === "off"
           ? "for the household"
@@ -919,6 +1130,7 @@ export default function MemoryView({
       if (tab === "recent" && !open) await load();
     } finally {
       keyedSave.current = false;
+      tappedSave.current = false;
       setBusy(false);
     }
   }
@@ -1198,6 +1410,44 @@ export default function MemoryView({
     if (history) await readHistory(m.id);
   }
 
+  // Make it mine (family-accounts.md section 7): a Household memory nobody wrote becomes the caller's own; the engine
+  // refuses one a person wrote (that is Make private, their own step) and says why.
+  async function makeMine(m: Memory) {
+    const reply = await call<{ written: MemoryWritten }>({
+      op: "make_private",
+      id: m.id,
+      expected: m.revision,
+    });
+    setStep(null);
+    if (!reply) return;
+    const w = reply.written;
+    setNotice({
+      text: w.unchanged
+        ? "Nothing changed: it is private already."
+        : [
+            "Made yours: it is in your Private now, and the others no longer read it.",
+            w.projectLeft
+              ? "Its collection stayed behind, so it is in no collection now."
+              : "",
+            m.capsule ? "It left its capsule slot." : "",
+          ]
+            .filter(Boolean)
+            .join(" "),
+    });
+    if (!w.unchanged) onSaved?.();
+    const again = await client.call<MemoryReads["get"]>({
+      op: "get",
+      id: m.id,
+    });
+    if (!again.available || !again.ok || !again.memory) {
+      setMemory(null);
+      setOpen(null);
+      return;
+    }
+    setMemory(again.memory);
+    if (history) await readHistory(m.id);
+  }
+
   // Undo its newest change. A restore from the trash moves no revision and is not undone this way (forgetting it again
   // is), so right after one this says so rather than undoing the change before the trip.
   async function undoLast(m: Memory) {
@@ -1419,6 +1669,7 @@ export default function MemoryView({
   async function startOrganising(m: Memory) {
     setOrganising({
       project: m.project?.slug ?? "",
+      projectId: m.project?.id,
       tags: m.tags.join(", "),
     });
     setStep("organise");
@@ -1448,7 +1699,7 @@ export default function MemoryView({
         ...(tagsChanged ? { tags: asked } : {}),
         ...(projectChanged
           ? organising.project
-            ? { project: organising.project }
+            ? { project: organising.project, projectId: organising.projectId }
             : { clear: ["project"] }
           : {}),
         expected: m.revision,
@@ -1536,1353 +1787,1520 @@ export default function MemoryView({
   // Forget… is the plain forget on an ordinary memory, and on a ticket Delete refuses (held, marked wrong or ended) with
   // nothing left to end (op ticket's forget); on any other ticket it is Delete (TicketForget).
   const plainForget = Boolean(m && (!m.work || (t?.forget && !t.status?.ok)));
+  // A phone's More is unfolded, or one of its steps is under way.
+  const folded = phone && !moreFold.open && !moreSteps.includes(step);
+  // Saving: at the top of the list, and on a phone what its bottom line unfolds.
+  const saveForm = (
+    <>
+      <form
+        className="memory-capture"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void capture();
+        }}
+      >
+        <label htmlFor="memory-new">Save a memory</label>
+        <textarea
+          id="memory-new"
+          ref={captureBox}
+          aria-describedby="memory-new-hint"
+          value={draft}
+          placeholder="Something worth finding again, written to make sense on its own. #tags become tags."
+          rows={3}
+          maxLength={131_072}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            // A changed text is a new request: only the same text resends under the same key.
+            setKey(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              void capture();
+            }
+          }}
+        />
+        <div className="memory-row">
+          {/* What Save will do, before it is done: a shared capture lands in Family with per-person scopes on,
+              for the whole household with them off, and is said only as shared until the settings are read. */}
+          <span id="memory-new-hint" className="memory-hint">
+            {filters.project
+              ? `Save adds a ${filters.project.scope === "private" ? "Private" : "Household"} draft to ${filters.project.slug}.`
+              : filters.scope === "private"
+                ? "Save adds a Private draft. You can confirm it later."
+                : settings?.scopes === "on"
+                  ? "Save adds a draft to Family. You can confirm it later."
+                  : settings?.scopes === "off"
+                    ? "Save adds a household draft. You can confirm it later."
+                    : "Save adds a shared draft. You can confirm it later."}
+          </span>
+          <button
+            type="submit"
+            className="primary-action"
+            disabled={busy || !draft.trim()}
+            onClick={(e) => {
+              keyedSave.current = e.detail === 0;
+              tappedSave.current = e.detail > 0;
+            }}
+          >
+            Save
+          </button>
+        </div>
+      </form>
+      <PageBookmark />
+    </>
+  );
+  const facts = m && (
+    <p className="memory-meta">
+      {statusNames[m.status]} · {scopeName(m)} · revision {m.revision} ·{" "}
+      {when(m.updatedAt)}
+      {m.author ? ` · by ${personName(m.author)}` : ""}
+    </p>
+  );
+  // An open memory's two first steps: with the rest of what it offers, and on a phone at the bottom, under a finger.
+  const firstSteps = m && (
+    <>
+      <button
+        onClick={() => {
+          setText(m.content ?? "");
+          setStep("edit");
+        }}
+      >
+        Edit
+      </button>
+      {(!m.work || t?.note?.ok) && (
+        <button
+          onClick={() => {
+            setText("");
+            setStep("append");
+          }}
+        >
+          {m.work || phone ? "Add a note" : "Add an update"}
+        </button>
+      )}
+    </>
+  );
   return (
     <section
       ref={viewRoot}
-      className="explorer-reader memory-view"
+      className={`explorer-reader memory-view${phone ? " memory-phone" : ""}`}
       aria-label="Memories"
     >
-      <Bar
-        title={open ? "Memory" : sections.find((x) => x.id === tab)!.title}
-        onBack={open ? () => setOpen(null) : onClose}
-        label={open ? "Back to the list" : "Close memories"}
-        heading={heading}
+      {/* On a phone the one thing that scrolls; elsewhere it draws nothing, and the body scrolls under the bar. */}
+      <div
+        ref={scroller}
+        className="memory-scroll"
+        onScroll={(e) => {
+          if (!open && e.target === e.currentTarget)
+            listAt.current = e.currentTarget.scrollTop;
+        }}
       >
-        {!open && (
-          // One tab stop walked by the arrow keys, Home and End (walkStrip): a toolbar, so a screen reader says the arrow keys move
-          // along it, and the strip is the only way to most sections.
-          <div
-            ref={strip}
-            className="memory-tabs"
-            role="toolbar"
-            aria-label="Memory sections"
-            onKeyDown={walkStrip}
-            onBlur={leaveStrip}
-          >
-            {sections.map((section) => {
-              const queue = queueOf[section.id];
-              const waits = queue && queues ? queues[queue] : 0;
-              return (
-                <button
-                  key={section.id}
-                  aria-pressed={tab === section.id}
-                  tabIndex={tab === section.id ? 0 : -1}
-                  aria-label={
-                    waits ? `${section.label}, ${waits} waiting` : undefined
-                  }
-                  onClick={() => {
-                    setNotice(null);
-                    setTab(section.id);
-                  }}
-                >
-                  {section.id === "trash" && (
-                    <Trash2 size={13} aria-hidden="true" />
-                  )}{" "}
-                  {section.label}
-                  {waits > 0 && (
-                    <span className="memory-waits" aria-hidden="true">
-                      {waits}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </Bar>
-      <div className="reader-text memory-body">
-        {!open && tab === "recent" && (
-          <>
-            <form
-              className="memory-capture"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void capture();
-              }}
-            >
-              <label htmlFor="memory-new">Save a memory</label>
-              <textarea
-                id="memory-new"
-                ref={captureBox}
-                aria-describedby="memory-new-hint"
-                value={draft}
-                placeholder="Something worth finding again, written to make sense on its own. #tags become tags."
-                rows={3}
-                maxLength={131_072}
-                onChange={(e) => {
-                  setDraft(e.target.value);
-                  // A changed text is a new request: only the same text resends under the same key.
-                  setKey(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    void capture();
-                  }
-                }}
-              />
-              <div className="memory-row">
-                {/* What Save will do, before it is done: a shared capture lands in Family with per-person scopes on,
-                    for the whole household with them off, and is said only as shared until the settings are read. */}
-                <span id="memory-new-hint" className="memory-hint">
-                  {settings?.scopes === "on"
-                    ? "Save adds a draft to Family. You can confirm it later."
-                    : settings?.scopes === "off"
-                      ? "Save adds a household draft. You can confirm it later."
-                      : "Save adds a shared draft. You can confirm it later."}
-                </span>
-                <button
-                  type="submit"
-                  className="primary-action"
-                  disabled={busy || !draft.trim()}
-                  onClick={(e) => (keyedSave.current = e.detail === 0)}
-                >
-                  Save
-                </button>
-              </div>
-            </form>
-            <PageBookmark />
-            <MemoryList
-              list={list}
-              filters={filters}
-              setFilters={setFilters}
-              tags={tags}
-              projects={projects}
-              chosen={chosenRows}
-              setChosen={setChosenRows}
-              tools={tools}
-              more={() => void load(true)}
-              reload={() => load()}
+        <Bar
+          title={open ? "Memory" : sections.find((x) => x.id === tab)!.title}
+          onBack={open ? () => setOpen(null) : onClose}
+          label={
+            !open
+              ? "Close memories"
+              : phone
+                ? "Back to Memories"
+                : "Back to the list"
+          }
+          heading={heading}
+          up={phone && Boolean(open)}
+        >
+          {phone && !open && (
+            <MemoryTop
+              finding={finding}
+              fold={filterFold}
+              listed={tab === "recent"}
+              shown={list?.items.length ?? null}
+              choosing={choosing}
+              setChoosing={setChoosing}
             />
-          </>
-        )}
-        {!open && tab === "plans" && (
-          <MemoryTasks
-            tools={tools}
-            direction={owing}
-            setDirection={setOwing}
-          />
-        )}
-        {!open && tab === "due" && (
-          <MemoryDueList
-            tools={tools}
-            filter={dueFilter}
-            setFilter={setDueFilter}
-          />
-        )}
-        {!open && tab === "decisions" && (
-          <MemoryDecisions
-            tools={tools}
-            filter={decisionFilter}
-            setFilter={setDecisionFilter}
-          />
-        )}
-        {!open && tab === "standing" && <MemoryStandingList tools={tools} />}
-        {!open && tab === "projects" && (
-          <MemoryProjects
-            opened={projectOpen}
-            setOpened={setProjectOpen}
-            showMemories={(p) => {
-              setFilters({ project: { slug: p.slug, scope: p.scope } });
-              setTab("recent");
-            }}
-            deleted={(p) => {
-              // The list filtering by it would be refused: it filters by nothing now.
-              if (
-                filters.project?.slug === p.slug &&
-                filters.project.scope === p.scope
-              )
-                setFilters({ ...filters, project: undefined });
-            }}
-            tools={tools}
-          />
-        )}
-        {!open && tab === "changes" && (
-          <MemoryChanges tools={tools} asBrief={startBrief === "changes"} />
-        )}
-        {!open && tab === "copies" && <MemoryCopies tools={tools} />}
-        {!open && tab === "conflicts" && <MemoryConflicts tools={tools} />}
-        {!open && tab === "insights" && <MemoryInsightStream tools={tools} />}
-        {!open && tab === "pairs" && <MemoryPairs tools={tools} />}
-        {!open && tab === "settings" && settingsRead && (
-          <MemorySettingsView settings={settings} tools={tools} />
-        )}
-        {!open && tab === "review" && (
-          <>
-            <p className="memory-hint">
-              {review
-                ? review.count === 1
-                  ? "1 memory is held for review."
-                  : `${review.count} memories are held for review.`
-                : "Held memories wait here for a person."}{" "}
-              Search, the map, capsules and AI clients leave each out until it
-              is released. Read one to choose it.
-            </p>
-            <ul className="memory-list" aria-label="Held for review">
-              {review?.items.map((item) => {
-                const read = reviewed[item.id];
-                return (
-                  <li key={item.id} className="memory-held-item">
-                    <span className="memory-preview">
-                      {holdWhy[item.reason]}
-                      {item.signals.length
-                        ? ` (${item.signals.join(", ")})`
-                        : ""}
-                    </span>
-                    <time className="memory-when" dateTime={item.heldAt}>
-                      {when(item.heldAt)}
-                    </time>
-                    <span className="memory-meta">
-                      {scopeName(item)} · from {heldHow(item)}
-                      {item.heldBy ? ` for ${personName(item.heldBy)}` : ""}
-                    </span>
-                    {read && (
-                      <p
-                        className="source-content memory-text"
-                        tabIndex={0}
-                        role="group"
-                        aria-label="Its words"
-                      >
-                        {visibleText(read.content)}
-                      </p>
-                    )}
-                    {read && (read.project || read.tags.length > 0) && (
-                      <p className="memory-meta">
-                        {read.project
-                          ? `Collection ${visibleText(read.project.slug)}`
-                          : ""}
-                        {read.project && read.tags.length ? " · " : ""}
-                        {read.tags.map((t) => `#${visibleText(t)}`).join(" ")}
-                      </p>
-                    )}
-                    {read && read.project && item.reason === "held_project" && (
-                      <p className="memory-hint">
-                        Releasing it lets the collection{" "}
-                        {visibleText(read.project.slug)} into every list too.
-                      </p>
-                    )}
-                    <span
-                      className="memory-actions"
-                      {...rowGroup(`Held: ${holdWhy[item.reason]}`)}
+          )}
+          {!open && (
+            // One tab stop walked by the arrow keys, Home and End (walkStrip): a toolbar, so a screen reader says the arrow keys move
+            // along it, and the strip is the only way to most sections.
+            <div className="memory-strip">
+              <div
+                ref={strip}
+                className="memory-tabs"
+                role="toolbar"
+                aria-label="Memory sections"
+                onKeyDown={walkStrip}
+                onBlur={leaveStrip}
+              >
+                {sections.map((section) => {
+                  const queue = queueOf[section.id];
+                  const waits = queue && queues ? queues[queue] : 0;
+                  return (
+                    <button
+                      key={section.id}
+                      aria-pressed={tab === section.id}
+                      tabIndex={tab === section.id ? 0 : -1}
+                      aria-label={
+                        waits ? `${section.label}, ${waits} waiting` : undefined
+                      }
+                      onClick={() => {
+                        setNotice(null);
+                        setTab(section.id);
+                      }}
                     >
-                      {!read && (
-                        <button onClick={() => void readHeld(item)}>
-                          Read it
-                        </button>
-                      )}
-                      {read && item.mayRelease && (
-                        <label className="memory-choose">
-                          <input
-                            type="checkbox"
-                            checked={chosen.includes(item.id)}
-                            disabled={
-                              !chosen.includes(item.id) &&
-                              chosen.length >= releaseAllMax
-                            }
-                            onChange={(e) =>
-                              setChosen((c) =>
-                                e.target.checked
-                                  ? [...c, item.id]
-                                  : c.filter((x) => x !== item.id),
-                              )
-                            }
-                          />{" "}
-                          Release this one
-                        </label>
-                      )}
-                      {!item.mayRelease && (
-                        <span className="memory-hint">
-                          Its author or a Family admin releases it.
+                      {section.id === "trash" && (
+                        <Trash2 size={13} aria-hidden="true" />
+                      )}{" "}
+                      {section.label}
+                      {waits > 0 && (
+                        <span className="memory-waits" aria-hidden="true">
+                          {waits}
                         </span>
                       )}
-                      <button onClick={() => setOpen(item.id)}>Open</button>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-            {review && !review.items.length && (
-              <p className="memory-empty">Nothing is held for review.</p>
-            )}
-            {review?.next && (
-              <button
-                className="secondary-action memory-more"
-                onClick={() => void load(true)}
-              >
-                Show more
-              </button>
-            )}
-            {chosen.length >= releaseAllMax && (
-              <p className="memory-hint">
-                {releaseAllMax} are chosen, as many as one release takes:
-                release these, then choose more.
-              </p>
-            )}
-            {chosen.length > 0 &&
-              (releasing ? (
-                <span
-                  className="memory-confirm"
-                  role="group"
-                  aria-label="Release them?"
-                >
-                  <span>
-                    Release{" "}
-                    {chosen.length === 1
-                      ? "this memory"
-                      : `these ${chosen.length} memories`}
-                    ? Search, the map, capsules and AI clients will read the
-                    words you read.
-                  </span>
-                  <button
-                    className="memory-danger"
-                    onClick={() => void releaseChosen()}
-                  >
-                    Release
-                  </button>
-                  <button onClick={() => setReleasing(false)}>
-                    Keep them held
-                  </button>
-                </span>
-              ) : (
-                <button
-                  className="primary-action memory-more"
-                  onClick={() => setReleasing(true)}
-                >
-                  Release {chosen.length === 1 ? "1" : chosen.length} you read…
-                </button>
-              ))}
-          </>
-        )}
-        {!open && tab === "stale" && (
-          <>
-            <p className="memory-hint">
-              {stale
-                ? stale.count === 1
-                  ? "1 memory may be out of date."
-                  : `${stale.count} memories may be out of date.`
-                : "Memories that may be out of date wait here."}{" "}
-              One saved as a fact that changes often is due for a check 14 days
-              after it last changed, a state after 90 days, and one built on a
-              memory marked wrong since straight away. Still true says it holds
-              as it is, changing nothing in it; edit it if it changed.
-            </p>
-            <ul className="memory-list" aria-label="May be out of date">
-              {stale?.items.map((item) => (
-                <li key={item.id} className="memory-held-item">
-                  <span className="memory-preview">
-                    {item.preview}
-                    {item.truncated ? "…" : ""}
-                  </span>
-                  <span className="memory-meta">
-                    {item.reason === "retracted_source"
-                      ? "Built on a memory marked wrong since"
-                      : `Unchanged since ${when(item.since)}`}{" "}
-                    · {scopeName(item)} · revision {item.revision}
-                  </span>
-                  <span className="memory-actions" {...rowGroup(item.preview)}>
-                    <button onClick={() => void stillTrue(item)}>
-                      Still true
                     </button>
-                    <button onClick={() => setOpen(item.id)}>Open</button>
-                    <label className="memory-choose">
-                      <input
-                        type="checkbox"
-                        checked={chosenStale.some((x) => x.id === item.id)}
-                        disabled={
-                          !chosenStale.some((x) => x.id === item.id) &&
-                          chosenStale.length >= releaseAllMax
-                        }
-                        onChange={(e) =>
-                          setChosenStale((c) =>
-                            e.target.checked
-                              ? [...c, item]
-                              : c.filter((x) => x.id !== item.id),
-                          )
-                        }
-                      />{" "}
-                      Choose
-                    </label>
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {stale && !stale.items.length && (
-              <p className="memory-empty">Nothing looks out of date.</p>
-            )}
-            {stale?.next && (
-              <button
-                className="secondary-action memory-more"
-                onClick={() => void load(true)}
-              >
-                Show more
-              </button>
-            )}
-            <BulkBar
-              count={chosenStale.length}
-              shown={stale?.items.length ?? 0}
-              max={releaseAllMax}
-              actions={[{ label: "Still true", run: stillTrueChosen }]}
-              onAll={() =>
-                setChosenStale((c) =>
-                  [
-                    ...c,
-                    ...(stale?.items ?? []).filter(
-                      (s) => !c.some((x) => x.id === s.id),
-                    ),
-                  ].slice(0, releaseAllMax),
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </Bar>
+        <div className="reader-text memory-body">
+          {!open && tab === "recent" && (
+            <>
+              {!phone && saveForm}
+              <MemoryList
+                list={list}
+                finding={finding}
+                chosen={chosenRows}
+                setChosen={setChosenRows}
+                more={() => void load(true)}
+                reload={() => load()}
+                phone={
+                  phone
+                    ? { unfolded: filterFold.open, choosing, setChoosing }
+                    : null
+                }
+              />
+            </>
+          )}
+          {!open && tab === "plans" && (
+            <MemoryTasks
+              tools={tools}
+              direction={owing}
+              setDirection={setOwing}
+            />
+          )}
+          {!open && tab === "due" && (
+            <MemoryDueList
+              tools={tools}
+              filter={dueFilter}
+              setFilter={setDueFilter}
+            />
+          )}
+          {!open && tab === "decisions" && (
+            <MemoryDecisions
+              tools={tools}
+              filter={decisionFilter}
+              setFilter={setDecisionFilter}
+            />
+          )}
+          {!open && tab === "standing" && <MemoryStandingList tools={tools} />}
+          {!open && tab === "projects" && (
+            <MemoryProjects
+              resumeRevision={resumeRevision}
+              opened={projectOpen}
+              setOpened={setProjectOpen}
+              showMemories={(p) => {
+                setFilters({
+                  project: { id: p.id, slug: p.slug, scope: p.scope },
+                });
+                setTab("recent");
+              }}
+              deleted={(p) => {
+                // The list filtering by it would be refused: it filters by nothing now.
+                if (
+                  filters.project?.slug === p.slug &&
+                  filters.project.scope === p.scope
                 )
-              }
-              onClear={() => setChosenStale([])}
+                  setFilters({ ...filters, project: undefined });
+              }}
               tools={tools}
             />
-          </>
-        )}
-        {!open && tab === "trash" && (
-          <>
-            <p className="memory-hint">
-              Forgotten memories stay here for {settings?.trashDays ?? 14} days,
-              then are deleted for good.
-            </p>
-            <ul className="memory-list" aria-label="Trash">
-              {trash?.items.map((t) => (
-                <li key={t.id} className="memory-trashed">
-                  <span className="memory-preview">
-                    {t.held ? "Held for review" : (t.preview ?? "")}
-                    {t.truncated ? "…" : ""}
-                  </span>
-                  <span className="memory-meta">
-                    {t.daysLeft === 1
-                      ? "1 day left"
-                      : `${t.daysLeft} days left`}{" "}
-                    · {scopeName(t)}
-                  </span>
-                  {deleting === t.id ? (
-                    <span
-                      className="memory-confirm"
-                      role="group"
-                      aria-label="Delete for good?"
-                    >
-                      <span>Delete it for good? This can't be undone.</span>
-                      <button
-                        className="memory-danger"
-                        onClick={() => void deleteForever(t)}
+          )}
+          {!open && tab === "changes" && (
+            <MemoryChanges tools={tools} asBrief={startBrief === "changes"} />
+          )}
+          {!open && tab === "copies" && <MemoryCopies tools={tools} />}
+          {!open && tab === "conflicts" && <MemoryConflicts tools={tools} />}
+          {!open && tab === "insights" && <MemoryInsightStream tools={tools} />}
+          {!open && tab === "pairs" && <MemoryPairs tools={tools} />}
+          {!open && tab === "settings" && settingsRead && (
+            <MemorySettingsView settings={settings} tools={tools} />
+          )}
+          {!open && tab === "review" && (
+            <>
+              <p className="memory-hint">
+                {review
+                  ? review.count === 1
+                    ? "1 memory is held for review."
+                    : `${review.count} memories are held for review.`
+                  : "Held memories wait here for a person."}{" "}
+                Search, the map, capsules and AI clients leave each out until it
+                is released. Read one to choose it.
+              </p>
+              <ul className="memory-list" aria-label="Held for review">
+                {review?.items.map((item) => {
+                  const read = reviewed[item.id];
+                  return (
+                    <li key={item.id} className="memory-held-item">
+                      <span className="memory-preview">
+                        {holdWhy[item.reason]}
+                        {item.signals.length
+                          ? ` (${item.signals.join(", ")})`
+                          : ""}
+                      </span>
+                      <time className="memory-when" dateTime={item.heldAt}>
+                        {when(item.heldAt)}
+                      </time>
+                      <span className="memory-meta">
+                        {scopeName(item)} · from {heldHow(item)}
+                        {item.heldBy ? ` for ${personName(item.heldBy)}` : ""}
+                      </span>
+                      {read && (
+                        <p
+                          className="source-content memory-text"
+                          tabIndex={0}
+                          role="group"
+                          aria-label="Its words"
+                        >
+                          {visibleText(read.content)}
+                        </p>
+                      )}
+                      {read && (read.project || read.tags.length > 0) && (
+                        <p className="memory-meta">
+                          {read.project
+                            ? `Collection ${visibleText(read.project.slug)}`
+                            : ""}
+                          {read.project && read.tags.length ? " · " : ""}
+                          {read.tags.map((t) => `#${visibleText(t)}`).join(" ")}
+                        </p>
+                      )}
+                      {read &&
+                        read.project &&
+                        item.reason === "held_project" && (
+                          <p className="memory-hint">
+                            Releasing it lets the collection{" "}
+                            {visibleText(read.project.slug)} into every list
+                            too.
+                          </p>
+                        )}
+                      <span
+                        className="memory-actions"
+                        {...rowGroup(`Held: ${holdWhy[item.reason]}`)}
                       >
-                        Delete for good
-                      </button>
-                      <button onClick={() => setDeleting(null)}>Keep it</button>
+                        {!read && (
+                          <button onClick={() => void readHeld(item)}>
+                            Read it
+                          </button>
+                        )}
+                        {read && item.mayRelease && (
+                          <label className="memory-choose">
+                            <input
+                              type="checkbox"
+                              checked={chosen.includes(item.id)}
+                              disabled={
+                                !chosen.includes(item.id) &&
+                                chosen.length >= releaseAllMax
+                              }
+                              onChange={(e) =>
+                                setChosen((c) =>
+                                  e.target.checked
+                                    ? [...c, item.id]
+                                    : c.filter((x) => x !== item.id),
+                                )
+                              }
+                            />{" "}
+                            Release this one
+                          </label>
+                        )}
+                        {!item.mayRelease && (
+                          <span className="memory-hint">
+                            Its author or a Family admin releases it.
+                          </span>
+                        )}
+                        <button onClick={() => setOpen(item.id)}>Open</button>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              {review && !review.items.length && (
+                <p className="memory-empty">Nothing is held for review.</p>
+              )}
+              {review?.next && (
+                <button
+                  className="secondary-action memory-more"
+                  onClick={() => void load(true)}
+                >
+                  Show more
+                </button>
+              )}
+              {chosen.length >= releaseAllMax && (
+                <p className="memory-hint">
+                  {releaseAllMax} are chosen, as many as one release takes:
+                  release these, then choose more.
+                </p>
+              )}
+              {chosen.length > 0 &&
+                (releasing ? (
+                  <span
+                    className="memory-confirm"
+                    role="group"
+                    aria-label="Release them?"
+                  >
+                    <span>
+                      Release{" "}
+                      {chosen.length === 1
+                        ? "this memory"
+                        : `these ${chosen.length} memories`}
+                      ? Search, the map, capsules and AI clients will read the
+                      words you read.
                     </span>
-                  ) : (
+                    <button
+                      className="memory-danger"
+                      onClick={() => void releaseChosen()}
+                    >
+                      Release
+                    </button>
+                    <button onClick={() => setReleasing(false)}>
+                      Keep them held
+                    </button>
+                  </span>
+                ) : (
+                  <button
+                    className="primary-action memory-more"
+                    onClick={() => setReleasing(true)}
+                  >
+                    Release {chosen.length === 1 ? "1" : chosen.length} you
+                    read…
+                  </button>
+                ))}
+            </>
+          )}
+          {!open && tab === "stale" && (
+            <>
+              <p className="memory-hint">
+                {stale
+                  ? stale.count === 1
+                    ? "1 memory may be out of date."
+                    : `${stale.count} memories may be out of date.`
+                  : "Memories that may be out of date wait here."}{" "}
+                One saved as a fact that changes often is due for a check 14
+                days after it last changed, a state after 90 days, and one built
+                on a memory marked wrong since straight away. Still true says it
+                holds as it is, changing nothing in it; edit it if it changed.
+              </p>
+              <ul className="memory-list" aria-label="May be out of date">
+                {stale?.items.map((item) => (
+                  <li key={item.id} className="memory-held-item">
+                    <span className="memory-preview">
+                      {item.preview}
+                      {item.truncated ? "…" : ""}
+                    </span>
+                    <span className="memory-meta">
+                      {item.reason === "retracted_source"
+                        ? "Built on a memory marked wrong since"
+                        : `Unchanged since ${when(item.since)}`}{" "}
+                      · {scopeName(item)} · revision {item.revision}
+                    </span>
                     <span
                       className="memory-actions"
-                      {...rowGroup(
-                        t.held ? "Held for review" : (t.preview ?? ""),
-                      )}
+                      {...rowGroup(item.preview)}
                     >
-                      <button onClick={() => void restore(t.id, t.nonce)}>
-                        <RotateCcw size={13} aria-hidden="true" /> Restore
+                      <button onClick={() => void stillTrue(item)}>
+                        Still true
                       </button>
-                      {t.mayDeleteForever && (
-                        <button onClick={() => setDeleting(t.id)}>
-                          Delete for good…
-                        </button>
-                      )}
+                      <button onClick={() => setOpen(item.id)}>Open</button>
                       <label className="memory-choose">
                         <input
                           type="checkbox"
-                          checked={chosenTrash.some((x) => x.id === t.id)}
+                          checked={chosenStale.some((x) => x.id === item.id)}
                           disabled={
-                            !chosenTrash.some((x) => x.id === t.id) &&
-                            chosenTrash.length >= releaseAllMax
+                            !chosenStale.some((x) => x.id === item.id) &&
+                            chosenStale.length >= releaseAllMax
                           }
                           onChange={(e) =>
-                            setChosenTrash((c) =>
+                            setChosenStale((c) =>
                               e.target.checked
-                                ? [...c, t]
-                                : c.filter((x) => x.id !== t.id),
+                                ? [...c, item]
+                                : c.filter((x) => x.id !== item.id),
                             )
                           }
                         />{" "}
                         Choose
                       </label>
                     </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {trash && !trash.items.length && (
-              <p className="memory-empty">The trash is empty.</p>
-            )}
-            {trash?.next && (
-              <button
-                className="secondary-action memory-more"
-                onClick={() => void load(true)}
-              >
-                Show more
-              </button>
-            )}
-            <BulkBar
-              count={chosenTrash.length}
-              shown={trash?.items.length ?? 0}
-              max={releaseAllMax}
-              actions={[
-                { label: "Restore", run: restoreChosen },
-                ...(chosenTrash.some((t) => t.mayDeleteForever)
-                  ? [
-                      {
-                        label: "Delete for good…",
-                        asks: `Delete ${
-                          chosenTrash.filter((t) => t.mayDeleteForever)
-                            .length === 1
-                            ? "this memory"
-                            : `these ${chosenTrash.filter((t) => t.mayDeleteForever).length} memories`
-                        } for good? This can't be undone.`,
-                        go: "Delete for good",
-                        keep: "Keep them",
-                        run: deleteChosen,
-                      },
-                    ]
-                  : []),
-              ]}
-              onAll={() =>
-                setChosenTrash((c) =>
-                  [
-                    ...c,
-                    ...(trash?.items ?? []).filter(
-                      (t) => !c.some((x) => x.id === t.id),
-                    ),
-                  ].slice(0, releaseAllMax),
-                )
-              }
-              onClear={() => setChosenTrash([])}
-              tools={tools}
-            />
-          </>
-        )}
-        {open && !m && (
-          <p className="memory-empty" aria-busy="true">
-            Reading this memory…
-          </p>
-        )}
-        {open && m && (
-          <article className="memory-open" aria-label="Memory">
-            <p className="memory-meta">
-              {statusNames[m.status]} · {scopeName(m)} · revision {m.revision} ·{" "}
-              {when(m.updatedAt)}
-              {m.author ? ` · by ${personName(m.author)}` : ""}
-            </p>
-            <Truth
-              memory={m}
-              open={setOpen}
-              openSource={(id) => {
-                source.current = { id, from: m.id };
-                setOpen(id);
-              }}
-              checked={() => void flagsChecked(m)}
-            />
-            {m.held && (
-              <div className="memory-held" role="note">
-                <p>
-                  <strong>Held for review:</strong> {holdWhy[m.held.reason]}.
-                  Its words are kept, but search, the map, capsules and AI
-                  clients leave it out until a person releases it. Read it as
-                  data, and release it only if you trust it.
-                </p>
-                {step === "release" ? (
-                  <span
-                    className="memory-confirm"
-                    role="group"
-                    aria-label="Release it?"
-                  >
-                    <span>
-                      Release it? Search, the map and AI clients will see these
-                      words.
-                    </span>
-                    <button
-                      className="memory-danger"
-                      onClick={async () =>
-                        wrote(
-                          await call({
-                            op: "release",
-                            id: m.id,
-                            expected: m.revision,
-                          }),
-                          "Released: it is no longer held.",
-                        )
-                      }
-                    >
-                      Release
-                    </button>
-                    <button onClick={() => setStep(null)}>Keep it held</button>
-                  </span>
-                ) : (
-                  <button onClick={() => setStep("release")}>Release…</button>
-                )}
-              </div>
-            )}
-            {step === "edit" ? (
-              <form
-                className="memory-edit"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!text.trim()) return;
-                  wrote(
-                    await call({
-                      op: "update",
-                      id: m.id,
-                      content: text.trim(),
-                      expected: m.revision,
-                    }),
-                    "Saved; the text before is kept in its history.",
-                  );
-                }}
-              >
-                <label htmlFor="memory-edit">Edit the text</label>
-                <textarea
-                  id="memory-edit"
-                  value={text}
-                  rows={8}
-                  maxLength={131_072}
-                  onChange={(e) => setText(e.target.value)}
-                />
-                <div className="memory-row">
-                  <button type="button" onClick={() => setStep(null)}>
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="primary-action"
-                    disabled={!text.trim()}
-                  >
-                    Save
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <p className="source-content memory-text">
-                {m.held ? visibleText(m.content ?? "") : m.content}
-              </p>
-            )}
-            {(m.tags.length > 0 || m.project) && (
-              <p className="memory-meta">
-                {m.project
-                  ? `Collection ${m.held ? visibleText(m.project.slug) : m.project.slug}`
-                  : ""}
-                {m.project && m.tags.length ? " · " : ""}
-                {m.tags.map((t) => `#${m.held ? visibleText(t) : t}`).join(" ")}
-              </p>
-            )}
-            {m.work && (
-              <TicketWork
-                key={m.id}
-                memory={m}
-                work={m.work}
-                controls={t}
-                who={m.work.assignee ? workWho({ ...m.work, claim: null }) : ""}
-                send={ticketWrite}
-              />
-            )}
-            {m.work &&
-              t?.note &&
-              !t.note.ok &&
-              t.note.reason &&
-              t.note.reason !== t.status?.reason && (
-                <p className="memory-hint">{t.note.reason}</p>
+                  </li>
+                ))}
+              </ul>
+              {stale && !stale.items.length && (
+                <p className="memory-empty">Nothing looks out of date.</p>
               )}
-            {m.work?.claim && (
-              <div className="memory-truth memory-claim" role="note">
-                <p>
-                  Claimed by {m.work.claim.label} until{" "}
-                  {when(m.work.claim.expiresAt)}: only that session moves its
-                  state until then, unless the claim is released.
-                </p>
-                <button type="button" onClick={() => void claimReleased(m)}>
-                  Release claim
-                </button>
-              </div>
-            )}
-            {(m.kind || m.importance || m.volatility) && (
-              <p className="memory-meta">
-                {[
-                  m.kind ? (kindWords[m.kind] ?? m.kind) : "",
-                  m.importance ? "importance " + m.importance + " of 5" : "",
-                  m.volatility
-                    ? (volatilityWords[m.volatility] ?? m.volatility)
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
-                  .replace(/^./, (c) => c.toUpperCase())}
-              </p>
-            )}
-            {m.capsule && (
-              <p className="memory-meta">
-                In {capsuleName(m, m.capsule)} as{" "}
-                {slotNames[m.capsule.slot].toLowerCase()}
-                {m.status !== "canonical" || m.held
-                  ? " (served once it is confirmed and not held)"
-                  : ""}
-              </p>
-            )}
-            {step === "append" && m.work && t?.note?.ok && (
-              <TicketNote
-                memory={m}
-                controls={t}
-                send={ticketWrite}
-                onCancel={() => setStep(null)}
-              />
-            )}
-            {step === "append" && !m.work && (
-              <form
-                className="memory-edit"
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!text.trim()) return;
-                  wrote(
-                    await call({
-                      op: "append",
-                      id: m.id,
-                      text: text.trim(),
-                      expected: m.revision,
-                    }),
-                    "Update added, dated today.",
-                  );
-                }}
-              >
-                <label htmlFor="memory-append">What changed</label>
-                <textarea
-                  id="memory-append"
-                  value={text}
-                  rows={3}
-                  maxLength={131_072}
-                  onChange={(e) => setText(e.target.value)}
-                />
-                <div className="memory-row">
-                  <button type="button" onClick={() => setStep(null)}>
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="primary-action"
-                    disabled={!text.trim()}
-                  >
-                    Add update
-                  </button>
-                </div>
-              </form>
-            )}
-            {step === "startProject" && (
-              <form
-                className="memory-edit"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (text.trim()) void promoteIdea(m);
-                }}
-              >
-                <label htmlFor="idea-project-name">Project name</label>
-                <input
-                  id="idea-project-name"
-                  className="memory-input"
-                  value={text}
-                  maxLength={120}
-                  onChange={(event) => setText(event.target.value)}
-                  required
-                />
-                <p className="memory-hint">
-                  This idea becomes the project overview and keeps its history
-                  and source links.
-                </p>
-                <div className="memory-row">
-                  <button type="button" onClick={() => setStep(null)}>
-                    Cancel
-                  </button>
-                  <button type="submit" disabled={!text.trim()}>
-                    Start project
-                  </button>
-                </div>
-              </form>
-            )}
-            {step === "organise" && organising && (
-              <form
-                className="memory-edit"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void saveOrganised(m);
-                }}
-              >
-                <label htmlFor="memory-project">Collection</label>
-                <select
-                  id="memory-project"
-                  className="memory-input"
-                  value={organising.project}
-                  onChange={(e) =>
-                    setOrganising({ ...organising, project: e.target.value })
-                  }
-                >
-                  <option value="">In no collection</option>
-                  {m.project &&
-                    !projects?.some(
-                      (p) => p.slug === m.project!.slug && p.scope === m.scope,
-                    ) && (
-                      <option value={m.project.slug}>{m.project.slug}</option>
-                    )}
-                  {(projects ?? [])
-                    .filter(
-                      (p) =>
-                        p.scope === m.scope &&
-                        (p.status === "active" || p.slug === m.project?.slug),
-                    )
-                    .map((p) => (
-                      <option key={p.id} value={p.slug}>
-                        {p.name}
-                      </option>
-                    ))}
-                </select>
-                <label htmlFor="memory-tags">Tags, separated by commas</label>
-                <input
-                  id="memory-tags"
-                  className="memory-input"
-                  value={organising.tags}
-                  onChange={(e) =>
-                    setOrganising({ ...organising, tags: e.target.value })
-                  }
-                />
-                <div className="memory-row">
-                  <button type="button" onClick={() => setStep(null)}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="primary-action">
-                    Save
-                  </button>
-                </div>
-              </form>
-            )}
-            {step === "classify" && classifying && (
-              <form
-                className="memory-edit"
-                aria-label="What it is"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void saveClassified(m);
-                }}
-              >
-                <label htmlFor="memory-kind">Kind</label>
-                <select
-                  id="memory-kind"
-                  className="memory-input"
-                  value={classifying.kind}
-                  onChange={(e) =>
-                    setClassifying({ ...classifying, kind: e.target.value })
-                  }
-                >
-                  <option value="">Not said</option>
-                  {(["episodic", "semantic"] as const).map((k) => (
-                    <option key={k} value={k}>
-                      {kindNames[k]}
-                    </option>
-                  ))}
-                </select>
-                <label htmlFor="memory-importance">
-                  Importance, 1 the least and 5 the most
-                </label>
-                <select
-                  id="memory-importance"
-                  className="memory-input"
-                  value={classifying.importance}
-                  onChange={(e) =>
-                    setClassifying({
-                      ...classifying,
-                      importance: e.target.value,
-                    })
-                  }
-                >
-                  <option value="">Not said</option>
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <option key={n} value={String(n)}>
-                      {n}
-                    </option>
-                  ))}
-                </select>
-                <label htmlFor="memory-volatility">How long it holds</label>
-                <select
-                  id="memory-volatility"
-                  className="memory-input"
-                  value={classifying.volatility}
-                  onChange={(e) =>
-                    setClassifying({
-                      ...classifying,
-                      volatility: e.target.value,
-                    })
-                  }
-                >
-                  <option value="">Not said</option>
-                  {(["durable", "state", "volatile"] as const).map((v) => (
-                    <option key={v} value={v}>
-                      {volatilityNames[v]}
-                    </option>
-                  ))}
-                </select>
-                <div className="memory-row">
-                  <button type="button" onClick={() => setStep(null)}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="primary-action">
-                    Save
-                  </button>
-                </div>
-              </form>
-            )}
-            {step === "forget" && !plainForget && (
-              <TicketForget
-                memory={m}
-                work={m.work!}
-                controls={t}
-                send={ticketWrite}
-                onKeep={() => setStep(null)}
-              />
-            )}
-            {step === "forget" && plainForget && (
-              <span
-                className="memory-confirm"
-                role="group"
-                aria-label="Forget it?"
-              >
-                <span>
-                  Move it to the trash? It stays there 14 days, and you can
-                  bring it back.
-                </span>
+              {stale?.next && (
                 <button
-                  className="memory-danger"
-                  onClick={() => void forget(m)}
+                  className="secondary-action memory-more"
+                  onClick={() => void load(true)}
                 >
-                  Move to the trash
+                  Show more
                 </button>
-                <button onClick={() => setStep(null)}>Keep it</button>
-              </span>
-            )}
-            {step === "share" && (
-              <span
-                className="memory-confirm"
-                role="group"
-                aria-label={
-                  m.scope === "private"
-                    ? "Share it with Family?"
-                    : "Make this memory private?"
-                }
-              >
-                <span>
-                  {m.scope === "private"
-                    ? "Share it with Family? Family members will be able to read this memory and see its author. Its earlier history stays private to the author. The author or a Family admin can make it private again."
-                    : `Make this memory private to ${personName(m.author ?? m.owner)}? It will disappear from Family. The author or a Family admin can do this.`}
-                </span>
-                <button
-                  className="memory-danger"
-                  onClick={() =>
-                    void move(m, m.scope === "private" ? "shared" : "private")
-                  }
-                >
-                  {m.scope === "private" ? "Share with Family" : "Make private"}
-                </button>
-                <button onClick={() => setStep(null)}>
-                  {m.scope === "private"
-                    ? "Keep it private"
-                    : "Keep it in Family"}
-                </button>
-              </span>
-            )}
-            {!step && (
-              <div
-                className="memory-actions"
-                role="group"
-                aria-label="This memory"
-              >
-                <button
-                  onClick={() => {
-                    setText(m.content ?? "");
-                    setStep("edit");
-                  }}
-                >
-                  Edit
-                </button>
-                {(!m.work || t?.note?.ok) && (
-                  <button
-                    onClick={() => {
-                      setText("");
-                      setStep("append");
-                    }}
-                  >
-                    {m.work ? "Add a note" : "Add an update"}
-                  </button>
-                )}
-                {isProjectIdea(m) && (
-                  <button
-                    onClick={() => {
-                      setText("");
-                      setStep("startProject");
-                    }}
-                  >
-                    Start a project…
-                  </button>
-                )}
-                {!m.held && (
-                  <button onClick={() => void startOrganising(m)}>
-                    Collection and tags…
-                  </button>
-                )}
-                {!m.held && (
-                  <button onClick={() => startClassifying(m)}>
-                    Kind and importance…
-                  </button>
-                )}
-                <label className="memory-status-pick">
-                  <span>{m.work ? "Memory status" : "Status"}</span>
-                  <select
-                    value={m.status}
-                    onChange={(e) =>
-                      void status(m, e.target.value as MemoryStatus)
-                    }
-                  >
-                    {(["draft", "canonical", "deprecated"] as const).map(
-                      (s) => (
-                        <option key={s} value={s}>
-                          {statusNames[s]}
-                        </option>
+              )}
+              <BulkBar
+                count={chosenStale.length}
+                shown={stale?.items.length ?? 0}
+                max={releaseAllMax}
+                actions={[{ label: "Still true", run: stillTrueChosen }]}
+                onAll={() =>
+                  setChosenStale((c) =>
+                    [
+                      ...c,
+                      ...(stale?.items ?? []).filter(
+                        (s) => !c.some((x) => x.id === s.id),
                       ),
-                    )}
-                  </select>
-                </label>
-                <label className="memory-status-pick">
-                  <span>Capsule slot</span>
-                  <select
-                    value={
-                      m.capsule ? `${m.capsule.kind}:${m.capsule.slot}` : "none"
-                    }
-                    onChange={(e) => void slot(m, e.target.value)}
-                  >
-                    <option value="none">In no capsule</option>
-                    <optgroup label={`${whose(m)} core capsule`}>
-                      {capsuleSlots.core.map((s) => (
-                        <option key={s} value={`core:${s}`}>
-                          {slotNames[s]}
-                        </option>
-                      ))}
-                    </optgroup>
-                    {m.project && (
-                      <optgroup
-                        label={`${m.project.slug} collection’s capsule`}
+                    ].slice(0, releaseAllMax),
+                  )
+                }
+                onClear={() => setChosenStale([])}
+                tools={tools}
+              />
+            </>
+          )}
+          {!open && tab === "trash" && (
+            <>
+              <p className="memory-hint">
+                Forgotten memories stay here for {settings?.trashDays ?? 14}{" "}
+                days, then are deleted for good.
+              </p>
+              <ul className="memory-list" aria-label="Trash">
+                {trash?.items.map((t) => (
+                  <li key={t.id} className="memory-trashed">
+                    <span className="memory-preview">
+                      {t.held ? "Held for review" : (t.preview ?? "")}
+                      {t.truncated ? "…" : ""}
+                    </span>
+                    <span className="memory-meta">
+                      {t.daysLeft === 1
+                        ? "1 day left"
+                        : `${t.daysLeft} days left`}{" "}
+                      · {scopeName(t)}
+                    </span>
+                    {deleting === t.id ? (
+                      <span
+                        className="memory-confirm"
+                        role="group"
+                        aria-label="Delete for good?"
                       >
-                        {capsuleSlots.project.map((s) => (
-                          <option key={s} value={`project:${s}`}>
-                            {slotNames[s]}
-                          </option>
-                        ))}
-                      </optgroup>
+                        <span>Delete it for good? This can't be undone.</span>
+                        <button
+                          className="memory-danger"
+                          onClick={() => void deleteForever(t)}
+                        >
+                          Delete for good
+                        </button>
+                        <button onClick={() => setDeleting(null)}>
+                          Keep it
+                        </button>
+                      </span>
+                    ) : (
+                      <span
+                        className="memory-actions"
+                        {...rowGroup(
+                          t.held ? "Held for review" : (t.preview ?? ""),
+                        )}
+                      >
+                        <button onClick={() => void restore(t.id, t.nonce)}>
+                          <RotateCcw size={13} aria-hidden="true" /> Restore
+                        </button>
+                        {t.mayDeleteForever && (
+                          <button onClick={() => setDeleting(t.id)}>
+                            Delete for good…
+                          </button>
+                        )}
+                        <label className="memory-choose">
+                          <input
+                            type="checkbox"
+                            checked={chosenTrash.some((x) => x.id === t.id)}
+                            disabled={
+                              !chosenTrash.some((x) => x.id === t.id) &&
+                              chosenTrash.length >= releaseAllMax
+                            }
+                            onChange={(e) =>
+                              setChosenTrash((c) =>
+                                e.target.checked
+                                  ? [...c, t]
+                                  : c.filter((x) => x.id !== t.id),
+                              )
+                            }
+                          />{" "}
+                          Choose
+                        </label>
+                      </span>
                     )}
-                  </select>
-                </label>
-                {sharing && m.scope === "private" && !m.held && (
-                  <button onClick={() => setStep("share")}>
-                    Share with Family…
-                  </button>
-                )}
-                {sharing && m.scope === "shared" && m.author && (
-                  <button onClick={() => setStep("share")}>
-                    Make private…
-                  </button>
-                )}
-                <button onClick={() => void undoLast(m)}>
-                  <RotateCcw size={13} aria-hidden="true" /> Undo last change
-                </button>
+                  </li>
+                ))}
+              </ul>
+              {trash && !trash.items.length && (
+                <p className="memory-empty">The trash is empty.</p>
+              )}
+              {trash?.next && (
                 <button
-                  aria-expanded={Boolean(history)}
-                  onClick={() =>
-                    history ? setHistory(null) : void readHistory(m.id)
-                  }
+                  className="secondary-action memory-more"
+                  onClick={() => void load(true)}
                 >
-                  <History size={13} aria-hidden="true" /> History
+                  Show more
                 </button>
-                <button
-                  aria-expanded={Boolean(links)}
-                  onClick={() => {
-                    setUnlinking(null);
-                    setLinking(null);
-                    if (links) setLinks(null);
-                    else void readLinks(m.id);
+              )}
+              <BulkBar
+                count={chosenTrash.length}
+                shown={trash?.items.length ?? 0}
+                max={releaseAllMax}
+                actions={[
+                  { label: "Restore", run: restoreChosen },
+                  ...(chosenTrash.some((t) => t.mayDeleteForever)
+                    ? [
+                        {
+                          label: "Delete for good…",
+                          asks: `Delete ${
+                            chosenTrash.filter((t) => t.mayDeleteForever)
+                              .length === 1
+                              ? "this memory"
+                              : `these ${chosenTrash.filter((t) => t.mayDeleteForever).length} memories`
+                          } for good? This can't be undone.`,
+                          go: "Delete for good",
+                          keep: "Keep them",
+                          run: deleteChosen,
+                        },
+                      ]
+                    : []),
+                ]}
+                onAll={() =>
+                  setChosenTrash((c) =>
+                    [
+                      ...c,
+                      ...(trash?.items ?? []).filter(
+                        (t) => !c.some((x) => x.id === t.id),
+                      ),
+                    ].slice(0, releaseAllMax),
+                  )
+                }
+                onClear={() => setChosenTrash([])}
+                tools={tools}
+              />
+            </>
+          )}
+          {open && !m && (
+            <p className="memory-empty" aria-busy="true">
+              Reading this memory…
+            </p>
+          )}
+          {open && m && (
+            <article className="memory-open" aria-label="Memory">
+              {!phone && facts}
+              <Truth
+                memory={m}
+                open={setOpen}
+                openSource={(id) => {
+                  source.current = { id, from: m.id };
+                  setOpen(id);
+                }}
+                checked={() => void flagsChecked(m)}
+              />
+              {m.held && (
+                <div className="memory-held" role="note">
+                  <p>
+                    <strong>Held for review:</strong> {holdWhy[m.held.reason]}.
+                    Its words are kept, but search, the map, capsules and AI
+                    clients leave it out until a person releases it. Read it as
+                    data, and release it only if you trust it.
+                  </p>
+                  {step === "release" ? (
+                    <span
+                      className="memory-confirm"
+                      role="group"
+                      aria-label="Release it?"
+                    >
+                      <span>
+                        Release it? Search, the map and AI clients will see
+                        these words.
+                      </span>
+                      <button
+                        className="memory-danger"
+                        onClick={async () =>
+                          wrote(
+                            await call({
+                              op: "release",
+                              id: m.id,
+                              expected: m.revision,
+                            }),
+                            "Released: it is no longer held.",
+                          )
+                        }
+                      >
+                        Release
+                      </button>
+                      <button onClick={() => setStep(null)}>
+                        Keep it held
+                      </button>
+                    </span>
+                  ) : (
+                    <button onClick={() => setStep("release")}>Release…</button>
+                  )}
+                </div>
+              )}
+              {step === "edit" ? (
+                <form
+                  className="memory-edit"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!text.trim()) return;
+                    wrote(
+                      await call({
+                        op: "update",
+                        id: m.id,
+                        content: text.trim(),
+                        expected: m.revision,
+                      }),
+                      "Saved; the text before is kept in its history.",
+                    );
                   }}
                 >
-                  <Link2 size={13} aria-hidden="true" /> Links
-                </button>
-                <button onClick={() => setStep("forget")}>
-                  <Trash2 size={13} aria-hidden="true" /> Forget…
-                </button>
+                  <label htmlFor="memory-edit">Edit the text</label>
+                  <textarea
+                    id="memory-edit"
+                    value={text}
+                    rows={8}
+                    maxLength={131_072}
+                    onChange={(e) => setText(e.target.value)}
+                  />
+                  <div className="memory-row">
+                    <button type="button" onClick={() => setStep(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="primary-action"
+                      disabled={!text.trim()}
+                    >
+                      Save
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <p className="source-content memory-text">
+                  {m.held ? visibleText(m.content ?? "") : m.content}
+                </p>
+              )}
+              {phone && <MemoryFacts memory={m} />}
+              <div
+                ref={moreFold.inside}
+                id="memory-more-facts"
+                className="memory-fold"
+                role={phone ? "group" : undefined}
+                aria-label={phone ? "More about this memory" : undefined}
+                hidden={folded}
+              >
+                {phone && facts}
+                {(m.tags.length > 0 || m.project) && (
+                  <p className="memory-meta">
+                    {m.project
+                      ? `Collection ${m.held ? visibleText(m.project.slug) : m.project.slug}`
+                      : ""}
+                    {m.project && m.tags.length ? " · " : ""}
+                    {m.tags
+                      .map((t) => `#${m.held ? visibleText(t) : t}`)
+                      .join(" ")}
+                  </p>
+                )}
+                {m.work && (
+                  <TicketWork
+                    key={m.id}
+                    memory={m}
+                    work={m.work}
+                    controls={t}
+                    who={
+                      m.work.assignee ? workWho({ ...m.work, claim: null }) : ""
+                    }
+                    send={ticketWrite}
+                  />
+                )}
+                {m.work &&
+                  t?.note &&
+                  !t.note.ok &&
+                  t.note.reason &&
+                  t.note.reason !== t.status?.reason && (
+                    <p className="memory-hint">{t.note.reason}</p>
+                  )}
+                {m.work?.claim && (
+                  <div className="memory-truth memory-claim" role="note">
+                    <p>
+                      Claimed by {m.work.claim.label} until{" "}
+                      {when(m.work.claim.expiresAt)}: only that session moves
+                      its state until then, unless the claim is released.
+                    </p>
+                    <button type="button" onClick={() => void claimReleased(m)}>
+                      Release claim
+                    </button>
+                  </div>
+                )}
+                {(m.kind || m.importance || m.volatility) && (
+                  <p className="memory-meta">
+                    {[
+                      m.kind ? (kindWords[m.kind] ?? m.kind) : "",
+                      m.importance
+                        ? "importance " + m.importance + " of 5"
+                        : "",
+                      m.volatility
+                        ? (volatilityWords[m.volatility] ?? m.volatility)
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                      .replace(/^./, (c) => c.toUpperCase())}
+                  </p>
+                )}
+                {m.capsule && (
+                  <p className="memory-meta">
+                    In {capsuleName(m, m.capsule)} as{" "}
+                    {slotNames[m.capsule.slot].toLowerCase()}
+                    {m.status !== "canonical" || m.held
+                      ? " (served once it is confirmed and not held)"
+                      : ""}
+                  </p>
+                )}
               </div>
-            )}
-            {links && links.id === m.id && (
-              <section className="memory-version" aria-label="Links">
-                {!links.connections.length && (
-                  <p className="memory-hint">
-                    No links yet, and nothing the map suggests.
-                  </p>
-                )}
-                <ul className="memory-history" aria-label="Its links">
-                  {links.connections.map((c) => {
-                    const key = `${c.linkId ?? "map"}:${c.type}:${c.memory.id}`;
-                    const incoming = c.direction === "incoming";
-                    // An unlink takes every made link of its type between the two, either way (052), so it is offered
-                    // only when each of them is this person's to take away, and its prompt says so.
-                    const together = links.connections.filter(
-                      (x) =>
-                        x.made &&
-                        x.type === c.type &&
-                        x.memory.id === c.memory.id,
+              {step === "append" && m.work && t?.note?.ok && (
+                <TicketNote
+                  memory={m}
+                  controls={t}
+                  send={ticketWrite}
+                  onCancel={() => setStep(null)}
+                />
+              )}
+              {step === "append" && !m.work && (
+                <form
+                  className="memory-edit"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!text.trim()) return;
+                    wrote(
+                      await call({
+                        op: "append",
+                        id: m.id,
+                        text: text.trim(),
+                        expected: m.revision,
+                      }),
+                      phone
+                        ? "Note added, dated today."
+                        : "Update added, dated today.",
                     );
-                    const mayUnlink = c.made
-                      ? together.every((x) => x.mayUnlink)
-                      : c.mayUnlink;
-                    return (
-                      <li key={key}>
-                        <span className="memory-meta">
-                          {linkName(c.type, !incoming)} ·{" "}
-                          {!c.made
-                            ? "suggested by the map"
-                            : // An import's link has no maker here: the file does not say a person's from an AI's.
-                              c.imported
-                              ? c.verification === "verified"
-                                ? "imported, confirmed"
-                                : "imported, not yet confirmed"
-                              : c.verification === "verified"
-                                ? c.mine
-                                  ? "made by you"
-                                  : "made by a person"
-                                : c.verification === "inferred"
-                                  ? c.mine
-                                    ? "made by your AI client, not yet confirmed"
-                                    : "an AI client's, not yet confirmed"
-                                  : "suggested automatically, not yet confirmed"}{" "}
-                          · {scopeName(c.memory)}
-                        </span>
-                        <span className="memory-preview">
-                          {c.memory.held
-                            ? "Held for review"
-                            : (c.memory.preview ?? "")}
-                          {c.memory.truncated ? "…" : ""}
-                        </span>
-                        {unlinking === key ? (
-                          <span
-                            className="memory-confirm"
-                            role="group"
-                            aria-label={
-                              c.made
-                                ? "Remove the links of this type between them?"
-                                : "Dismiss this suggestion?"
-                            }
-                          >
-                            <span>
-                              {c.made
-                                ? `Remove every "${linkName(c.type)}" link between these two memories${together.length > 1 ? ", both ways" : ""}? Linking them again makes a new one.`
-                                : "Dismiss this suggestion? The map won't suggest it again until it is shown again in Discover."}
-                            </span>
-                            <button
-                              className="memory-danger"
-                              onClick={() => void unlinkFrom(m, c)}
-                            >
-                              {c.made ? "Remove the link" : "Dismiss"}
-                            </button>
-                            <button onClick={() => setUnlinking(null)}>
-                              Keep it
-                            </button>
-                          </span>
-                        ) : (
-                          <span
-                            className="memory-actions"
-                            {...rowGroup(
-                              c.memory.held
-                                ? "Held for review"
-                                : (c.memory.preview ?? "A linked memory"),
-                            )}
-                          >
-                            <button onClick={() => setOpen(c.memory.id)}>
-                              Open
-                            </button>
-                            {c.made && c.verification !== "verified" && (
-                              <button
-                                onClick={() =>
-                                  void linkTo(
-                                    m,
-                                    incoming ? c.memory.id : m.id,
-                                    incoming ? m.id : c.memory.id,
-                                    c.type,
-                                  )
-                                }
-                              >
-                                Confirm
-                              </button>
-                            )}
-                            {mayUnlink && (
-                              <button
-                                onClick={() => {
-                                  setLinking(null);
-                                  setUnlinking(key);
-                                }}
-                              >
-                                {c.made ? "Unlink…" : "Dismiss…"}
-                              </button>
-                            )}
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {links.truncated && (
-                  <p className="memory-hint">
-                    More links than these {links.connections.length}: the newest
-                    are shown. ./rhythm link lists more at the terminal.
-                  </p>
+                  }}
+                >
+                  <label htmlFor="memory-append">What changed</label>
+                  <textarea
+                    id="memory-append"
+                    value={text}
+                    rows={3}
+                    maxLength={131_072}
+                    onChange={(e) => setText(e.target.value)}
+                  />
+                  <div className="memory-row">
+                    <button type="button" onClick={() => setStep(null)}>
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="primary-action"
+                      disabled={!text.trim()}
+                    >
+                      {phone ? "Add note" : "Add update"}
+                    </button>
+                  </div>
+                </form>
+              )}
+              <div
+                id="memory-more-steps"
+                className="memory-fold"
+                hidden={folded}
+              >
+                {step === "startProject" && (
+                  <form
+                    className="memory-edit"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (text.trim()) void promoteIdea(m);
+                    }}
+                  >
+                    <label htmlFor="idea-project-name">Project name</label>
+                    <input
+                      id="idea-project-name"
+                      className="memory-input"
+                      value={text}
+                      maxLength={120}
+                      onChange={(event) => setText(event.target.value)}
+                      required
+                    />
+                    <p className="memory-hint">
+                      This idea becomes the project overview and keeps its
+                      history and source links.
+                    </p>
+                    <div className="memory-row">
+                      <button type="button" onClick={() => setStep(null)}>
+                        Cancel
+                      </button>
+                      <button type="submit" disabled={!text.trim()}>
+                        Start project
+                      </button>
+                    </div>
+                  </form>
                 )}
-                {linking ? (
+                {step === "organise" && organising && (
                   <form
                     className="memory-edit"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (linking.target)
-                        void linkTo(m, m.id, linking.target, linking.type);
+                      void saveOrganised(m);
                     }}
                   >
-                    {linking.candidates.length ? (
-                      <>
-                        <label htmlFor="memory-link-target">Link it to</label>
-                        <select
-                          id="memory-link-target"
-                          value={linking.target}
-                          onChange={(e) => {
-                            const kind = linking.candidates.find(
-                              (x) => x.id === e.target.value,
-                            )?.kind as MemoryKind | null;
-                            // A type the two memories' kinds don't allow (the episodic rule) goes back to related to.
-                            setLinking({
-                              ...linking,
-                              target: e.target.value,
-                              type: linkKindsAllow(
-                                linking.type,
-                                m.kind as MemoryKind | null,
-                                kind,
-                              )
-                                ? linking.type
-                                : "relates_to",
-                            });
-                          }}
-                        >
-                          {linking.candidates.map((x) => (
-                            <option key={x.id} value={x.id}>
-                              {(x.content ?? "").slice(0, 80) || x.id}
-                            </option>
-                          ))}
-                        </select>
-                        <label htmlFor="memory-link-type">This memory is</label>
-                        <select
-                          id="memory-link-type"
-                          value={linking.type}
-                          onChange={(e) =>
-                            setLinking({ ...linking, type: e.target.value })
-                          }
-                        >
-                          {linkable.map((t) => (
-                            <option
-                              key={t}
-                              value={t}
-                              disabled={
-                                !linkKindsAllow(
-                                  t,
-                                  m.kind as MemoryKind | null,
-                                  linking.candidates.find(
-                                    (x) => x.id === linking.target,
-                                  )?.kind as MemoryKind | null,
-                                )
-                              }
-                            >
-                              {linkName(t)}
-                            </option>
-                          ))}
-                        </select>
-                      </>
-                    ) : (
-                      <p className="memory-hint">
-                        No other memory of its scope to link it to yet.
-                      </p>
-                    )}
+                    <label htmlFor="memory-project">Collection</label>
+                    <select
+                      id="memory-project"
+                      className="memory-input"
+                      value={organising.project}
+                      onChange={(e) =>
+                        setOrganising({
+                          ...organising,
+                          project: e.target.value,
+                          projectId: projects?.find(
+                            (p) =>
+                              p.scope === m.scope && p.slug === e.target.value,
+                          )?.id,
+                        })
+                      }
+                    >
+                      <option value="">In no collection</option>
+                      {m.project &&
+                        !projects?.some(
+                          (p) =>
+                            p.slug === m.project!.slug && p.scope === m.scope,
+                        ) && (
+                          <option value={m.project.slug}>
+                            {m.project.slug}
+                          </option>
+                        )}
+                      {(projects ?? [])
+                        .filter(
+                          (p) =>
+                            p.scope === m.scope &&
+                            (p.status === "active" ||
+                              p.slug === m.project?.slug),
+                        )
+                        .map((p) => (
+                          <option key={p.id} value={p.slug}>
+                            {p.name}
+                          </option>
+                        ))}
+                    </select>
+                    <label htmlFor="memory-tags">
+                      Tags, separated by commas
+                    </label>
+                    <input
+                      id="memory-tags"
+                      className="memory-input"
+                      value={organising.tags}
+                      onChange={(e) =>
+                        setOrganising({ ...organising, tags: e.target.value })
+                      }
+                    />
                     <div className="memory-row">
-                      <button type="button" onClick={() => setLinking(null)}>
+                      <button type="button" onClick={() => setStep(null)}>
                         Cancel
                       </button>
-                      <button
-                        type="submit"
-                        className="primary-action"
-                        disabled={!linking.target}
-                      >
-                        Link
+                      <button type="submit" className="primary-action">
+                        Save
                       </button>
                     </div>
                   </form>
-                ) : (
-                  <button onClick={() => void startLink(m)}>
-                    Link it to another memory…
-                  </button>
                 )}
-              </section>
-            )}
-            {version && (
-              <div
-                key={version.revision}
-                className="memory-version"
-                role="region"
-                aria-label={`Revision ${version.revision}`}
-              >
-                <p className="memory-meta">
-                  Revision {version.revision} · {statusNames[version.status]} ·{" "}
-                  {when(version.writtenAt)}
-                  <button
-                    aria-label="Close this revision"
-                    onClick={() => setVersion(null)}
+                {step === "classify" && classifying && (
+                  <form
+                    className="memory-edit"
+                    aria-label="What it is"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void saveClassified(m);
+                    }}
                   >
-                    <X size={13} />
-                  </button>
-                </p>
-                <p className="source-content memory-text">
-                  {version.content ??
-                    (version.held
-                      ? "This revision was held for review, so its words are not shown."
-                      : "")}
-                </p>
+                    <label htmlFor="memory-kind">Kind</label>
+                    <select
+                      id="memory-kind"
+                      className="memory-input"
+                      value={classifying.kind}
+                      onChange={(e) =>
+                        setClassifying({ ...classifying, kind: e.target.value })
+                      }
+                    >
+                      <option value="">Not said</option>
+                      {(["episodic", "semantic"] as const).map((k) => (
+                        <option key={k} value={k}>
+                          {kindNames[k]}
+                        </option>
+                      ))}
+                    </select>
+                    <label htmlFor="memory-importance">
+                      Importance, 1 the least and 5 the most
+                    </label>
+                    <select
+                      id="memory-importance"
+                      className="memory-input"
+                      value={classifying.importance}
+                      onChange={(e) =>
+                        setClassifying({
+                          ...classifying,
+                          importance: e.target.value,
+                        })
+                      }
+                    >
+                      <option value="">Not said</option>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <option key={n} value={String(n)}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                    <label htmlFor="memory-volatility">How long it holds</label>
+                    <select
+                      id="memory-volatility"
+                      className="memory-input"
+                      value={classifying.volatility}
+                      onChange={(e) =>
+                        setClassifying({
+                          ...classifying,
+                          volatility: e.target.value,
+                        })
+                      }
+                    >
+                      <option value="">Not said</option>
+                      {(["durable", "state", "volatile"] as const).map((v) => (
+                        <option key={v} value={v}>
+                          {volatilityNames[v]}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="memory-row">
+                      <button type="button" onClick={() => setStep(null)}>
+                        Cancel
+                      </button>
+                      <button type="submit" className="primary-action">
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                )}
+                {step === "forget" && !plainForget && (
+                  <TicketForget
+                    memory={m}
+                    work={m.work!}
+                    controls={t}
+                    send={ticketWrite}
+                    onKeep={() => setStep(null)}
+                  />
+                )}
+                {step === "forget" && plainForget && (
+                  <span
+                    className="memory-confirm"
+                    role="group"
+                    aria-label="Forget it?"
+                  >
+                    <span>
+                      Move it to the trash? It stays there 14 days, and you can
+                      bring it back.
+                    </span>
+                    <button
+                      className="memory-danger"
+                      onClick={() => void forget(m)}
+                    >
+                      Move to the trash
+                    </button>
+                    <button onClick={() => setStep(null)}>Keep it</button>
+                  </span>
+                )}
+                {step === "share" && (
+                  <span
+                    className="memory-confirm"
+                    role="group"
+                    aria-label={
+                      m.scope === "private"
+                        ? "Share it with Family?"
+                        : "Make this memory private?"
+                    }
+                  >
+                    <span>
+                      {m.scope === "private"
+                        ? "Share it with Family? Family members will be able to read this memory and see its author. Its earlier history stays private to the author. The author or a Family admin can make it private again."
+                        : `Make this memory private to ${personName(m.author ?? m.owner)}? It will disappear from Family. The author or a Family admin can do this.`}
+                    </span>
+                    <button
+                      className="memory-danger"
+                      onClick={() =>
+                        void move(
+                          m,
+                          m.scope === "private" ? "shared" : "private",
+                        )
+                      }
+                    >
+                      {m.scope === "private"
+                        ? "Share with Family"
+                        : "Make private"}
+                    </button>
+                    <button onClick={() => setStep(null)}>
+                      {m.scope === "private"
+                        ? "Keep it private"
+                        : "Keep it in Family"}
+                    </button>
+                  </span>
+                )}
+                {step === "lock" && (
+                  <LockNoteStep
+                    memory={m}
+                    onCancel={() => setStep(null)}
+                    onLocked={() => {
+                      setStep(null);
+                      setOpen(null);
+                      setNotice({
+                        text: "Locked. It stays in your list as a locked note, and opens with your vault passphrase.",
+                      });
+                      void load();
+                    }}
+                  />
+                )}
+                {step === "mine" && (
+                  <span
+                    className="memory-confirm"
+                    role="group"
+                    aria-label="Make this memory yours?"
+                  >
+                    <span>
+                      Make this Household memory yours? Nobody wrote it, so it
+                      moves into your Private with you as its author. The others
+                      stop seeing it at their next read and are told for 14
+                      days.
+                    </span>
+                    <button
+                      className="memory-danger"
+                      onClick={() => void makeMine(m)}
+                    >
+                      Make it mine
+                    </button>
+                    <button onClick={() => setStep(null)}>
+                      Keep it in the Household
+                    </button>
+                  </span>
+                )}
+                {!step && (
+                  <div
+                    className="memory-actions"
+                    role="group"
+                    aria-label={phone ? "More for this memory" : "This memory"}
+                  >
+                    {!phone && firstSteps}
+                    {isProjectIdea(m) && (
+                      <button
+                        onClick={() => {
+                          setText("");
+                          setStep("startProject");
+                        }}
+                      >
+                        Start a project…
+                      </button>
+                    )}
+                    {!m.held && (
+                      <button onClick={() => void startOrganising(m)}>
+                        Collection and tags…
+                      </button>
+                    )}
+                    {!m.held && (
+                      <button onClick={() => startClassifying(m)}>
+                        Kind and importance…
+                      </button>
+                    )}
+                    <label className="memory-status-pick">
+                      <span>{m.work ? "Memory status" : "Status"}</span>
+                      <select
+                        value={m.status}
+                        onChange={(e) =>
+                          void status(m, e.target.value as MemoryStatus)
+                        }
+                      >
+                        {(["draft", "canonical", "deprecated"] as const).map(
+                          (s) => (
+                            <option key={s} value={s}>
+                              {statusNames[s]}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </label>
+                    <label className="memory-status-pick">
+                      <span>Capsule slot</span>
+                      <select
+                        value={
+                          m.capsule
+                            ? `${m.capsule.kind}:${m.capsule.slot}`
+                            : "none"
+                        }
+                        onChange={(e) => void slot(m, e.target.value)}
+                      >
+                        <option value="none">In no capsule</option>
+                        <optgroup label={`${whose(m)} core capsule`}>
+                          {capsuleSlots.core.map((s) => (
+                            <option key={s} value={`core:${s}`}>
+                              {slotNames[s]}
+                            </option>
+                          ))}
+                        </optgroup>
+                        {m.project && (
+                          <optgroup
+                            label={`${m.project.slug} collection’s capsule`}
+                          >
+                            {capsuleSlots.project.map((s) => (
+                              <option key={s} value={`project:${s}`}>
+                                {slotNames[s]}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </label>
+                    {sharing && m.scope === "private" && !m.held && (
+                      <button onClick={() => setStep("share")}>
+                        Share with Family…
+                      </button>
+                    )}
+                    {sharing && m.scope === "shared" && m.author && (
+                      <button onClick={() => setStep("share")}>
+                        Make private…
+                      </button>
+                    )}
+                    {levels && m.scope === "shared" && !m.author && (
+                      <button onClick={() => setStep("mine")}>
+                        Make it mine…
+                      </button>
+                    )}
+                    {lockable(m) && (
+                      <LockControl memory={m} onLock={() => setStep("lock")} />
+                    )}
+                    <button onClick={() => void undoLast(m)}>
+                      <RotateCcw size={13} aria-hidden="true" /> Undo last
+                      change
+                    </button>
+                    <button
+                      aria-expanded={Boolean(history)}
+                      onClick={() =>
+                        history ? setHistory(null) : void readHistory(m.id)
+                      }
+                    >
+                      <History size={13} aria-hidden="true" /> History
+                    </button>
+                    <button
+                      aria-expanded={Boolean(links)}
+                      onClick={() => {
+                        setUnlinking(null);
+                        setLinking(null);
+                        if (links) setLinks(null);
+                        else void readLinks(m.id);
+                      }}
+                    >
+                      <Link2 size={13} aria-hidden="true" /> Links
+                    </button>
+                    <button onClick={() => setStep("forget")}>
+                      <Trash2 size={13} aria-hidden="true" /> Forget…
+                    </button>
+                  </div>
+                )}
+                {links && links.id === m.id && (
+                  <section className="memory-version" aria-label="Links">
+                    {!links.connections.length && (
+                      <p className="memory-hint">
+                        No links yet, and nothing the map suggests.
+                      </p>
+                    )}
+                    <ul className="memory-history" aria-label="Its links">
+                      {links.connections.map((c) => {
+                        const key = `${c.linkId ?? "map"}:${c.type}:${c.memory.id}`;
+                        const incoming = c.direction === "incoming";
+                        // An unlink takes every made link of its type between the two, either way (052), so it is offered
+                        // only when each of them is this person's to take away, and its prompt says so.
+                        const together = links.connections.filter(
+                          (x) =>
+                            x.made &&
+                            x.type === c.type &&
+                            x.memory.id === c.memory.id,
+                        );
+                        const mayUnlink = c.made
+                          ? together.every((x) => x.mayUnlink)
+                          : c.mayUnlink;
+                        return (
+                          <li key={key}>
+                            <span className="memory-meta">
+                              {linkName(c.type, !incoming)} ·{" "}
+                              {!c.made
+                                ? "suggested by the map"
+                                : // An import's link has no maker here: the file does not say a person's from an AI's.
+                                  c.imported
+                                  ? c.verification === "verified"
+                                    ? "imported, confirmed"
+                                    : "imported, not yet confirmed"
+                                  : c.verification === "verified"
+                                    ? c.mine
+                                      ? "made by you"
+                                      : "made by a person"
+                                    : c.verification === "inferred"
+                                      ? c.mine
+                                        ? "made by your AI client, not yet confirmed"
+                                        : "an AI client's, not yet confirmed"
+                                      : "suggested automatically, not yet confirmed"}{" "}
+                              · {scopeName(c.memory)}
+                            </span>
+                            <span className="memory-preview">
+                              {c.memory.held
+                                ? "Held for review"
+                                : (c.memory.preview ?? "")}
+                              {c.memory.truncated ? "…" : ""}
+                            </span>
+                            {unlinking === key ? (
+                              <span
+                                className="memory-confirm"
+                                role="group"
+                                aria-label={
+                                  c.made
+                                    ? "Remove the links of this type between them?"
+                                    : "Dismiss this suggestion?"
+                                }
+                              >
+                                <span>
+                                  {c.made
+                                    ? `Remove every "${linkName(c.type)}" link between these two memories${together.length > 1 ? ", both ways" : ""}? Linking them again makes a new one.`
+                                    : "Dismiss this suggestion? The map won't suggest it again until it is shown again in Discover."}
+                                </span>
+                                <button
+                                  className="memory-danger"
+                                  onClick={() => void unlinkFrom(m, c)}
+                                >
+                                  {c.made ? "Remove the link" : "Dismiss"}
+                                </button>
+                                <button onClick={() => setUnlinking(null)}>
+                                  Keep it
+                                </button>
+                              </span>
+                            ) : (
+                              <span
+                                className="memory-actions"
+                                {...rowGroup(
+                                  c.memory.held
+                                    ? "Held for review"
+                                    : (c.memory.preview ?? "A linked memory"),
+                                )}
+                              >
+                                <button onClick={() => setOpen(c.memory.id)}>
+                                  Open
+                                </button>
+                                {c.made && c.verification !== "verified" && (
+                                  <button
+                                    onClick={() =>
+                                      void linkTo(
+                                        m,
+                                        incoming ? c.memory.id : m.id,
+                                        incoming ? m.id : c.memory.id,
+                                        c.type,
+                                      )
+                                    }
+                                  >
+                                    Confirm
+                                  </button>
+                                )}
+                                {mayUnlink && (
+                                  <button
+                                    onClick={() => {
+                                      setLinking(null);
+                                      setUnlinking(key);
+                                    }}
+                                  >
+                                    {c.made ? "Unlink…" : "Dismiss…"}
+                                  </button>
+                                )}
+                              </span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {links.truncated && (
+                      <p className="memory-hint">
+                        More links than these {links.connections.length}: the
+                        newest are shown. ./rhythm link lists more at the
+                        terminal.
+                      </p>
+                    )}
+                    {linking ? (
+                      <form
+                        className="memory-edit"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (linking.target)
+                            void linkTo(m, m.id, linking.target, linking.type);
+                        }}
+                      >
+                        {linking.candidates.length ? (
+                          <>
+                            <label htmlFor="memory-link-target">
+                              Link it to
+                            </label>
+                            <select
+                              id="memory-link-target"
+                              value={linking.target}
+                              onChange={(e) => {
+                                const kind = linking.candidates.find(
+                                  (x) => x.id === e.target.value,
+                                )?.kind as MemoryKind | null;
+                                // A type the two memories' kinds don't allow (the episodic rule) goes back to related to.
+                                setLinking({
+                                  ...linking,
+                                  target: e.target.value,
+                                  type: linkKindsAllow(
+                                    linking.type,
+                                    m.kind as MemoryKind | null,
+                                    kind,
+                                  )
+                                    ? linking.type
+                                    : "relates_to",
+                                });
+                              }}
+                            >
+                              {linking.candidates.map((x) => (
+                                <option key={x.id} value={x.id}>
+                                  {(x.content ?? "").slice(0, 80) || x.id}
+                                </option>
+                              ))}
+                            </select>
+                            <label htmlFor="memory-link-type">
+                              This memory is
+                            </label>
+                            <select
+                              id="memory-link-type"
+                              value={linking.type}
+                              onChange={(e) =>
+                                setLinking({ ...linking, type: e.target.value })
+                              }
+                            >
+                              {linkable.map((t) => (
+                                <option
+                                  key={t}
+                                  value={t}
+                                  disabled={
+                                    !linkKindsAllow(
+                                      t,
+                                      m.kind as MemoryKind | null,
+                                      linking.candidates.find(
+                                        (x) => x.id === linking.target,
+                                      )?.kind as MemoryKind | null,
+                                    )
+                                  }
+                                >
+                                  {linkName(t)}
+                                </option>
+                              ))}
+                            </select>
+                          </>
+                        ) : (
+                          <p className="memory-hint">
+                            No other memory of its scope to link it to yet.
+                          </p>
+                        )}
+                        <div className="memory-row">
+                          <button
+                            type="button"
+                            onClick={() => setLinking(null)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            className="primary-action"
+                            disabled={!linking.target}
+                          >
+                            Link
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <button onClick={() => void startLink(m)}>
+                        Link it to another memory…
+                      </button>
+                    )}
+                  </section>
+                )}
+                {version && (
+                  <div
+                    key={version.revision}
+                    className="memory-version"
+                    role="region"
+                    aria-label={`Revision ${version.revision}`}
+                  >
+                    <p className="memory-meta">
+                      Revision {version.revision} ·{" "}
+                      {statusNames[version.status]} · {when(version.writtenAt)}
+                      <button
+                        aria-label="Close this revision"
+                        onClick={() => setVersion(null)}
+                      >
+                        <X size={13} />
+                      </button>
+                    </p>
+                    <p className="source-content memory-text">
+                      {version.content ??
+                        (version.held
+                          ? "This revision was held for review, so its words are not shown."
+                          : "")}
+                    </p>
+                  </div>
+                )}
+                {history && (
+                  <MemoryTimeline
+                    memory={m}
+                    history={history}
+                    onRead={async (revision) => {
+                      const reply = await call<MemoryReads["get"]>({
+                        op: "get",
+                        id: m.id,
+                        version: revision,
+                      });
+                      if (reply?.version) setVersion(reply.version);
+                    }}
+                    onPutBack={async (revision) =>
+                      wrote(
+                        await call({
+                          op: "undo",
+                          id: m.id,
+                          to: revision,
+                          expected: m.revision,
+                        }),
+                        `Put back as at revision ${revision}.`,
+                      )
+                    }
+                    onEarlier={() => void readEarlier(m.id)}
+                  />
+                )}
               </div>
-            )}
-            {history && (
-              <MemoryTimeline
-                memory={m}
-                history={history}
-                onRead={async (revision) => {
-                  const reply = await call<MemoryReads["get"]>({
-                    op: "get",
-                    id: m.id,
-                    version: revision,
-                  });
-                  if (reply?.version) setVersion(reply.version);
-                }}
-                onPutBack={async (revision) =>
-                  wrote(
-                    await call({
-                      op: "undo",
-                      id: m.id,
-                      to: revision,
-                      expected: m.revision,
-                    }),
-                    `Put back as at revision ${revision}.`,
-                  )
-                }
-                onEarlier={() => void readEarlier(m.id)}
-              />
-            )}
-          </article>
-        )}
+            </article>
+          )}
+        </div>
       </div>
       {/* On screen before anything is said in it, as a live region must be for a screen reader to say what comes. */}
       <div className="memory-notices" aria-live="polite">
@@ -2903,6 +3321,49 @@ export default function MemoryView({
           </p>
         )}
       </div>
+      {/* A phone's bottom line, over the keyboard and the app's bar: saving in the list, the first steps and More on a memory. */}
+      {phone && !open && tab === "recent" && (
+        <div className="memory-foot">
+          <button
+            ref={saveFold.trigger}
+            className="memory-save-open"
+            aria-expanded={saveFold.open}
+            aria-controls="memory-save-fold"
+            onClick={() => saveFold.set(!saveFold.open)}
+          >
+            <Plus size={16} aria-hidden="true" /> Save a memory
+            {!saveFold.open && draft.trim() && (
+              <span className="memory-hint"> · words not saved yet</span>
+            )}
+            {saveFold.open && <ChevronDown size={18} aria-hidden="true" />}
+          </button>
+          <div
+            ref={saveFold.inside}
+            id="memory-save-fold"
+            className="memory-save-fold"
+            hidden={!saveFold.open}
+          >
+            {saveForm}
+          </div>
+        </div>
+      )}
+      {phone && m && !step && (
+        <div
+          className="memory-foot memory-foot-steps"
+          role="group"
+          aria-label="This memory"
+        >
+          {firstSteps}
+          <button
+            ref={moreFold.trigger}
+            aria-expanded={moreFold.open}
+            aria-controls="memory-more-facts memory-more-steps"
+            onClick={() => moreFold.set(!moreFold.open)}
+          >
+            More
+          </button>
+        </div>
+      )}
     </section>
   );
 }
@@ -2912,18 +3373,33 @@ function Bar({
   onBack,
   label,
   heading,
+  up = false,
   children,
 }: {
   title: string;
   onBack: () => void;
   label: string;
   heading: React.RefObject<HTMLHeadingElement | null>;
+  // A phone's open memory: the way back says where it goes, in place of a title.
+  up?: boolean;
   children?: React.ReactNode;
 }) {
   return (
     <header className="reader-bar">
-      <button className="back-link" onClick={onBack} aria-label={label}>
-        <ArrowLeft size={15} /> <span className="reader-label">Back</span>
+      <button
+        className={`back-link${up ? " memory-up" : ""}`}
+        onClick={onBack}
+        aria-label={label}
+      >
+        {up ? (
+          <>
+            <ChevronLeft size={16} aria-hidden="true" /> Memories
+          </>
+        ) : (
+          <>
+            <ArrowLeft size={15} /> <span className="reader-label">Back</span>
+          </>
+        )}
       </button>
       <div className="reader-title">
         <span className="eyebrow">MEMORIES</span>
@@ -2933,5 +3409,36 @@ function Bar({
       </div>
       {children}
     </header>
+  );
+}
+
+// An open memory on a phone: two short lines under its words, its state, whose it is, its collection and day, then a ticket's type,
+// state and priority, or its first tags. The rest is under More.
+function MemoryFacts({ memory: m }: { memory: Memory }) {
+  const said = (x: string) => (m.held ? visibleText(x) : x);
+  const second = m.work
+    ? [
+        workTypeNames[m.work.type],
+        workStateNames[m.work.state],
+        m.work.priority ? `priority ${m.work.priority}` : "",
+      ]
+    : m.tags.slice(0, 3).map((t) => `#${said(t)}`);
+  return (
+    <div className="memory-facts">
+      <p className="memory-meta">
+        {[
+          m.held ? "Held" : "",
+          statusNames[m.status],
+          scopeName(m),
+          m.project ? said(m.project.slug) : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}{" "}
+        · <time dateTime={m.updatedAt}>{shortDay(m.updatedAt)}</time>
+      </p>
+      {second.some(Boolean) && (
+        <p className="memory-meta">{second.filter(Boolean).join(" · ")}</p>
+      )}
+    </div>
   );
 }

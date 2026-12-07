@@ -125,18 +125,39 @@ public sealed class RelationshipHost(Database db, Func<RelationshipHostConfigura
         catch (Npgsql.PostgresException) { return SkyAsks.None; }
     }
 
-    // One reader's whole snapshot, exactly as the freshness window allows.
-    async Task<SnapshotView> View(Guid principal, CancellationToken ct)
+    // One reader's whole snapshot, exactly as the freshness window allows; without `links`, its stars alone: the same
+    // stars, and no link, for a read that only asks which stars its reader is served (Shown, a dashboard's feeds).
+    async Task<SnapshotView> View(Guid principal, CancellationToken ct, bool links = true)
+    {
+        if (links || shared.Value is not { } request) return await Fresh(principal, ct, links);
+        Task<SnapshotView> read;
+        lock (request) read = request.TryGetValue(principal, out var asked) ? asked : request[principal] = Fresh(principal, ct, false);
+        return await read;
+    }
+    async Task<SnapshotView> Fresh(Guid principal, CancellationToken ct, bool links)
     {
         var config = Config();
         if (!await Reads(config, principal, ct)) throw new UnauthorizedAccessException("Relationship graph unavailable");
         config.Validate();
         return await new RelationshipEngine(db, SnapshotOnly.Instance) { Replaced = config.Catalog.Replaced, MadeLinks = config.Catalog.MadeLinks, Work = config.Catalog.Work }.View(principal,
-            TimeSpan.FromSeconds(config.FreshnessSeconds), Unavailable(), ct);
+            TimeSpan.FromSeconds(config.FreshnessSeconds), Unavailable(), ct, links);
     }
-    // One reader's snapshot and the configuration it was read under, for a dashboard's feeds.
-    public async Task<(SnapshotView View, RelationshipHostConfiguration Configuration)> Readable(Guid principal, CancellationToken ct) =>
-        (await View(principal, ct), Config());
+    // One request that asks which stars a reader is served more than once reads them once: a dashboard's data read asks
+    // for its own scope check (DerivedScopes.Stars) and again for its feeds, a moment apart, and each was a read of the
+    // reader's whole map. Inside Sharing() the stars-alone read of a principal is made once and answers both; nothing is
+    // kept past the request, no other request sees it, and a read that takes links is always its own.
+    static readonly AsyncLocal<Dictionary<Guid, Task<SnapshotView>>?> shared = new();
+    public static IDisposable Sharing() => new OneRequest();
+    sealed class OneRequest : IDisposable
+    {
+        readonly Dictionary<Guid, Task<SnapshotView>>? before = shared.Value;
+        public OneRequest() => shared.Value ??= [];
+        public void Dispose() => shared.Value = before;
+    }
+    // One reader's snapshot and the configuration it was read under, for a dashboard's feeds; without `links`, its stars
+    // alone (View).
+    public async Task<(SnapshotView View, RelationshipHostConfiguration Configuration)> Readable(Guid principal, CancellationToken ct, bool links = true) =>
+        (await View(principal, ct, links), Config());
     // One reader's snapshot as the map shows it (AdapterRegistry.Shows): the stars of the providers on the map and the links
     // among them, for the steps that name a star or a link the reader is served (MapDismissals, SB-P4-05).
     public async Task<SnapshotView> ShownView(Guid principal, CancellationToken ct)
@@ -176,7 +197,7 @@ public sealed class RelationshipHost(Database db, Func<RelationshipHostConfigura
     public async Task<IReadOnlyDictionary<string, (string Subject, string? Provider)>> Shown(Guid principal, CancellationToken ct)
     {
         var shown = new Dictionary<string, (string, string?)>(StringComparer.Ordinal);
-        foreach (var r in (await View(principal, ct)).Records.Where(r => adapters.Shows(r.Key.Provider)))
+        foreach (var r in (await View(principal, ct, links: false)).Records.Where(r => adapters.Shows(r.Key.Provider)))
             shown[r.Key.GraphId] = r.Reader is { } reader ? (reader, null) : (r.Key.Subject, CatalogStars.SourceProvider(r.Key));
         return shown;
     }

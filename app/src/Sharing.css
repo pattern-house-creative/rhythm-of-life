@@ -1,0 +1,302 @@
+/* Dashboard sharing: the Share sheet in a dashboard's settings menu (ShareSheet.tsx), in place as Allow edits is, and
+   Settings → Sharing (SharingSection.tsx), whose rows open in place as Connections' do. Nothing opens over either. */
+.share-sheet {
+  justify-items: stretch;
+}
+.share-sheet .share-heading {
+  margin: 0;
+  font: 600 var(--ui-text-meta) / 1.4 var(--ui-font);
+  color: var(--ui-ink);
+}
+.share-sheet .share-seen {
+  color: var(--ui-ink);
+}
+.share-form {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin-top: var(--ui-space-1);
+}
+.share-form label {
+  display: grid;
+  gap: 2px;
+  font-weight: 500;
+  color: var(--ui-soft);
+}
+.share-form input,
+.share-form select,
+.share-invite {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 var(--ui-space-2);
+  background: var(--ui-night);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  color: var(--ui-ink);
+  font: inherit;
+}
+.share-invite {
+  padding: var(--ui-space-2);
+  resize: vertical;
+  line-height: 1.45;
+}
+.share-form input:hover,
+.share-form select:hover {
+  border-color: var(--ui-line-strong);
+}
+.share-form small,
+.share-sheet > small {
+  color: var(--ui-faint);
+}
+.share-sheet small[role="status"]:empty {
+  display: none;
+}
+.share-sheet button,
+.share-buttons a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 var(--ui-space-3);
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  color: var(--ui-ink);
+  font: inherit;
+  text-decoration: none;
+}
+.share-sheet button:hover:not(:disabled),
+.share-buttons a:hover {
+  border-color: var(--ui-line-strong);
+}
+.share-sheet button:disabled {
+  opacity: 0.45;
+}
+.share-sheet :is(button, a, input, select, textarea, p[tabindex]):focus-visible {
+  outline: 2px solid var(--ui-mint);
+  outline-offset: 1px;
+}
+.share-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+.share-buttons svg {
+  color: var(--ui-mint);
+}
+.share-link a,
+.sharing code {
+  color: var(--ui-ink);
+  overflow-wrap: anywhere;
+}
+
+/* Settings → Sharing. */
+.sharing .share-rows {
+  display: grid;
+  margin-top: var(--ui-space-2);
+}
+.sharing .share-row {
+  display: grid;
+  gap: var(--ui-space-2);
+  padding-block: var(--ui-space-2);
+  border-bottom: 1px solid var(--ui-divider);
+}
+.sharing .share-row.ended {
+  color: var(--ui-faint);
+}
+.sharing .share-row.ended .share-toggle {
+  color: var(--ui-faint);
+}
+.sharing .share-toggle {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  text-align: start;
+  background: none;
+  border-color: transparent;
+}
+.sharing .share-toggle[aria-expanded="true"] {
+  background: var(--ui-surface);
+  border-color: var(--ui-line);
+}
+.sharing .share-detail {
+  display: grid;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-2) var(--ui-space-3) var(--ui-space-3);
+  background: var(--ui-night);
+  border-radius: var(--ui-radius-panel);
+}
+.sharing .share-detail h4 {
+  margin: var(--ui-space-1) 0 0;
+}
+.sharing .share-people,
+.sharing .share-history {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sharing .share-people li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+}
+.sharing .share-people li > span {
+  display: grid;
+  min-width: 0;
+}
+.sharing .share-people small,
+.sharing .share-history small,
+.sharing .share-waiting small {
+  color: var(--ui-faint);
+}
+.sharing .share-people .first-open {
+  color: var(--ui-mint);
+}
+.sharing .share-history li {
+  display: grid;
+}
+.sharing .share-history li > button {
+  justify-self: start;
+  margin-top: var(--ui-space-1);
+}
+/* Whose entries the history shows, and its older pages. */
+.sharing .share-history-whose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  color: var(--ui-soft);
+}
+.sharing .share-history-whose select {
+  min-width: 0;
+  max-width: 100%;
+}
+.sharing .share-history-more {
+  display: grid;
+  justify-items: start;
+  gap: var(--ui-space-1);
+}
+.sharing .share-history-more small {
+  color: var(--ui-faint);
+}
+/* Guests' changes not settled: each named, with who asked, its file, when and where it stands. */
+.sharing .share-unsettled {
+  display: grid;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-panel);
+}
+.sharing .share-unsettled p {
+  margin: 0;
+}
+.sharing .share-unsettled ul {
+  display: grid;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sharing .share-unsettled li {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sharing .share-unsettled small {
+  color: var(--ui-faint);
+}
+/* Guests' changes (SharingSection.tsx): a switch drawn as Allow edits' is, or the reason it can't be turned on. */
+.sharing .share-changes {
+  display: grid;
+  gap: var(--ui-space-2);
+}
+.sharing .share-changes p {
+  margin: 0;
+}
+.sharing .share-changes .share-changes-blocked {
+  color: var(--ui-soft);
+}
+.sharing .share-switch {
+  justify-self: start;
+  gap: var(--ui-space-2);
+  background: none;
+  border-color: transparent;
+  padding-inline: 0;
+}
+.share-switch-track {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line-strong);
+  transition:
+    background-color var(--ui-calm) var(--ui-ease),
+    border-color var(--ui-calm) var(--ui-ease);
+}
+.share-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ui-soft);
+  transition:
+    transform 0.2s ease,
+    background-color var(--ui-calm) var(--ui-ease);
+}
+.share-switch[aria-checked="true"] .share-switch-track {
+  background: var(--ui-mint-fill);
+  border-color: var(--ui-mint);
+}
+.share-switch[aria-checked="true"] .share-switch-thumb {
+  transform: translateX(14px);
+  background: var(--ui-mint);
+}
+@media (prefers-reduced-motion: reduce) {
+  .share-switch-track,
+  .share-switch-thumb {
+    transition: none;
+  }
+}
+.sharing .share-waiting {
+  display: grid;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-radius-panel);
+}
+.sharing .share-waiting p {
+  margin: 0;
+}
+.sharing .allow-list.failing {
+  color: var(--ui-ink);
+}
+
+/* A first open, below where a screen's own note shows, so both can be read at once. */
+.screen-note.share-note {
+  top: calc(env(safe-area-inset-top) + 112px);
+}
+
+@media (max-width: 760px), (max-height: 500px) {
+  .share-form input,
+  .share-form select,
+  .share-invite {
+    font-size: 16px;
+  }
+}
+@media (any-pointer: coarse) {
+  .share-sheet button,
+  .share-buttons a,
+  .share-form input,
+  .share-form select {
+    min-height: var(--ui-target);
+  }
+}

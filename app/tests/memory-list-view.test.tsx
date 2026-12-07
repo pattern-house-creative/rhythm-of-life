@@ -18,7 +18,15 @@ import {
   project,
   uuid,
 } from "./memoryFake";
+import {
+  backToList,
+  chooseSeveral,
+  openFilter,
+  openMore,
+  openSave,
+} from "./memoryReach";
 import { record } from "./synthetic";
+import { fromView, openPart } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -87,9 +95,7 @@ async function opened(
       {...extra}
     />,
   );
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Memories" }),
-  );
+  await userEvent.click(await fromView("Memories"));
   return screen.findByRole("region", { name: "Memories" });
 }
 
@@ -206,6 +212,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     expect(await within(list).findAllByRole("listitem")).toHaveLength(3);
+    openFilter();
     expect(await within(region).findByText("3 memories.")).toBeInTheDocument();
     // A held memory's row says it is held, without its words.
     expect(within(list).getByText("Held for review")).toBeInTheDocument();
@@ -249,7 +256,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     expect(await within(list).findAllByRole("listitem")).toHaveLength(1);
 
     await userEvent.click(
-      within(filters).getByRole("button", { name: "Clear filters" }),
+      within(region).getByRole("button", { name: "Clear filters" }),
     );
     expect(await within(region).findByText("3 memories.")).toBeInTheDocument();
 
@@ -291,7 +298,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       await within(region).findByText("No memories match these filters."),
     ).toBeInTheDocument();
     expect(
-      within(filters).getByRole("button", { name: "Clear filters" }),
+      within(region).getByRole("button", { name: "Clear filters" }),
     ).toBeInTheDocument();
   });
 
@@ -342,7 +349,8 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
-    // No bar until a row is chosen: no mode to enter, a box on each row.
+    chooseSeveral();
+    // No bar until a row is chosen: a box on each row, on a phone once asked for.
     expect(
       within(region).queryByRole("group", { name: "The memories you chose" }),
     ).not.toBeInTheDocument();
@@ -409,6 +417,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
+    chooseSeveral();
     // A plain memory alone: no words about tickets.
     await userEvent.click(
       within(list).getByRole("checkbox", { name: /a plain note/ }),
@@ -461,6 +470,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
+    chooseSeveral();
     await userEvent.click(
       within(list).getByRole("checkbox", { name: /Mend the gate/ }),
     );
@@ -482,6 +492,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
+    chooseSeveral();
     await userEvent.click(
       within(list).getByRole("checkbox", { name: /changed later/ }),
     );
@@ -511,6 +522,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
+    chooseSeveral();
     await userEvent.click(
       within(list).getByRole("checkbox", { name: /choose me/ }),
     );
@@ -566,6 +578,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
         name: "Recent memories",
       });
       await within(list).findAllByRole("listitem");
+      chooseSeveral();
       await userEvent.click(
         within(list).getByRole("checkbox", { name: /private one/ }),
       );
@@ -583,6 +596,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
+    chooseSeveral();
     for (const name of [/private one/, /private two/, /Family's, by Alex/])
       await userEvent.click(within(list).getByRole("checkbox", { name }));
     const bar = within(region).getByRole("group", {
@@ -633,6 +647,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
+    chooseSeveral();
     for (const name of [/first/, /linked/, /last/])
       await userEvent.click(within(list).getByRole("checkbox", { name }));
     const bar = within(region).getByRole("group", {
@@ -667,6 +682,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
+    chooseSeveral();
     await userEvent.click(
       within(list).getByRole("checkbox", { name: /forget me/ }),
     );
@@ -704,6 +720,24 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       ),
     );
     expect(fake.asked("restore_all")).toHaveLength(1);
+  });
+
+  it("uses the private collection ID and scope for capture and preserves the draft on a stale destination", async () => {
+    at(size);
+    const shelf = project(85, "demo-shelf", { name: "DEMO shelf", owner: "alex", author: "alex", scope: "private" });
+    const fake = fakeEngine({ projects: [shelf], settings: { ...defaultSettings, scopes: "on", person: "alex" } });
+    const region = await opened(fake.client);
+    await section(region, "Collections");
+    await userEvent.click(await within(region).findByRole("button", { name: /DEMO shelf/ }));
+    await userEvent.click(within(region).getByRole("button", { name: "Show its memories" }));
+    const capture = await within(region).findByLabelText("Save a memory");
+    openSave();
+    expect(capture).toHaveAccessibleDescription(/Private draft to demo-shelf/);
+    await userEvent.type(capture, "DEMO private task");
+    fake.refuseNext("capture", "conflict", "The collection changed. Choose a current collection again.");
+    await userEvent.click(within(region).getByRole("button", { name: "Save" }));
+    expect(capture).toHaveValue("DEMO private task");
+    expect(fake.asked("capture").at(-1)).toMatchObject({ projectId: shelf.id, project: shelf.slug, scope: "private" });
   });
 
   it("keeps projects: makes one with its slug's preview, edits, archives and brings back, shows its memories and capsule, and deletes it", async () => {
@@ -934,6 +968,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
 
     await section(region, "Recent");
     const filter = await within(region).findByLabelText("Collection");
+    openFilter();
     await waitFor(() =>
       expect(
         within(filter).getByRole("option", { name: "Wendle" }),
@@ -966,6 +1001,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     await within(list).findAllByRole("listitem");
+    chooseSeveral();
     await userEvent.click(
       within(list).getByRole("checkbox", { name: /refused whole/ }),
     );
@@ -1232,6 +1268,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     await userEvent.click(
       await within(region).findByRole("button", { name: /a timeline/ }),
     );
+    await openMore();
     await userEvent.click(
       await within(region).findByRole("button", { name: "History" }),
     );
@@ -1290,6 +1327,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     await userEvent.click(
       await within(region).findByRole("button", { name: /names/ }),
     );
+    await openMore();
     await userEvent.click(
       await within(region).findByRole("button", { name: "History" }),
     );
@@ -1311,6 +1349,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     await userEvent.click(
       await within(region).findByRole("button", { name: /grow herbs/ }),
     );
+    await openMore();
     await userEvent.click(
       await within(region).findByRole("button", { name: "Start a project…" }),
     );
@@ -1361,6 +1400,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     await userEvent.click(
       await within(region).findByRole("button", { name: /organise me/ }),
     );
+    await openMore();
     await userEvent.click(
       await within(region).findByRole("button", {
         name: "Collection and tags…",
@@ -1383,6 +1423,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     // Nothing changed: nothing sent.
     expect(fake.asked("update")).toEqual([]);
 
+    await openMore();
     await userEvent.click(
       await within(region).findByRole("button", {
         name: "Collection and tags…",
@@ -1398,9 +1439,11 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       op: "update",
       id: uuid(1),
       project: "canal",
+      projectId: uuid(51),
       expected: 1,
     });
 
+    await openMore();
     await userEvent.click(
       await within(region).findByRole("button", {
         name: "Collection and tags…",
@@ -1425,7 +1468,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
 
     // A held memory waits for a person's release first.
     await userEvent.click(
-      within(region).getByRole("button", { name: "Back to the list" }),
+      within(region).getByRole("button", { name: backToList }),
     );
     await userEvent.click(
       await within(region).findByRole("button", { name: /Held for review/ }),
@@ -1686,6 +1729,7 @@ describe("the explorer's way in", () => {
           )}
         />,
       );
+      await openPart("More");
       const way = await screen.findByRole("button", {
         name: "Open in Memories",
       });
@@ -1709,7 +1753,7 @@ describe("the explorer's way in", () => {
       screen.getByRole("button", { name: "Open in Memories" }).click();
       const again = await screen.findByRole("region", { name: "Memories" });
       await within(again).findByText("DEMO: from the panel.");
-      within(again).getByRole("button", { name: "Back to the list" }).click();
+      within(again).getByRole("button", { name: backToList }).click();
       (
         await within(again).findByRole("button", { name: "Close memories" })
       ).click();

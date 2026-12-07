@@ -299,6 +299,13 @@ public sealed class PerimeterTests
         Assert.False(WithHostRules("[{ host: engine, roles: [harness] }]").Engine.AcceptsRole("engine", "work-hook"));
     }
 
+    [Fact] public void Host_roles_accept_the_share_door_role()
+    {
+        var config = WithHostRules("[{ host: engine, roles: [harness, reader, app, ingest, capture, work-hook, share-door] }]");
+        Assert.True(config.Engine.AcceptsRole("engine", "share-door"));
+        Assert.False(WithHostRules("[{ host: engine, roles: [harness] }]").Engine.AcceptsRole("engine", "share-door"));
+    }
+
     [Fact] public async Task The_document_route_answers_only_GET()
     {
         foreach (var method in new[] { "POST", "PUT", "DELETE" })

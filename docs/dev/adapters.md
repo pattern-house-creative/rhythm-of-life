@@ -152,8 +152,11 @@ Three adapters a newcomer has without any account, each a small worked example o
 document stars (folders as `theme` stars, `in_folder` references), returns a Sheet's cells or a Doc's Markdown from
 `Contents` with `revision` (the file's current version), and, with `WriteKinds` `sheet` and `doc`, checks
 `request.Change`'s revision against the file before changing it, returning what it replaced. The core has already checked
-that the dashboard declared that write and that edits are allowed; `DashboardWriter.Only` and `.Text` validate the change.
-Its `Connect` is a browser consent with a pasted-back address (`docs/adapters/drive.md`).
+that the dashboard declared that write and that edits are allowed; `DashboardWriter.Only` and `.Text` validate the change
+(`.Clean` has checked every text in it first). A change sent and not answered, or answered with Google's own failure (a
+5xx or 408), is `DashboardWriteUnknown`: it may have been made. Anything that fails while nothing is sent is
+`DashboardWriteRefused`: nothing was written. A Sheet write reads the cells it replaces once, as entered (`userEnteredValue`,
+so a formula is told from text that starts with `=`), and Undo sets them back with `updateCells`. Its `Connect` is a browser consent with a pasted-back address (`docs/adapters/drive.md`).
 
 `engine/src/Adapters/SecondBrain/` is a MemorySource by reference: memories, projects (`in_project`) and the service's
 own links on `List`, the text only on `ReadText`. Their tests (`engine/tests/Knowledge.Tests/AdapterFakes.cs`) fake

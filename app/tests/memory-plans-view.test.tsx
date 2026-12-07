@@ -29,6 +29,8 @@ import {
   plansEngine,
   uuid,
 } from "./plansFake";
+import { backToList } from "./memoryReach";
+import { fromView } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -705,7 +707,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     );
     await within(region).findByRole("article", { name: "Memory" });
     await user.click(
-      within(region).getByRole("button", { name: "Back to the list" }),
+      within(region).getByRole("button", { name: backToList }),
     );
     expect(
       await within(region).findByRole("list", { name: "Owed to you" }),
@@ -740,7 +742,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
         knowledge={controller({ memories: plansEngine(install()).client })}
       />,
     );
-    await user.click(await screen.findByRole("button", { name: "Memories" }));
+    await user.click(await fromView("Memories"));
     const region = await screen.findByRole("region", { name: "Memories" });
     await user.click(
       within(region).getByRole("button", { name: "Close memories" }),
@@ -789,7 +791,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
         knowledge={controller({ memories: engine.client })}
       />,
     );
-    await user.click(await screen.findByRole("button", { name: "Memories" }));
+    await user.click(await fromView("Memories"));
     const region = await screen.findByRole("region", { name: "Memories" });
     const strip = within(region).getByRole("toolbar", { name: "Memory sections" });
     await user.click(within(strip).getByRole("button", { name: "Tasks" }));

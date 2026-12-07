@@ -13,7 +13,9 @@ import type { GraphSession } from "../src/liveGraph";
 import type { KnowledgeController } from "../src/useKnowledge";
 import type { MemoryClient, MemoryReply, StaleMemory } from "../src/memories";
 import { fakeEngine, memory, standing, uuid } from "./memoryFake";
+import { findBox, memorySteps, openFilter, openMore } from "./memoryReach";
 import { fakeQueues, insight, pair } from "./queueFake";
+import { fromView } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -73,9 +75,7 @@ async function opened(client: MemoryClient) {
       knowledge={controller(client)}
     />,
   );
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Memories" }),
-  );
+  await userEvent.click(await fromView("Memories"));
   return screen.findByRole("region", { name: "Memories" });
 }
 const section = async (region: HTMLElement, name: string | RegExp) =>
@@ -114,7 +114,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     });
     // Nothing is asked on each key: only once a person says Find.
     await userEvent.type(
-      within(find).getByRole("searchbox", { name: "Search memory text" }),
+      within(find).getByRole("searchbox", { name: findBox }),
       "  wendle ferry ",
     );
     expect(fake.asked("list").some((c) => "query" in c)).toBe(false);
@@ -136,6 +136,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     expect(await within(region).findByText("2 memories match.")).toBeVisible();
 
     // A kind narrows it further, and the count follows.
+    openFilter();
     const filters = within(region).getByRole("group", {
       name: "Filter these memories",
     });
@@ -155,10 +156,10 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
 
     // Words nobody wrote say so; Clear filters clears the words too.
     await userEvent.clear(
-      within(find).getByRole("searchbox", { name: "Search memory text" }),
+      within(find).getByRole("searchbox", { name: findBox }),
     );
     await userEvent.type(
-      within(find).getByRole("searchbox", { name: "Search memory text" }),
+      within(find).getByRole("searchbox", { name: findBox }),
       "nobody wrote this{Enter}",
     );
     expect(
@@ -167,20 +168,20 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       ),
     ).toBeVisible();
     await userEvent.click(
-      within(filters).getByRole("button", { name: "Clear filters" }),
+      within(region).getByRole("button", { name: "Clear filters" }),
     );
     await waitFor(() =>
       expect(within(list).getAllByRole("listitem")).toHaveLength(4),
     );
     expect(
-      within(find).getByRole("searchbox", { name: "Search memory text" }),
+      within(find).getByRole("searchbox", { name: findBox }),
     ).toHaveValue("");
     expect(fake.asked("list").at(-1)).not.toHaveProperty("query");
     expect(fake.asked("list").at(-1)).not.toHaveProperty("kind");
 
     // Words typed but never looked for go too: nothing left in the box is looked for at the next Find.
     await userEvent.type(
-      within(find).getByRole("searchbox", { name: "Search memory text" }),
+      within(find).getByRole("searchbox", { name: findBox }),
       "never looked for",
     );
     await userEvent.selectOptions(
@@ -192,10 +193,10 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     );
     expect(fake.asked("list").at(-1)).not.toHaveProperty("query");
     await userEvent.click(
-      within(filters).getByRole("button", { name: "Clear filters" }),
+      within(region).getByRole("button", { name: "Clear filters" }),
     );
     expect(
-      within(find).getByRole("searchbox", { name: "Search memory text" }),
+      within(find).getByRole("searchbox", { name: findBox }),
     ).toHaveValue("");
     await waitFor(() =>
       expect(within(list).getAllByRole("listitem")).toHaveLength(4),
@@ -218,8 +219,9 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
         "DEMO: the Wendle bakery opens at eight.",
       ),
     );
+    await openMore();
     const actions = await within(region).findByRole("group", {
-      name: "This memory",
+      name: memorySteps(size),
     });
     // Nothing is said of it yet, so there is no line for it.
     expect(within(region).queryByText(/importance \d of 5/i)).toBeNull();
@@ -235,7 +237,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
 
     await userEvent.click(
       within(
-        within(region).getByRole("group", { name: "This memory" }),
+        within(region).getByRole("group", { name: memorySteps(size) }),
       ).getByRole("button", { name: "Kind and importance…" }),
     );
     const again = within(region).getByRole("form", { name: "What it is" });
@@ -272,7 +274,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     // One taken back to not said is cleared, the others left as they are.
     await userEvent.click(
       within(
-        within(region).getByRole("group", { name: "This memory" }),
+        within(region).getByRole("group", { name: memorySteps(size) }),
       ).getByRole("button", { name: "Kind and importance…" }),
     );
     const third = within(region).getByRole("form", { name: "What it is" });
@@ -301,7 +303,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     fake.refuseNext("update", "forbidden", "DEMO: not yours to change.");
     await userEvent.click(
       within(
-        within(region).getByRole("group", { name: "This memory" }),
+        within(region).getByRole("group", { name: memorySteps(size) }),
       ).getByRole("button", { name: "Kind and importance…" }),
     );
     const fourth = within(region).getByRole("form", { name: "What it is" });

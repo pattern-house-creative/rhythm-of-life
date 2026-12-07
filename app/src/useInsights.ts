@@ -12,8 +12,9 @@ const without = <T>(record: Record<string, T>, key: string) =>
 //, and cleared when it goes offline or loses access. A read that
 // fails (the app's server restarting, say) leaves
 // what was read last and is tried again soon (retry.ts). The engine's latest
-// runs come with them, and go with them.
-export function useInsights(session: GraphSession | null) {
+// runs come with them, and go with them. `stays` is the launcher's reader, whose page stays without signal
+// (useHealthRefresh.ts): offline, the reads only stop.
+export function useInsights(session: GraphSession | null, stays = false) {
   const [insights, setInsights] = useState<DailyInsight[]>([]);
   const [runs, setRuns] = useState<InsightRun[]>([]);
   // Feedback being saved, and the last one that did not save, by insight.
@@ -89,7 +90,7 @@ export function useInsights(session: GraphSession | null) {
     const events = {
       pagehide: pause,
       pageshow: resume,
-      offline: clear,
+      offline: stays ? pause : clear,
       online: resume,
       "observatory-access-lost": accessLost,
     };
@@ -104,7 +105,7 @@ export function useInsights(session: GraphSession | null) {
       for (const [event, handler] of Object.entries(events))
         window.removeEventListener(event, handler);
     };
-  }, [reload]);
+  }, [reload, stays]);
   const send = useCallback(
     async (id: string, value: FeedbackValue, until?: string, note?: string) => {
       if (!session?.insightFeedback || denied.current) return;

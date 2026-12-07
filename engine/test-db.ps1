@@ -25,7 +25,12 @@ try {
     # (max_locks_per_transaction times the connections), so the default of 64 runs out ("out of shared memory", 53200),
     # and 256 did too once 106 joined on a loaded machine. 1024 leaves room for later migrations. One install migrating
     # its one database needs no such setting: this is the test server's alone.
-    docker run -d --rm --name $name -e "POSTGRES_PASSWORD=$password" -p "127.0.0.1:$($env:RHYTHM_TEST_DB_PORT):5432" $image -c max_locks_per_transaction=1024 | Out-Null
+    # fsync=off: a class's cleanup drops its database, and DROP DATABASE waits for a checkpoint of its own. With every
+    # class migrating at once, each checkpoint flushed thousands of files to disk, up to 25 s each, and drops passed
+    # Npgsql's 30 s time-out. A throwaway server keeps nothing worth a crash's flush (PostgreSQL's "Non-Durable
+    # Settings"), so it skips them; the tests' own create and drop helpers still wait longer than that. Never for an
+    # install's database.
+    docker run -d --rm --name $name -e "POSTGRES_PASSWORD=$password" -p "127.0.0.1:$($env:RHYTHM_TEST_DB_PORT):5432" $image -c max_locks_per_transaction=1024 -c fsync=off | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'docker run failed; is Docker running?' }
     $port = ((docker port $name 5432/tcp) | Select-Object -First 1) -replace '.*:', ''
     # The image's first start runs its setup on a local socket; the TCP listener means it is done.

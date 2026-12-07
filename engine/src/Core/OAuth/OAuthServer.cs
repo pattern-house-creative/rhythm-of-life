@@ -132,11 +132,12 @@ public sealed class OAuthServer(RhythmConfig config, Database db)
         await using var command = db.Source.CreateCommand($"""
             UPDATE principals p SET last_used_at=greatest(p.last_used_at,clock_timestamp())
             WHERE p.id=@id AND p.role='harness' AND {Principals.TokenCurrent} AND {Principals.PersonCurrent}
-            RETURNING p.id,p.name,p.role
+            RETURNING p.id,p.name,p.role,p.shared_account
             """);
         command.Parameters.AddWithValue("id", id);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), null) : null;
+        // A grant from a shared-account token (migration 126) goes through its door as the token would (SharedAccount).
+        return await reader.ReadAsync(ct) ? new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), null, SharedAccount: reader.GetBoolean(3)) : null;
     }
 
     public async Task<Caller?> Authenticate(HttpContext context)

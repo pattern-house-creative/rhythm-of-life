@@ -299,7 +299,8 @@ public sealed partial class MemoryStore
             asked = new() { ["when"] = when.Trim() };
         }
         var (write, answer) = await WriteAnswer(
-            "SELECT remember_memory_work(@principal,@memory::jsonb,@work::jsonb,@due::jsonb,@asked::jsonb,@channel,@client,@key)::text", principal, call, dropped, ct,
+            $"SELECT remember_memory_work(@principal,{DraftParameter(draft.ProjectId)},@work::jsonb,@due::jsonb,@asked::jsonb,@channel,@client,@key)::text", principal, call, dropped, ct,
+            ("projectId", NpgsqlDbType.Uuid, draft.ProjectId),
             ("memory", NpgsqlDbType.Jsonb, memory.ToJsonString()), ("work", NpgsqlDbType.Jsonb, work.ToJsonString()),
             ("due", NpgsqlDbType.Jsonb, due?.ToJsonString()), ("asked", NpgsqlDbType.Jsonb, asked?.ToJsonString()));
         return WorkFrom(await Linked(principal, write, true, call, ct), answer);
@@ -378,7 +379,7 @@ public sealed partial class MemoryStore
     // Branch (the work layer, migration 102): the ticket joins that branch's open lane in its project, or opens it, in the
     // same transaction, so a lane that refuses it (another open lane holds it, or a pin) takes the claim back too.
     public async Task<MemoryWorkWritten> ClaimWork(Guid principal, Guid memory, Guid? claim, string? label, int? expected, MemoryCall call, CancellationToken ct,
-        string? branch = null)
+        string? branch = null, Connectors.DispatchWorkClient? delegation = null)
     {
         if (call.Key is not null) throw new MemoryRefused("invalid", "A claim takes no idempotency key: claiming again with its claim_id renews it");
         if (branch is not null && (branch.Trim().Length is 0 or > 200 || branch.Trim().Any(char.IsWhiteSpace)))
@@ -392,24 +393,39 @@ public sealed partial class MemoryStore
                 is { Success: true } m && m.Groups[1].Value.Length > 28)
                 throw new MemoryRefused("invalid", $"Shorten the worker's name in the label to at most 28 characters (it has {m.Groups[1].Value.Length}): \"T3 dispatch/<approval>/<you> - <target>\"");
         }
-        var (write, answer) = await WriteAnswer("""
-            WITH c AS (SELECT claim_memory_work(@principal,@id,@claim,@label,@expected,@channel,@client) AS j),
-              l AS (SELECT CASE WHEN @branch::text IS NOT NULL THEN work_lane_join(@principal,@id,@branch::text,NULL) END AS lane FROM c)
-            SELECT (c.j||CASE WHEN l.lane IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('lane',@branch::text) END)::text FROM c CROSS JOIN l
-            """, principal, call, [], ct,
-            ("id", NpgsqlDbType.Uuid, memory), ("claim", NpgsqlDbType.Uuid, claim), ("label", NpgsqlDbType.Text, label is null ? null : Label(label)),
-            ("expected", NpgsqlDbType.Integer, expected), ("branch", NpgsqlDbType.Text, branch?.Trim()));
+        var (write, answer) = await WorkAction(principal, memory, new JsonObject
+        {
+            ["op"] = "claim_work", ["claim"] = claim, ["label"] = label is null ? null : Label(label),
+            ["revision"] = expected, ["branch"] = branch?.Trim(),
+        }, call, delegation, ct);
         return WorkFrom(write, answer) with { Lane = answer.TryGetProperty("lane", out var lane) && lane.ValueKind == JsonValueKind.String ? lane.GetString() : null };
     }
 
     // release_work (081's release_memory_work): the live claim on the item ends. Through an AI client only with its id; through
     // a person's channel (the app's release_claim) with or without it. With no live claim it answers unchanged.
-    public async Task<MemoryWorkWritten> ReleaseWork(Guid principal, Guid memory, Guid? claim, MemoryCall call, CancellationToken ct)
+    public async Task<MemoryWorkWritten> ReleaseWork(Guid principal, Guid memory, Guid? claim, MemoryCall call, CancellationToken ct,
+        Connectors.DispatchWorkClient? delegation = null)
     {
         if (call.Key is not null) throw new MemoryRefused("invalid", "A release takes no idempotency key: releasing again answers unchanged");
-        var (write, answer) = await WriteAnswer("SELECT release_memory_work(@principal,@id,@claim,@channel,@client)::text", principal, call, [], ct,
-            ("id", NpgsqlDbType.Uuid, memory), ("claim", NpgsqlDbType.Uuid, claim));
+        var (write, answer) = await WorkAction(principal, memory, new JsonObject { ["op"] = "release_work", ["claim"] = claim }, call, delegation, ct);
         return WorkFrom(write, answer);
+    }
+
+    async Task<(MemoryWrite, JsonElement)> WorkAction(Guid principal, Guid ticket, JsonObject action, MemoryCall call,
+        Connectors.DispatchWorkClient? delegation, CancellationToken ct)
+    {
+        var proof = delegation is null ? null : await delegation.Dispatch.WorkProof(principal, ticket, action, delegation.Proof, ct);
+        var sql = proof is not null ? "SELECT dispatch_work_execute(@principal,@id,@action,@proof,@channel,@client)::text"
+            : (string?)action["op"] == "release_work" ? "SELECT release_memory_work(@principal,@id,(@action->>'claim')::uuid,@channel,@client)::text"
+            : """
+              WITH c AS (SELECT claim_memory_work(@principal,@id,(@action->>'claim')::uuid,@action->>'label',
+                (@action->>'revision')::integer,@channel,@client) AS j),
+                l AS (SELECT CASE WHEN @action->>'branch' IS NOT NULL THEN work_lane_join(@principal,@id,@action->>'branch',NULL) END AS lane FROM c)
+              SELECT (c.j||CASE WHEN l.lane IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('lane',@action->>'branch') END)::text FROM c CROSS JOIN l
+              """;
+        return await WriteAnswer(sql,
+            principal, call, [], ct, ("id", NpgsqlDbType.Uuid, ticket), ("action", NpgsqlDbType.Jsonb, action.ToJsonString()),
+            ("proof", NpgsqlDbType.Jsonb, proof?.ToJsonString()));
     }
 
     // Work properties as 079's writers take them, checked here first so a wrong word is refused before anything is read;

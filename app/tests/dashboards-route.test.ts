@@ -86,6 +86,61 @@ it("opens one version and reads what its feeds hold now, sending only a checked 
   expect((await ask(`?id=${summary.id}&data=1`)).status).toBe(502);
 });
 
+// A page of exactly `length` characters: a line, then a comment of `fill`.
+const page = (length: number, fill: string) => {
+  const head = "<p>DEMO page</p><!--",
+    tail = "-->";
+  return (
+    head +
+    fill.repeat(length).slice(0, length - head.length - tail.length) +
+    tail
+  );
+};
+// The engine's answer written as heavily as JSON can: < > & ' as six-byte
+// escapes (the engine's answers write them as they are today), and control
+// characters, which JSON writes as six-byte escapes itself.
+const heavily = (structuredContent: unknown) =>
+  new Response(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: "rhythm-app",
+      result: { structuredContent },
+    }).replace(
+      /[<>&']/g,
+      (c) => "\\u00" + c.charCodeAt(0).toString(16).toUpperCase(),
+    ),
+    { headers: { "content-type": "application/json" } },
+  );
+
+it("opens a page of 2,000,000 characters whole, however heavily the engine writes it, and not one more", async () => {
+  configured();
+  const dashboard = boards.get(summary.id, 1)!;
+  for (const html of [
+    page(2_000_000, "<>&'"),
+    page(2_000_000, String.fromCharCode(1)),
+  ]) {
+    const answer = heavily({ dashboard: { ...dashboard, html } });
+    // Each is over the old cap of 3,600,000 bytes: about six bytes a character.
+    expect((await answer.clone().arrayBuffer()).byteLength).toBeGreaterThan(
+      11_999_000,
+    );
+    vi.mocked(fetch).mockResolvedValueOnce(answer);
+    const opened = await ask(`?id=${summary.id}&version=1`);
+    expect(opened.status).toBe(200);
+    expect((await opened.json()).dashboard.html).toBe(html);
+  }
+  // One character more is not a page: unavailable, as any malformed answer.
+  vi.mocked(fetch).mockResolvedValueOnce(
+    rpc({ dashboard: { ...dashboard, html: page(2_000_001, "<>&'") } }),
+  );
+  expect((await ask(`?id=${summary.id}&version=1`)).status).toBe(502);
+  // One more pass: an ordinary page still opens.
+  vi.mocked(fetch).mockResolvedValueOnce(rpc({ dashboard }));
+  expect(await (await ask(`?id=${summary.id}&version=1`)).json()).toEqual({
+    dashboard,
+  });
+});
+
 it("reads a launcher card's preview from an engine that has it, and the full feeds from one that doesn't", async () => {
   const data = boards.data(summary.id)!;
   // An engine that lists `preview` among app_dashboards' arguments gets it with data.
@@ -321,4 +376,95 @@ it("reads a map part's focused sky from an engine with piece 3 only", async () =
     rpc({ map: { part: "other", focus: null, matched: 0, ...graph } }),
   );
   expect((await ask(query)).status).toBe(502);
+});
+
+// The levels (docs/dev/family-accounts.md section 7): only to an engine that lists `level` and
+// `moves`, which it does only with memory scopes on.
+const levelled = ["id", "version", "level", "level=household", "level=private", "moves"];
+const answered = (how: string, extra: Record<string, unknown> = {}) => ({
+  level: {
+    id: summary.id,
+    level: "household",
+    owner: "alex",
+    householdVersion: 1,
+    how,
+    ...extra,
+  },
+});
+
+it("takes a level step only from an engine that lists it, and tells a refusal in the engine's words", async () => {
+  const step = post;
+  configured();
+  // With scopes off (no level in the listing) nothing reaches the engine.
+  resetEngine(allAppTools, { app_dashboards: ["id", "version", "data"] });
+  const off = await step({ action: "level", id: summary.id, level: "private" });
+  expect(await off.json()).toEqual({
+    ok: false,
+    reason: "Sharing levels are off on this install.",
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  resetEngine(allAppTools, { app_dashboards: levelled });
+  vi.mocked(fetch).mockResolvedValueOnce(rpc(answered("shared")));
+  const shared = await step({
+    action: "level",
+    id: summary.id.toUpperCase(),
+    level: "household",
+    version: 1,
+  });
+  expect(await shared.json()).toEqual({ ok: true, ...answered("shared") });
+  expect(sent()).toEqual({
+    name: "app_dashboards",
+    arguments: { id: summary.id, level: "household", version: 1 },
+  });
+  vi.mocked(fetch).mockResolvedValueOnce(
+    rpc(answered("unshared", { level: "private", householdVersion: null })),
+  );
+  await step({ action: "level", id: summary.id, level: "private", expectedEnds: 0 });
+  expect(sent()).toEqual({
+    name: "app_dashboards",
+    arguments: { id: summary.id, level: "private", expectedEnds: 0 },
+  });
+  // The engine's refusal, fit to show, passes on as it is.
+  vi.mocked(fetch).mockResolvedValueOnce(
+    rpc({ ok: false, reason: "Only its owner shares a Private dashboard with the Household." }),
+  );
+  expect(
+    await (await step({ action: "level", id: summary.id, level: "household", version: 1 })).json(),
+  ).toEqual({
+    ok: false,
+    reason: "Only its owner shares a Private dashboard with the Household.",
+  });
+  // A malformed answer may have moved it: the person is asked to look.
+  vi.mocked(fetch).mockResolvedValueOnce(rpc(answered("sideways")));
+  expect(
+    (await (await step({ action: "level", id: summary.id, level: "private" })).json()).reason,
+  ).toMatch(/may have been made/);
+  // Shapes that aren't a step are refused before the engine.
+  vi.mocked(fetch).mockClear();
+  for (const bad of [
+    { action: "level", id: summary.id, level: "household" },
+    { action: "level", id: summary.id, level: "private", version: 1 },
+    { action: "level", id: summary.id, level: "private", expectedEnds: -1 },
+    { action: "level", id: summary.id, level: "guests" },
+    { action: "level", id: "nope", level: "private" },
+    { action: "level", id: summary.id, level: "household", version: 0 },
+  ])
+    expect((await step(bad)).status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("tells the moves to Private only with the levels on, and fails closed", async () => {
+  configured();
+  resetEngine(allAppTools, { app_dashboards: ["id", "version", "data"] });
+  expect(await (await ask("?moves=1")).json()).toEqual({ moves: [], levels: false });
+  expect(fetch).not.toHaveBeenCalled();
+  resetEngine(allAppTools, { app_dashboards: levelled });
+  const move = { kind: "dashboard", title: "DEMO Garden", by: "alex", at: "2026-12-01T10:00:00Z" };
+  vi.mocked(fetch).mockResolvedValueOnce(rpc({ moves: [move, { ...move, by: "Not A Person" }] }));
+  expect(await (await ask("?moves=1")).json()).toEqual({ moves: [], levels: true });
+  vi.mocked(fetch).mockResolvedValueOnce(rpc({ moves: [move] }));
+  expect(await (await ask("?moves=1")).json()).toEqual({ moves: [move], levels: true });
+  expect(sent()).toEqual({ name: "app_dashboards", arguments: { moves: true } });
+  for (const bad of ["?moves=2", `?moves=1&id=${summary.id}`, "?moves=1&pins=1"])
+    expect((await ask(bad)).status).toBe(400);
 });

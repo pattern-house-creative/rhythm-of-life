@@ -1,0 +1,2437 @@
+{
+  "description": "Wire answer schemas returned by tools/list with memory enabled immediately before and after migration 145. The snapshots are fixed inputs for AnswerCompatibilityTests.",
+  "beforeMigration145": {
+    "set_capsule": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "slug",
+            "name",
+            "created"
+          ]
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unchanged": {
+          "type": "boolean"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "dropped_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "signals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notice": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "signals",
+            "notice"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "commitment": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "direction": {
+              "type": "string"
+            },
+            "counterparty": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "direction",
+            "counterparty"
+          ],
+          "default": null
+        },
+        "decision": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "confidence": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "confidence_source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "clamped": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "confidence",
+            "confidence_source",
+            "review_at",
+            "clamped"
+          ],
+          "default": null
+        },
+        "due": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "local": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "local",
+            "zone",
+            "kind",
+            "source"
+          ],
+          "default": null
+        },
+        "due_not_taken": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "message"
+          ],
+          "default": null
+        },
+        "duplicates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "score"
+            ]
+          },
+          "default": null
+        },
+        "standing": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "contradiction_candidates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              },
+              "proposed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "score",
+              "proposed"
+            ]
+          },
+          "default": null
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "suggestion": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "replaced": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "ok",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "changed",
+            "unchanged",
+            "replayed",
+            "dropped_tags",
+            "held",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "suggested": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "string"
+            },
+            "project": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "created"
+              ]
+            },
+            "suggestion": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "replaced": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "suggested",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "suggestion",
+            "kind",
+            "replaced",
+            "replayed",
+            "message"
+          ]
+        }
+      ]
+    },
+    "append": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "slug",
+            "name",
+            "created"
+          ]
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unchanged": {
+          "type": "boolean"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "dropped_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "signals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notice": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "signals",
+            "notice"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "commitment": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "direction": {
+              "type": "string"
+            },
+            "counterparty": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "direction",
+            "counterparty"
+          ],
+          "default": null
+        },
+        "decision": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "confidence": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "confidence_source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "clamped": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "confidence",
+            "confidence_source",
+            "review_at",
+            "clamped"
+          ],
+          "default": null
+        },
+        "due": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "local": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "local",
+            "zone",
+            "kind",
+            "source"
+          ],
+          "default": null
+        },
+        "due_not_taken": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "message"
+          ],
+          "default": null
+        },
+        "duplicates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "score"
+            ]
+          },
+          "default": null
+        },
+        "standing": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "contradiction_candidates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              },
+              "proposed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "score",
+              "proposed"
+            ]
+          },
+          "default": null
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "suggestion": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "replaced": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "ok",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "changed",
+            "unchanged",
+            "replayed",
+            "dropped_tags",
+            "held",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "suggested": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "string"
+            },
+            "project": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "created"
+              ]
+            },
+            "suggestion": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "replaced": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "suggested",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "suggestion",
+            "kind",
+            "replaced",
+            "replayed",
+            "message"
+          ]
+        }
+      ]
+    },
+    "update": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "slug",
+            "name",
+            "created"
+          ]
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unchanged": {
+          "type": "boolean"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "dropped_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "signals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notice": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "signals",
+            "notice"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "commitment": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "direction": {
+              "type": "string"
+            },
+            "counterparty": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "direction",
+            "counterparty"
+          ],
+          "default": null
+        },
+        "decision": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "confidence": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "confidence_source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "clamped": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "confidence",
+            "confidence_source",
+            "review_at",
+            "clamped"
+          ],
+          "default": null
+        },
+        "due": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "local": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "local",
+            "zone",
+            "kind",
+            "source"
+          ],
+          "default": null
+        },
+        "due_not_taken": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "message"
+          ],
+          "default": null
+        },
+        "duplicates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "score"
+            ]
+          },
+          "default": null
+        },
+        "standing": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "contradiction_candidates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              },
+              "proposed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "score",
+              "proposed"
+            ]
+          },
+          "default": null
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "suggestion": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "replaced": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "ok",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "changed",
+            "unchanged",
+            "replayed",
+            "dropped_tags",
+            "held",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "suggested": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "string"
+            },
+            "project": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "created"
+              ]
+            },
+            "suggestion": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "replaced": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "suggested",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "suggestion",
+            "kind",
+            "replaced",
+            "replayed",
+            "message"
+          ]
+        }
+      ]
+    }
+  },
+  "withMigration145": {
+    "set_capsule": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "slug",
+            "name",
+            "created"
+          ]
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unchanged": {
+          "type": "boolean"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "dropped_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "signals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notice": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "signals",
+            "notice"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "commitment": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "direction": {
+              "type": "string"
+            },
+            "counterparty": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "direction",
+            "counterparty"
+          ],
+          "default": null
+        },
+        "decision": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "confidence": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "confidence_source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "clamped": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "confidence",
+            "confidence_source",
+            "review_at",
+            "clamped"
+          ],
+          "default": null
+        },
+        "due": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "local": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "local",
+            "zone",
+            "kind",
+            "source"
+          ],
+          "default": null
+        },
+        "due_not_taken": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "message"
+          ],
+          "default": null
+        },
+        "duplicates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "score"
+            ]
+          },
+          "default": null
+        },
+        "standing": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "contradiction_candidates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              },
+              "proposed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "score",
+              "proposed"
+            ]
+          },
+          "default": null
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "suggestion": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "replaced": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "ok",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "changed",
+            "unchanged",
+            "replayed",
+            "dropped_tags",
+            "held",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "suggested": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "string"
+            },
+            "project": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "created"
+              ]
+            },
+            "suggestion": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "slot": {
+              "type": "string"
+            },
+            "replaced": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "suggested",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "suggestion",
+            "kind",
+            "slot",
+            "replaced",
+            "replayed",
+            "message"
+          ]
+        }
+      ]
+    },
+    "append": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "slug",
+            "name",
+            "created"
+          ]
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unchanged": {
+          "type": "boolean"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "dropped_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "signals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notice": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "signals",
+            "notice"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "commitment": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "direction": {
+              "type": "string"
+            },
+            "counterparty": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "direction",
+            "counterparty"
+          ],
+          "default": null
+        },
+        "decision": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "confidence": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "confidence_source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "clamped": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "confidence",
+            "confidence_source",
+            "review_at",
+            "clamped"
+          ],
+          "default": null
+        },
+        "due": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "local": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "local",
+            "zone",
+            "kind",
+            "source"
+          ],
+          "default": null
+        },
+        "due_not_taken": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "message"
+          ],
+          "default": null
+        },
+        "duplicates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "score"
+            ]
+          },
+          "default": null
+        },
+        "standing": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "contradiction_candidates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              },
+              "proposed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "score",
+              "proposed"
+            ]
+          },
+          "default": null
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "suggestion": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "replaced": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "ok",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "changed",
+            "unchanged",
+            "replayed",
+            "dropped_tags",
+            "held",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "suggested": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "string"
+            },
+            "project": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "created"
+              ]
+            },
+            "suggestion": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "slot": {
+              "type": "string"
+            },
+            "replaced": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "suggested",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "suggestion",
+            "kind",
+            "slot",
+            "replaced",
+            "replayed",
+            "message"
+          ]
+        }
+      ]
+    },
+    "update": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "scopes": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "created": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "slug",
+            "name",
+            "created"
+          ]
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unchanged": {
+          "type": "boolean"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "dropped_tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "held": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "signals": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "notice": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "signals",
+            "notice"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "commitment": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "direction": {
+              "type": "string"
+            },
+            "counterparty": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "direction",
+            "counterparty"
+          ],
+          "default": null
+        },
+        "decision": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "confidence": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "confidence_source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "clamped": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "confidence",
+            "confidence_source",
+            "review_at",
+            "clamped"
+          ],
+          "default": null
+        },
+        "due": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "local": {
+              "type": "string"
+            },
+            "zone": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "at",
+            "local",
+            "zone",
+            "kind",
+            "source"
+          ],
+          "default": null
+        },
+        "due_not_taken": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "reason": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "message"
+          ],
+          "default": null
+        },
+        "duplicates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "id",
+              "score"
+            ]
+          },
+          "default": null
+        },
+        "standing": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "contradiction_candidates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "score": {
+                "type": "number"
+              },
+              "proposed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "score",
+              "proposed"
+            ]
+          },
+          "default": null
+        },
+        "suggested": {
+          "type": "boolean"
+        },
+        "suggestion": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "slot": {
+          "type": "string"
+        },
+        "replaced": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "ok",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "changed",
+            "unchanged",
+            "replayed",
+            "dropped_tags",
+            "held",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "suggested": {
+              "type": "boolean"
+            },
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "revision": {
+              "type": "integer"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "scopes": {
+              "type": "string"
+            },
+            "project": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "created": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "created"
+              ]
+            },
+            "suggestion": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "slot": {
+              "type": "string"
+            },
+            "replaced": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "replayed": {
+              "type": "boolean"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "suggested",
+            "id",
+            "revision",
+            "scope",
+            "owner",
+            "status",
+            "scopes",
+            "project",
+            "suggestion",
+            "kind",
+            "slot",
+            "replaced",
+            "replayed",
+            "message"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -23,6 +23,18 @@ namespace Knowledge;
 // between people (CTX-05: Postgres reads the capsule rows by their index, as D-164 reasons for counts). Complete means
 // every slot is filled once and nothing was left out.
 //
+// The charter (migration 130; docs/dev/grill.md): a project's fourth slot, a box of its own beside the three. It has its
+// own budget (CharterMaxChars), so what changes weekly in the other three can't squeeze it out and they keep their whole
+// 12 000 characters; it comes first in the text, on top of the project's state, and it is never missing: a project whose
+// charter slot nothing fills has its capsule exactly as before, the same text, hash, ETag and fields. What a charter says
+// (its six sections) is words: nothing here reads them.
+//
+// The standing rules for agents (migration 145; docs/security.md, The standing rules for agents): the core capsule's
+// fifth slot, agent-rules, is the core's box the same way: one Family memory fills it, it has its own budget
+// (AgentRulesMaxChars), comes first, takes nothing from the other four's 12 000 characters and is never missing, so a
+// core capsule with nothing in it (every private one, and Family's until a person fills it) reads exactly as before. The
+// engine reads its words for claims, grants and dispatch (StandingRules.cs); here they are words like any slot's.
+//
 // A person writes a slot (SB-P3-22), with memory.tools on: the app's Memories view (app_memories capsule) and the
 // terminal's rhythm capsule, through a person's own terminal login; the MCP tools refuse one (D-172). The tool and
 // resources that read a capsule are served only with memory.capsules on (MemorySettings.CapsulesOn), so with both
@@ -32,12 +44,28 @@ public static class CapsuleSlots
     public const string Schema = "prompt-capsule.v1", McpSchema = "prompt-capsule-mcp.v1", EtagNamespace = "pcv1";
     public const int MaxChars = 12_000, MaxCandidates = 200;
     public const string Core = "core", Project = "project";
+    // A project's charter (migration 130): a slot with a budget of its own, on top of the other three.
+    public const string Charter = "charter";
+    public const int CharterMaxChars = 8_000;
+    // The standing rules for agents (migration 145): the core capsule's box, a Family memory only.
+    public const string AgentRules = "agent-rules";
+    public const int AgentRulesMaxChars = 8_000;
 
     // The fixed slots in their fixed order (upstream's src/prompt-capsule/types.ts); 025's checks list the same names.
     public static readonly IReadOnlyList<string> CoreSlots = ["identity", "preferences", "constraints", "principles"];
     public static readonly IReadOnlyList<string> ProjectSlots = ["current-state", "decisions", "open-questions"];
 
     public static IReadOnlyList<string> For(string kind) => kind == Core ? CoreSlots : ProjectSlots;
+
+    // Every slot a memory of a kind's capsule may be put in, in the order the capsule serves them: the core's agent-rules
+    // and then its four, or a project's charter and then its three. For gives the slots that share the 12 000-character
+    // budget and are reported missing when nothing fills them; the box (Boxed) is neither.
+    public static IReadOnlyList<string> All(string kind) => kind == Core ? [AgentRules, .. CoreSlots] : [Charter, .. ProjectSlots];
+
+    // A kind's box: the slot with a budget of its own, first in the text (the core's agent-rules, a project's charter).
+    public static string Boxed(string kind) => kind == Core ? AgentRules : Charter;
+    public static int BoxMaxChars(string kind) => kind == Core ? AgentRulesMaxChars : CharterMaxChars;
+    public static bool IsBox(string slot) => slot is AgentRules or Charter;
 }
 
 // A canonical memory in one of a capsule's slots, as the read finds it; a section is one that fills its slot.
@@ -66,10 +94,11 @@ public static class Capsule
 {
     // The pure part (upstream's select.ts and serialize.ts): no reads, no clock, no ranking and no summarising. Each slot
     // in its fixed order: one memory fills it; two or more are reported and none is chosen; a memory that can't fit the
-    // budget on its own is reported invalid and leaves its slot to the others; a slot nobody names is missing.
+    // budget on its own is reported invalid and leaves its slot to the others; a slot nobody names is missing. A kind's box
+    // (a project's charter, the core's agent-rules) is fitted to its own budget, and is never missing.
     public static CapsuleSelection Select(string kind, IEnumerable<CapsuleCandidate> candidates, int maxChars = CapsuleSlots.MaxChars)
     {
-        var slots = CapsuleSlots.For(kind);
+        var slots = CapsuleSlots.All(kind);
         var all = candidates.ToList();
         var invalid = new List<CapsuleInvalid>();
         var bySlot = slots.ToDictionary(s => s, _ => new List<CapsuleSection>(), StringComparer.Ordinal);
@@ -87,26 +116,37 @@ public static class Capsule
             [.. invalid.OrderBy(i => i.Entry.ToString(), StringComparer.Ordinal)],
             [.. slots.Where(s => bySlot[s].Count > 1).Select(s => new CapsuleDuplicate(s,
                 [.. bySlot[s].Select(x => x.Source).OrderBy(id => id.ToString(), StringComparer.Ordinal)]))],
-            [.. slots.Where(s => !named.Contains(s))]);
+            [.. CapsuleSlots.For(kind).Where(s => !named.Contains(s))]);
     }
 
     // Byte-stable text: the schema, the kind and each section's slot and words, in the fixed slot order, laid out as
     // upstream's JSON.stringify(value, null, 2) lays it out (so the same words give upstream's text). Line endings and
     // trailing spaces are made one way. A section is in whole or left out whole: once one does not fit the budget, it and
-    // every later one are left out (Omitted), so the text is always a prefix of the full order.
+    // every later one are left out (Omitted), so the text is always a prefix of the full order. A kind's box (a project's
+    // charter, the core's agent-rules) is the exception: it is measured alone against its own budget (rendered as the only
+    // section, at most BoxMaxChars), comes first when it fits, and takes nothing from the budget of the slots after it,
+    // which are fitted as they would be with no box at all. With no box the text is exactly what it was before it existed.
     public static CapsuleText Serialize(string kind, IReadOnlyList<CapsuleSection> sections, int maxChars = CapsuleSlots.MaxChars)
     {
-        var order = CapsuleSlots.For(kind);
+        var order = CapsuleSlots.All(kind);
         if (sections.Select(s => s.Slot).Distinct(StringComparer.Ordinal).Count() != sections.Count) throw new ArgumentException("A slot appears more than once");
         if (sections.Any(s => !order.Contains(s.Slot))) throw new ArgumentException($"A slot is not a slot of a {kind} capsule");
         var normalized = sections.Select(s => s with { Content = Normalize(s.Content) }).OrderBy(s => IndexOf(order, s.Slot)).ToList();
         if (Render(kind, []).Length > maxChars) throw new ArgumentException("The budget is smaller than an empty capsule");
         var included = new List<CapsuleSection>();
-        IReadOnlyList<string> omitted = [];
-        for (var i = 0; i < normalized.Count; i++)
+        var omitted = new List<string>();
+        var box = CapsuleSlots.Boxed(kind);
+        if (normalized.FirstOrDefault(s => s.Slot == box) is { } boxSection)
         {
-            if (Render(kind, [.. included, normalized[i]]).Length > maxChars) { omitted = [.. normalized.Skip(i).Select(s => s.Slot)]; break; }
-            included.Add(normalized[i]);
+            if (Render(kind, [boxSection]).Length <= CapsuleSlots.BoxMaxChars(kind)) included.Add(boxSection);
+            else omitted.Add(boxSection.Slot);
+        }
+        var boxed = included.Count;
+        var budgeted = normalized.Where(s => s.Slot != box).ToList();
+        for (var i = 0; i < budgeted.Count; i++)
+        {
+            if (Render(kind, [.. included.Skip(boxed), budgeted[i]]).Length > maxChars) { omitted.AddRange(budgeted.Skip(i).Select(s => s.Slot)); break; }
+            included.Add(budgeted[i]);
         }
         return new(Render(kind, included), included, omitted);
     }
@@ -180,6 +220,12 @@ public static class Capsule
             { ["slot"] = d.Slot, ["entry_ids"] = Strings(d.Entries.Select(e => e.ToString())) })]);
         payload["char_count"] = text.Text.Length;
         payload["max_chars"] = CapsuleSlots.MaxChars;
+        // The charter's own budget, named only when the project has a charter in its slot (served, too long or two), so a
+        // project with none answers exactly as before. max_chars stays the budget of the three after it.
+        // The same for the core's agent-rules (migration 145): agent_rules_max_chars, only when something is in that slot.
+        var box = CapsuleSlots.Boxed(kind);
+        if (selection.Sections.Any(s => s.Slot == box) || selection.Invalid.Any(i => i.Slot == box) || selection.Duplicates.Any(d => d.Slot == box))
+            payload[kind == CapsuleSlots.Core ? "agent_rules_max_chars" : "charter_max_chars"] = CapsuleSlots.BoxMaxChars(kind);
         var body = CapsuleJson.Write(payload);
         return new(payload, body, Etag(body));
     }
@@ -409,19 +455,27 @@ public sealed class PromptCapsules(NpgsqlDataSource source)
 public sealed partial class MemoryStore
 {
     // Put a memory into one capsule slot, or take it out (capsule and slot both null): core identity, preferences,
-    // constraints or principles; project current-state, decisions or open-questions, for a memory in a project (that
-    // project's capsule). Only a canonical memory fills its slot when the capsule is read. A change like any other
+    // constraints, principles or agent-rules (migration 145: a Family memory only, the standing rules for agents, which an
+    // AI client's login that is not marked never changes); project current-state, decisions, open-questions or charter
+    // (migration 130), for a memory
+    // in a project (that project's capsule). Only a canonical memory fills its slot when the capsule is read. A change like any other
     // (migration 039): the author lock, an expected revision, a version and an audit row; no idempotency key, since
     // setting the slot a memory has answers unchanged. A person's step: through an AI client's channel (mcp) it is
     // refused (forbidden) before anything is read; the app or the terminal sets or clears a slot. Only `clients` opens
     // that channel (migration 078): the set_capsule tool passes it, and exists only with memory.capsuleWrites on. Through
-    // it a slot another memory of the scope fills is refused (invalid), naming that memory.
-    public Task<MemoryWrite> SetCapsule(Guid principal, Guid memory, string? capsule, string? slot, int? expected, MemoryCall call, CancellationToken ct,
-        bool clients = false) =>
-        call.Key is not null
-            ? throw new MemoryRefused("invalid", "A capsule slot takes no idempotency key: setting it again answers unchanged")
-            : Write("SELECT set_memory_capsule(@principal,@id,@capsule,@slot,@expected,@channel,@client,@clients)::text", principal, call, [], ct,
-                ("id", NpgsqlDbType.Uuid, memory), ("capsule", NpgsqlDbType.Text, capsule?.Trim().ToLowerInvariant()),
-                ("slot", NpgsqlDbType.Text, slot?.Trim().ToLowerInvariant()), ("expected", NpgsqlDbType.Integer, expected),
-                ("clients", NpgsqlDbType.Boolean, clients));
+    // it a slot another memory of the scope fills is refused (invalid), naming that memory. A project's charter slot
+    // (migration 132) is filled through it only from a login marked as speaking for its person: from any other, the memory
+    // is offered for the empty slot as a suggestion (Suggest, op fill), which its owner applies with one tap; so is a Family
+    // memory for the empty agent-rules slot (migration 145, op fill_agent_rules).
+    public async Task<MemoryWrite> SetCapsule(Guid principal, Guid memory, string? capsule, string? slot, int? expected, MemoryCall call, CancellationToken ct,
+        bool clients = false)
+    {
+        if (call.Key is not null) throw new MemoryRefused("invalid", "A capsule slot takes no idempotency key: setting it again answers unchanged");
+        var (named, slotted) = (capsule?.Trim().ToLowerInvariant(), slot?.Trim().ToLowerInvariant());
+        if (clients && named == "project" && slotted == "charter") await Suggest(principal, memory, "fill", null, null, expected, call, ct);
+        if (clients && named == CapsuleSlots.Core && slotted == CapsuleSlots.AgentRules) await Suggest(principal, memory, "fill_agent_rules", null, null, expected, call, ct);
+        return await Write("SELECT set_memory_capsule(@principal,@id,@capsule,@slot,@expected,@channel,@client,@clients)::text", principal, call, [], ct,
+            ("id", NpgsqlDbType.Uuid, memory), ("capsule", NpgsqlDbType.Text, named), ("slot", NpgsqlDbType.Text, slotted),
+            ("expected", NpgsqlDbType.Integer, expected), ("clients", NpgsqlDbType.Boolean, clients));
+    }
 }

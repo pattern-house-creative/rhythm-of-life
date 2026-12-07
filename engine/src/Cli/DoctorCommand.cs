@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Knowledge.Relationships;
 using Npgsql;
 using YamlDotNet.RepresentationModel;
 
@@ -178,12 +179,12 @@ public static partial class DoctorCommand
             // harness principal no token exists for, made by rhythm remember, recall and list: counted apart from the
             // harness tokens, as rhythm token list names its role terminal.
             var tokens = await Rows($"""
-                SELECT p.id,p.name,p.role,p.person_id,s.status,(p.role='app' AND p.person_id IS NOT NULL AND NOT {ViewerSessions.Current}),p.terminal
+                SELECT p.id,p.name,p.role,p.person_id,s.status,({ViewerSessions.IsSession} AND NOT {ViewerSessions.Current}),p.terminal,p.screen,p.shared_account
                 FROM principals p LEFT JOIN subjects s ON s.id=p.person_id
-                WHERE p.enabled AND p.role IN ('harness','app') ORDER BY p.role,p.name,p.created_at
+                WHERE p.enabled AND p.role IN ('harness','app') AND p.delegate_of IS NULL ORDER BY p.role,p.name,p.created_at
                 """);
             var viewers = ViewerSettings.From(config).On;
-            bool Session(object?[] t) => (string)t[2]! == "app" && t[3] is not null;
+            bool Session(object?[] t) => (string)t[2]! == "app" && (t[3] is not null || (bool)t[7]!);
             bool Terminal(object?[] t) => (bool)t[6]!;
             bool Refused(object?[] t) => t[3] is not null && (string?)t[4] != "current" || (bool)t[5]! || Session(t) && !viewers;
             string Kind(object?[] t) => Terminal(t) ? "terminal login" : $"{t[2]} token";
@@ -203,7 +204,8 @@ public static partial class DoctorCommand
                 report.Note($"source share: {share[0]}'s {share[1]} records are read by Family while memory scopes are on");
             if (on)
             {
-                foreach (var t in harness.Where(t => t[3] is null))
+                // A shared-account token (migration 126) acts for the adult each call names, so it is not one of these.
+                foreach (var t in harness.Where(t => t[3] is null && !(bool)t[8]!))
                     report.Note($"token {t[1]} has no person: it reads Family and DEMO only (./rhythm token create <name> --person <id>)");
                 if ((await Rows("SELECT 1 FROM memberships WHERE role='admin' LIMIT 1")).Count == 0)
                     report.Note("Family has no admin: a Family memory can then be changed only by its author (docs/dev/memory.md section 4)");
@@ -219,12 +221,23 @@ public static partial class DoctorCommand
             // applied (scopes recorded on, and at the first switch-on everyone in people in Family), then rolled back.
             // Derived records (insights, dashboards, pins, corners) are not counted: which stars a token reads is the
             // map's to say, and they narrow at each read with what they draw on (docs/dev/memory.md section 8).
-            var count = $"SELECT r.subject_id,r.provider,count(*) FROM resources r WHERE {Database.Visible()} GROUP BY 1,2";
+            // The map serves its generated stars through the underlying source. A shared adapter's
+            // data star can therefore remain visible even though the catalog itself is never shared.
+            var count = $"""
+                SELECT subject_id,provider,count(*) FROM (
+                    SELECT r.subject_id,r.provider FROM resources r
+                    WHERE (r.provider<>@catalog OR r.relationship_snapshot IS NULL) AND {Database.Visible()}
+                    UNION ALL
+                    SELECT r.subject_id,r.provider FROM resources r {RelationshipEngine.Keys}
+                    WHERE r.provider=@catalog AND r.relationship_snapshot IS NOT NULL AND {RelationshipEngine.Served()}
+                ) visible GROUP BY 1,2
+                """;
             async Task<Dictionary<Guid, Dictionary<(string, string), long>>> Readable(NpgsqlTransaction tx)
             {
                 var all = new Dictionary<Guid, Dictionary<(string, string), long>>();
                 foreach (var t in tokens)
-                    all[(Guid)t[0]!] = (await Rows(count, tx, ("principal", t[0]))).ToDictionary(r => ((string)r[0]!, (string)r[1]!), r => (long)r[2]!);
+                    all[(Guid)t[0]!] = (await Rows(count, tx, ("principal", t[0]), ("catalog", CatalogStars.Provider)))
+                        .ToDictionary(r => ((string)r[0]!, (string)r[1]!), r => (long)r[2]!);
                 return all;
             }
             await using var tx = await c.BeginTransactionAsync(ct);
@@ -239,6 +252,7 @@ public static partial class DoctorCommand
             var after = await Readable(tx);
             await tx.RollbackAsync(ct);
             var losing = 0;
+            var needs = new SortedSet<(string Person, string Provider)>();
             // A token refused for its person, and a viewer session refused at the door, reads nothing now, whatever the
             // mode, so it has nothing to lose.
             foreach (var t in tokens.Where(t => !Refused(t)))
@@ -247,12 +261,25 @@ public static partial class DoctorCommand
                 var lost = before[id].Select(p => (p.Key.Item1, p.Key.Item2, Lost: p.Value - after[id].GetValueOrDefault(p.Key))).Where(p => p.Lost > 0).ToList();
                 if (lost.Count == 0) continue;
                 losing++;
+                foreach (var l in lost) needs.Add((l.Item1, l.Item2));
                 var who = t[3] is string person ? $"speaks for {person}" : "household view";
                 report.Note($"with memory scopes on, {Kind(t)} {t[1]} ({who}) would stop reading "
                     + string.Join("; ", lost.GroupBy(l => l.Item1).OrderBy(g => g.Key, StringComparer.Ordinal)
                         .Select(g => $"{g.Key}: " + string.Join(", ", g.OrderBy(l => l.Item2, StringComparer.Ordinal).Select(l => $"{l.Item2} {l.Lost}")))));
             }
             if (losing == 0) report.Ok("with memory scopes on, no token would stop reading anything it reads now");
+            // What each person-owned source the counts above lose needs for a switch-on that loses nothing
+            // (docs/dev/family-accounts.md section 5): one person's adapter or plugin is read by everyone through a source
+            // share, or is the household's own through its adapter's owner; the core's own records (log entries, uploads,
+            // saved documents, memories) are never shared wholesale, so each stays its person's.
+            foreach (var (person, provider) in needs)
+                report.Note(Principals.Shareable(provider)
+                    ? $"to keep {person}'s {provider} records read by everyone: ./rhythm share add {person} {provider}, or, when the account is the "
+                        + $"household's, set adapters.{provider}.owner: household in rhythm.yaml"
+                    : provider == "log"
+                        ? $"{person}'s log entries stay {person}'s with memory scopes on: a Family dashboard that logs for the household names "
+                            + "subject: household (below), and the entries already written stay where they are"
+                        : $"{person}'s {provider} records stay {person}'s with memory scopes on: they are moved one by one (Share with Household), never wholesale");
             await Dashboards(report, Rows);
         }
         catch (Exception e) when (e is NpgsqlException or ConfigException or TimeoutException or System.Net.Sockets.SocketException)

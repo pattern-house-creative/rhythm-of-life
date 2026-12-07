@@ -30,6 +30,7 @@ import type {
   TicketControls,
   WorkState,
 } from "../src/memories";
+import { addWords, openMore } from "./memoryReach";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -313,8 +314,10 @@ function engine(
   };
 }
 
-function view(fake: ReturnType<typeof engine>, start: string) {
+// A phone keeps the ticket's controls under More, unfolded here, so what isn't offered is looked for where it would be.
+async function view(fake: ReturnType<typeof engine>, start: string) {
   render(<MemoryView client={fake.client} start={start} onClose={() => {}} />);
+  await openMore();
   return screen.getByRole("region", { name: "Memories" });
 }
 const menu = (region: HTMLElement) =>
@@ -333,8 +336,24 @@ describe("a ticket's controls through the app's server", () => {
         state: "done",
         summary: "DEMO it latches.",
       },
+      // Done and Close of a code ticket whose project makes public release calls take its call (migration 149).
+      {
+        op: "ticket_status",
+        id,
+        expected: 3,
+        state: "done",
+        summary: "DEMO it latches.",
+        call: "private",
+      },
       { op: "ticket_delete", id, expected: 3 },
       { op: "ticket_close", id, expected: 3, summary: "DEMO it latches." },
+      {
+        op: "ticket_close",
+        id,
+        expected: 3,
+        summary: "DEMO it latches.",
+        call: "ready",
+      },
       {
         op: "ticket_note",
         id,
@@ -367,6 +386,14 @@ describe("a ticket's controls through the app's server", () => {
       { op: "ticket_status", id, expected: 3, state: "ready", delete: true },
       { op: "ticket_delete", id },
       { op: "ticket_close", id, expected: 3 },
+      {
+        op: "ticket_close",
+        id,
+        expected: 3,
+        summary: "DEMO it latches.",
+        call: "maybe",
+      },
+      { op: "ticket_delete", id, expected: 3, call: "ready" },
       { op: "ticket_note", id, expected: 3, text: "x".repeat(1001) },
       { op: "ticket_grill", id },
       { op: "ticket_grill", id, request: uuid(7), retry: false },
@@ -438,7 +465,7 @@ describe.each(["phone", "desktop"] as const)(
             },
           }),
       });
-      const region = view(fake, gate.id);
+      const region = await view(fake, gate.id);
       const pick = (await menu(region)) as HTMLSelectElement;
       expect(pick.value).toBe("active");
       expect([...pick.options].map((o) => o.text)).toEqual([
@@ -521,7 +548,7 @@ describe.each(["phone", "desktop"] as const)(
       at(size);
       const tray = ticket(2, "DEMO: label the Wendle seed trays.", "backlog");
       const fake = engine([tray]);
-      const region = view(fake, tray.id);
+      const region = await view(fake, tray.id);
       await userEvent.selectOptions(await menu(region), "not-needed");
       const ask = within(region).getByRole("form", {
         name: "Mark it not needed?",
@@ -583,7 +610,7 @@ describe.each(["phone", "desktop"] as const)(
           }),
       });
       // From the menu.
-      let region = view(fake, hose.id);
+      let region = await view(fake, hose.id);
       await userEvent.selectOptions(await menu(region), "delete");
       const ask = within(region).getByRole("form", {
         name: "Move it to the trash?",
@@ -617,7 +644,7 @@ describe.each(["phone", "desktop"] as const)(
       cleanup();
 
       // Forget… on a ticket asks the same and sends the same write; never the plain forget.
-      region = view(fake, mower.id);
+      region = await view(fake, mower.id);
       await menu(region);
       await userEvent.click(
         within(region).getByRole("button", { name: "Forget…" }),
@@ -671,7 +698,7 @@ describe.each(["phone", "desktop"] as const)(
             forget: false,
           }),
       });
-      const region = view(fake, held.id);
+      const region = await view(fake, held.id);
       expect(await within(region).findByText(why)).toBeInTheDocument();
       expect(
         within(region).queryByRole("combobox", { name: "Ticket status" }),
@@ -730,7 +757,7 @@ describe.each(["phone", "desktop"] as const)(
             forget: true,
           }),
       });
-      const region = view(fake, held.id);
+      const region = await view(fake, held.id);
       expect(await within(region).findByText(why)).toBeInTheDocument();
       await userEvent.click(
         within(region).getByRole("button", { name: "Forget…" }),
@@ -780,7 +807,7 @@ describe.each(["phone", "desktop"] as const)(
           }),
         forgetRefused: words,
       });
-      const region = view(fake, held.id);
+      const region = await view(fake, held.id);
       expect(await within(region).findByText(why)).toBeInTheDocument();
       await userEvent.click(
         within(region).getByRole("button", { name: "Forget…" }),
@@ -820,7 +847,7 @@ describe.each(["phone", "desktop"] as const)(
         made: (m) =>
           controls(m, { grill: null, grillSetUp: { ok: false, reason: off } }),
       });
-      const region = view(fake, bench.id);
+      const region = await view(fake, bench.id);
       expect(await menu(region)).toBeInTheDocument();
       expect(within(region).getAllByText(off)).toHaveLength(1);
       expect(
@@ -856,14 +883,14 @@ describe.each(["phone", "desktop"] as const)(
               })
             : controls(m),
       });
-      let region = view(fake, gutter.id);
+      let region = await view(fake, gutter.id);
       expect(await within(region).findByText(evidence)).toBeInTheDocument();
       expect(
         within(region).queryByRole("button", { name: "Close" }),
       ).not.toBeInTheDocument();
       cleanup();
 
-      region = view(fake, fence.id);
+      region = await view(fake, fence.id);
       await userEvent.click(
         await within(region).findByRole("button", { name: "Close" }),
       );
@@ -908,11 +935,120 @@ describe.each(["phone", "desktop"] as const)(
       ]);
     }, 20000);
 
+    // The public release call (migration 149): Done and Close of a code ticket whose project makes the calls wait for Ready,
+    // Keep private or Pending, picked with a tap beside the line, and send it as the write's call; nothing pops up.
+    it("takes a code ticket's public release call with a tap on Done and on Close", async () => {
+      at(size);
+      const gate = ticket(11, "DEMO: the Wendle gate latch sticks.", "active");
+      const fence = ticket(12, "DEMO: the Wendle fence leans.", "review");
+      const asks = (m: Memory) =>
+        controls(m, {
+          status: {
+            ok: true,
+            reason: null,
+            revision: m.revision,
+            ends: [],
+            warning: null,
+            pieces: null,
+            releaseCall: m.work!.state !== "done",
+          },
+          close:
+            m.work!.state === "review"
+              ? { ok: true, reason: null, revision: m.revision, releaseCall: true }
+              : null,
+        });
+      const fake = engine([gate, fence], { made: asks });
+      let region = await view(fake, gate.id);
+      await userEvent.selectOptions(await menu(region), "done");
+      const done = within(region).getByRole("form", {
+        name: "Set it to Done?",
+      });
+      const go = within(done).getByRole("button", { name: "Set to Done" });
+      await userEvent.type(
+        within(done).getByLabelText(
+          "What did it deliver? One line, kept as its summary.",
+        ),
+        "DEMO it latches now.",
+      );
+      expect(go).toBeDisabled();
+      expect(
+        within(done).getByText("It changed code, so pick one before it is Done."),
+      ).toBeInTheDocument();
+      expect(within(region).queryByRole("dialog")).not.toBeInTheDocument();
+      await userEvent.click(
+        within(done).getByRole("button", { name: "Pending" }),
+      );
+      expect(
+        within(done).getByRole("button", { name: "Pending" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      expect(
+        within(done).getByText("Its project lead settles it at its next batch."),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        within(done).getByRole("button", { name: "Keep private" }),
+      );
+      expect(
+        within(done).getByRole("button", { name: "Pending" }),
+      ).toHaveAttribute("aria-pressed", "false");
+      await userEvent.click(go);
+      expect(fake.writes().at(-1)).toEqual({
+        op: "ticket_status",
+        id: gate.id,
+        expected: 3,
+        state: "done",
+        summary: "DEMO it latches now.",
+        call: "private",
+      });
+      cleanup();
+
+      // Cancelled asks nothing of it.
+      region = await view(fake, fence.id);
+      await userEvent.selectOptions(await menu(region), "cancelled");
+      expect(
+        within(region).queryByRole("button", { name: "Keep private" }),
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        within(region).getByRole("button", { name: "Keep it" }),
+      );
+
+      await userEvent.click(
+        within(region).getByRole("button", { name: "Close" }),
+      );
+      await userEvent.type(
+        within(region).getByLabelText(
+          "What did it deliver? One line, kept as its summary.",
+        ),
+        "DEMO the fence stands straight.",
+      );
+      const close = within(region).getByRole("button", { name: "Close it" });
+      expect(close).toBeDisabled();
+      await userEvent.click(
+        within(region).getByRole("button", { name: "Ready" }),
+      );
+      await userEvent.click(close);
+      expect(
+        within(region).getByText(
+          "Closing in a few seconds: “DEMO the fence stands straight.” · Ready",
+        ),
+      ).toBeInTheDocument();
+      await waitFor(
+        () =>
+          expect(fake.writes().at(-1)).toEqual({
+            op: "ticket_close",
+            id: fence.id,
+            expected: 3,
+            summary: "DEMO the fence stands straight.",
+            call: "ready",
+          }),
+        { timeout: 8000 },
+      );
+    }, 20000);
+
     it("adds a note in place of Add an update, saying whom it tells before it is sent", async () => {
       at(size);
       const latch = ticket(8, "DEMO: the Wendle gate latch sticks.", "active");
       const fake = engine([latch]);
-      const region = view(fake, latch.id);
+      const region = await view(fake, latch.id);
       await menu(region);
       expect(
         within(region).queryByRole("button", { name: "Add an update" }),
@@ -955,7 +1091,7 @@ describe.each(["phone", "desktop"] as const)(
       at(size);
       const path = ticket(9, "DEMO: plan the Wendle path.", "ready");
       const fake = engine([path], { grill: "unknown" });
-      const region = view(fake, path.id);
+      const region = await view(fake, path.id);
       expect(
         await within(region).findByText(
           /^A T3 session asks you about this ticket, one question at a time/,
@@ -981,7 +1117,7 @@ describe.each(["phone", "desktop"] as const)(
       at(size);
       const path = ticket(13, "DEMO: plan the Wendle pond.", "ready");
       const fake = engine([path]);
-      const region = view(fake, path.id);
+      const region = await view(fake, path.id);
       await userEvent.click(
         await within(region).findByRole("button", { name: "Grill it" }),
       );
@@ -1020,7 +1156,7 @@ describe.each(["phone", "desktop"] as const)(
             },
           }),
       });
-      let region = view(fake, path.id);
+      let region = await view(fake, path.id);
       expect(await within(region).findByText(running)).toBeInTheDocument();
       expect(
         within(region).queryByRole("button", { name: "Grill it" }),
@@ -1033,7 +1169,7 @@ describe.each(["phone", "desktop"] as const)(
             grillSetUp: { ok: false, reason: unset },
           }),
       });
-      region = view(fake, path.id);
+      region = await view(fake, path.id);
       expect(await within(region).findByText(unset)).toBeInTheDocument();
       expect(
         within(region).queryByRole("button", { name: "Grill it" }),
@@ -1045,9 +1181,9 @@ describe.each(["phone", "desktop"] as const)(
       const fact = memory(11, "DEMO: the Wendle plot is number 14.");
       const gate = ticket(12, "DEMO: the Wendle gate latch sticks.", "active");
       let fake = engine([fact, gate], { made: null });
-      let region = view(fake, fact.id);
+      let region = await view(fake, fact.id);
       await userEvent.click(
-        await within(region).findByRole("button", { name: "Add an update" }),
+        await within(region).findByRole("button", { name: addWords }),
       );
       expect(within(region).getByLabelText("What changed")).toBeInTheDocument();
       await userEvent.click(
@@ -1068,7 +1204,7 @@ describe.each(["phone", "desktop"] as const)(
 
       // An engine that gives no controls: the line reads as before, and Forget… doesn't trash the ticket.
       fake = engine([gate], { made: null });
-      region = view(fake, gate.id);
+      region = await view(fake, gate.id);
       expect(
         await within(region).findByText("Work item: Bug · active · priority 2"),
       ).toBeInTheDocument();

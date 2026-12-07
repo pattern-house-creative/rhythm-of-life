@@ -9,6 +9,7 @@ namespace Knowledge.Connectors;
 public sealed class ConnectorCredentials(string dataDirectory)
 {
     public const int MaxLength = 4096;
+    internal static string DefaultDirectory => Environment.GetEnvironmentVariable("RHYTHM_DATA") ?? "/var/lib/rhythm";
     readonly string folder = Path.Combine(dataDirectory, "connections");
 
     public static string Reference(Guid connection) => $"connection:{connection:D}";

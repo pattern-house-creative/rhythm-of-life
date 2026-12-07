@@ -52,7 +52,7 @@ public sealed class OutsideMigrationTests
     static async Task<Seeded> Seed(NpgsqlDataSource source)
     {
         await new Principals(source).Install(TestSettings.Use(), default);
-        var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+        var app = await Scoped.Principal(source, Principals.AppName, "app");
         var house = await Scoped.Principal(source, "outside-house", "harness");
         var store = new MemoryStore(source);
         async Task<Guid> Ticket(string words) => (await store.CreateWork(house, new($"DEMO: {words}", Project: "up-outside"), "task", "ready", null, null, MemoryLogins.Mcp, default)).Write.Id;
@@ -229,9 +229,7 @@ public sealed class OutsideMigrationTests
     {
         var s = await Seed(source);
         await Apply(source, [Migration108]);
-        var file = Path.Combine(Path.GetTempPath(), $"rhythm-up-{Guid.NewGuid():N}");
-        var login = await new Principals(source).Create("up-laptop", "work-hook", null, null, file, default);
-        File.Delete(file);
+        var login = await Scoped.Principal(source, "up-laptop", "work-hook");
         await WorkReports.Close(source, s.House, s.Hooked, branch: "feat-x");
         var check = (Guid)(await MemoryRows.Scalar(source, "SELECT id FROM work_receipts WHERE source='outside' AND ticket=@t", ("t", s.Hooked)))!;
         // The login, as for every token: its audit rows stay, its row goes.

@@ -96,7 +96,7 @@ internal suspend fun HouseholdClient.capture(draft: CaptureDraft, scope: String)
     if (project != null) {
         check(draft.kind == CaptureKind.TASK && scope == project.scope &&
             captureProjects().any { it.id == project.id && it.slug == project.slug && it.scope == scope })
-        request.put("workType", "task").put("project", project.slug)
+        request.put("workType", "task").put("project", project.slug).put("projectId", project.id)
     } else {
         check(scope == captureScope())
         if (draft.kind != CaptureKind.NOTE) tags.put(if (draft.kind == CaptureKind.TASK) "task" else "idea")

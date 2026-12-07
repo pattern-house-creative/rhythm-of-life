@@ -89,6 +89,10 @@ export default function DashboardCard({
         mode: "card",
         shape,
         edits: false,
+        // What the open page kept on this device is the open page's alone (kept.ts).
+        kept: null,
+        returning: false,
+        place: null,
       },
     });
     if (!timer.current)

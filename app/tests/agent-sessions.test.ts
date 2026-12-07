@@ -77,6 +77,19 @@ describe("a T3 environment in Connections", () => {
     expect(cleanConnection({ ...row, runtime: null })).toBeNull();
   });
 
+  it("keeps where its session links start only as a link can start, and an older engine's none", () => {
+    const prefix = (linkPrefix: unknown) => cleanConnection({ ...row, runtime: { ...runtime, linkPrefix } })?.runtime?.linkPrefix;
+    expect(cleanConnection(row)?.runtime?.linkPrefix).toBeNull();
+    expect(prefix("https://app.t3.example.invalid/threads/env-demo/")).toBe("https://app.t3.example.invalid/threads/env-demo/");
+    expect(prefix("https://t3.example.invalid:8443/web/threads/env%3Ademo/")).toBe("https://t3.example.invalid:8443/web/threads/env%3Ademo/");
+    for (const refused of ["http://app.t3.example.invalid/threads/env-demo/", "https://app.t3.example.invalid/threads/env-demo",
+      "https://app.t3.example.invalid/threads/env-demo/t1", "https://user@app.t3.example.invalid/threads/env-demo/",
+      "https://app.t3.example.invalid/threads/env-demo/?x=1", "https://app.t3.example.invalid/elsewhere/env-demo/"])
+      expect(prefix(refused), refused).toBeNull();
+    // One of the wrong kind hides the connection, as any other member does.
+    expect(prefix(42)).toBeUndefined();
+  });
+
   it("shows the sign-in's level in T3's words, and what below Full access holds", () => {
     const read = (level: unknown) => cleanConnection({ ...row, runtime: { ...runtime, access: level === "read-only" ? "read-only" : "operate", level } })?.runtime;
     expect(read("full")?.level).toBe("full");

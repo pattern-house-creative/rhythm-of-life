@@ -80,6 +80,19 @@
   --ui-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ui-fast: 120ms;
   --ui-calm: 180ms;
+
+  /* The room a phone's bar takes at the foot of the screen (PhoneBar.tsx), its
+     safe area included: 0px on a desktop and in the launcher's web view, which
+     has a bar of its own outside the page. Whatever a phone draws down to its
+     foot (a dashboard, Memories, the sky) ends above it. */
+  --phone-bar: 0px;
+}
+/* The app marks the document (App.tsx); it stays the same at Home and in
+   Settings, where no bar shows, so what is open behind them keeps its size. */
+@media (max-width: 760px), (max-height: 500px) {
+  :root[data-phone-bar] {
+    --phone-bar: calc(48px + env(safe-area-inset-bottom, 0px));
+  }
 }
 /* The browser's own elements, wired to the tokens: a view starts from the
    system and only says what is its own. */

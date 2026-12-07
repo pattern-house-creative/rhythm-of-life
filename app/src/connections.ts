@@ -97,6 +97,9 @@ export interface RuntimeCapability {
 export type RuntimeLevel = "read-only" | "below-full" | "full";
 export interface RuntimeInfo {
   address: string | null;
+  // Where every link to one of its sessions starts (T3's web app, /threads/, the environment, a slash), or null: an older
+  // engine sends none. The Android launcher opens only those links outside itself (apps/android-launcher/README.md).
+  linkPrefix: string | null;
   server: { name: string | null; version: string | null } | null;
   access: "operate" | "read-only";
   level: RuntimeLevel | null;
@@ -274,6 +277,8 @@ export const subjectMax = 32;
 export const credentialMax = 4096;
 // A T3 address, the address T3 sent the browser to, a T3 project id and a collection's slug.
 export const addressMax = 500;
+// The longest start of a session's link the runtime member may carry (contracts/mcp/app_connectors.output.schema.json).
+const linkPrefixMax = 1000;
 export const returnedMax = 4000;
 export const projectMax = 200;
 export const collectionMax = 80;
@@ -425,6 +430,7 @@ function cleanRuntime(v: unknown): RuntimeInfo | null {
   if (
     !object(v) ||
     !maybeText(v.address, addressMax) ||
+    !maybeText(v.linkPrefix ?? null, linkPrefixMax) ||
     (v.access !== "operate" && v.access !== "read-only") ||
     // An older engine sends no level: not known.
     !(v.level === undefined || v.level === null || v.level === "read-only" || v.level === "below-full" || v.level === "full") ||
@@ -455,6 +461,10 @@ function cleanRuntime(v: unknown): RuntimeInfo | null {
   if (!projects) return null;
   return {
     address: v.address,
+    // Kept only as a link can start: https, its path ending at the environment's slash.
+    linkPrefix: typeof v.linkPrefix === "string" && /^https:\/\/[^/?#@\\\s]+(?:\/[^/?#\s]+)*\/threads\/[^/?#\s]+\/$/.test(v.linkPrefix)
+      ? v.linkPrefix
+      : null,
     server: object(server)
       ? { name: (server.name as string | null | undefined) ?? null, version: (server.version as string | null | undefined) ?? null }
       : null,

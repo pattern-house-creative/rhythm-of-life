@@ -1,6 +1,6 @@
 {
   "title": "Projects",
-  "description": "Work, milestones, the tickets agents filed, the ideas inbox, Good to go, Close, each ticket's status menu, notes and Grill it, and each project's dispatch rules.",
+  "description": "Work with what waits on you first, then each ticket by its state, milestones and finished work folded; a search, filters that combine and are remembered on the device, a project's board for one milestone, and Choose several for Good to go on many at once; a ticket opens in a panel (full width on a phone) with Good to go, Close, its status menu, notes and Grill it; the tickets agents filed; the ideas inbox, with Grill it, verdicts and look-backs; each project's dispatch rules, Lead and Workers settings and charter; and its releases.",
   "feeds": [
     {
       "name": "portfolio",
@@ -13,7 +13,7 @@
         "work": true
       },
       "fullText": true,
-      "limit": 200
+      "limit": 1000
     },
     {
       "name": "projectGuides",
@@ -25,7 +25,7 @@
         ],
         "work": false
       },
-      "limit": 200
+      "limit": 400
     },
     {
       "name": "ideas",
@@ -40,7 +40,7 @@
         "work": false
       },
       "fullText": true,
-      "limit": 200
+      "limit": 400
     },
     {
       "name": "inbox",
@@ -50,10 +50,37 @@
         "work": false
       },
       "fullText": true,
-      "limit": 200
+      "limit": 400
+    },
+    {
+      "name": "pipelineActive",
+      "kind": "memories",
+      "where": {
+        "work": true,
+        "state": "active"
+      },
+      "limit": 20
+    },
+    {
+      "name": "pipelineReview",
+      "kind": "memories",
+      "where": {
+        "work": true,
+        "state": "review"
+      },
+      "limit": 20
+    },
+    {
+      "name": "pipelineReady",
+      "kind": "memories",
+      "where": {
+        "work": true,
+        "state": "ready"
+      },
+      "limit": 20
     }
   ],
-  "note": "Installed from Rhythm starter version 5. The tickets agents filed, listed on their own with Good to go and Drop.",
+  "note": "Installed from Rhythm starter version 18. Projects is one page: the board's search, filters, milestone view and Choose several, with Lead and Workers settings, and the Releases view.",
   "writes": [
     {
       "name": "setDispatch",
@@ -85,6 +112,16 @@
       "name": "grill",
       "kind": "team",
       "verb": "grill"
+    },
+    {
+      "name": "charter",
+      "kind": "team",
+      "verb": "charter"
+    },
+    {
+      "name": "package",
+      "kind": "team",
+      "verb": "package"
     }
   ]
 }

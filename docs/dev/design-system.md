@@ -148,6 +148,9 @@ exception, at full rounding.
 - The one exception: a dashboard's page in the reader, a panel or full screen. Its sealed frame is
   a tab stop into the author's document, and the frame shows no ring of its own; what shows inside
   is the author's to draw.
+- A heading is not a keyboard target, but a view may give it the focus when what it shows changes,
+  and a browser can ring it then after a touch. On the phone's sky that ring shows once a key has
+  been used there, and not before (`data-keys` on `.explorer`).
 
 ## Touch
 
@@ -157,11 +160,59 @@ exception, at full rounding.
 - Phones: the safe-area insets (`env(safe-area-inset-*)`) are kept clear, and nothing scrolls the
   page sideways at 320 px.
 
+## The phone's bar
+
+On a phone a slim bar sits under every dashboard, Memories and the sky, with the ones open to move
+between ([screens.md](screens.md#one-place-per-thing-on-a-phone)).
+
+- `--phone-bar` is the room it takes at the foot of the screen: 48 px and the bottom safe area on a
+  phone, 0 on a desktop and in the launcher. A view that reaches the foot of a phone's screen ends
+  above it: `max(var(--phone-bar), env(safe-area-inset-bottom, 0px))` under its last controls, never
+  the two added up. Nothing else measures the bar or repeats its height.
+- `--ui-surface` with a `--ui-line` above it. The one shown is in the middle in `--ui-mint`
+  (`--ui-text-title`, the display family); the ones beside it are `--ui-soft` (`--ui-text-small`).
+  A name is one line and ends in an ellipsis.
+- It unfolds in place into a list of 48 px rows over the page: no popup, nothing dimmed behind it.
+  The one shown has `--ui-mint-fill` behind it, as a chosen row has elsewhere.
+- A slide follows the finger and settles in 240 ms; with reduced motion nothing moves.
+- Horizontal swipes on a page stay the page's. Only one that starts on the bar is the bar's.
+
+## Memories on a phone
+
+On a phone (the app's one rule, `phoneRule` in `openPlaces.ts`) Memories shows the memories first. It
+is the desktop's view, one tree (`MemoryView.tsx`, `MemoryList.tsx`), with the phone's parts in
+`memoryPhone.ts` and the last blocks of `MemoryView.css`. What a desktop has in sight is folded behind
+one line, never left out.
+
+- **The list, top to bottom:** the title; one row with the search box and **Filter**; the sections, a
+  strip that scrolls across and stays at the top; then the memories. A row is the memory's words,
+  three lines at most, and one line with its day and its collection. Its whole width opens it.
+- **Three things unfold in place,** each from a button that says so (`aria-expanded`): **Filter** under
+  the search box (every filter, **Choose several** and the count), **+ Save a memory** at the bottom
+  (the whole form, with Save pages from your browser in it), and **More** on an open memory. None is a
+  popup and nothing is dimmed. Filter shows how many filters are in force, with the one tap that
+  clears them beside it. In it each pick's name is over its choice, so a choice is read whole.
+- **An open memory** is the way back, its words at reading size (`--ui-text-lead`), and two short lines
+  of facts whose states stay words (Draft, Held, a ticket's state). Edit, Add a note and More stand at
+  the bottom. More has everything else, and its steps open there. What to know before relying on the
+  words (held for review, replaced, flagged for a check) stays above them, outside More.
+- **The other sections** have the same title, search box and strip, with their own controls below.
+  Filter and the save line belong to the list alone. A search from another section goes to the list.
+- **The bottom line** ends above the app's bar, the phone's own bottom edge or its keyboard, whichever
+  takes most (`--phone-bar`, the safe area, `--memory-keyboard`), and the list scrolls clear of it.
+- **Folded is `hidden`,** so typed words and chosen filters stay through a fold, a turn of the phone, a
+  refresh and a visit to another open page. Escape folds what is unfolded first.
+- **Focus** goes into what unfolds and back to what opened it. The title takes focus only so that a
+  screen reader starts there (`tabindex="-1"`): it is no keyboard target, so it shows no ring.
+- A new filter goes into Filter, and a new control of an open memory under More.
+  `app/tests/memory-phone-controls.test.tsx` reaches every control by its name in the place it has and
+  counts them, so one left out or put elsewhere fails there.
+
 ## Motion
 
 - A change of colour, border or background takes 120 to 180 ms (`--ui-fast`, `--ui-calm`) with
-  `--ui-ease`. Larger motion that exists already (the sky, panels growing out of their tiles)
-  stays as it is.
+  `--ui-ease`. Larger motion that exists already (the sky, panels growing out of their tiles, and
+  in the launcher a page growing out of its card) stays as it is.
 - Everything honours `prefers-reduced-motion: reduce`: `App.css` turns animation and transitions
   off for the whole app when it is set, and the "Pause ambient motion" setting pauses the sky.
 
@@ -214,6 +265,41 @@ and a dashboard's card can use the same.
 - **Each time keeps its subject.** Observed (or started, for an activity), a source day, last
   synced and data read stay separate phrases; a state ("stale") sits beside a time, apart from it,
   never run into it. A recovery signal's state shows only when it is not available.
+
+## The sky on a phone
+
+On an upright phone (`(max-width: 760px) and (min-height: 501px)`) the stars have the screen. A
+wider screen, and a phone on its side, keep the dock, the panel and the zoom column as they were.
+`Explorer.tsx` decides (`usePhone`) and marks `.explorer` with `.phone`, which the styles follow
+instead of a query: in Rhythm OS the page ends where the keyboard begins, and a search being typed
+must not turn the layout over. `SkySheet.tsx` draws the two parts only a phone has.
+
+- **At rest** the search field and **View** are over the stars and one line, "Tap a star", is under
+  them, standing on the phone's bar (`--phone-bar`, above; 0 where there is none). Nothing else covers the sky.
+- **The line belongs to a sheet**, and the whole line is its handle: a tap raises it a step, a pull
+  takes it anywhere between one line (52 px) and 90 % of the screen. Raised with nothing chosen it
+  lists the places to start. What it holds says how far it opens by itself, and the height a person
+  gives it lasts until it holds something else.
+- **A chosen star** is its name, one sentence (what it is, how many connections, when it last
+  changed) and three buttons. **Open** opens its reader, its dashboard (one of the open places, over
+  the web app's bar) or its place at the source. **Connections** unfolds its links in the sheet,
+  **More** its other actions and its details. A star's dashboards, its pin and "Show on…" are under
+  More.
+- **View** unfolds in the sheet's place: Focus, Trace and Discover, then minus, plus, Fit and Names,
+  which do with one tap what a pinch, a double tap and a drag do. Folded below them are the filters
+  and Add a document. Memories and Back to Home are there too in the launcher's reader; the web
+  app's bar has both in its list. View again folds it.
+- **Trace, Discover and search** say everything in the sheet. Search lights its stars as it lists
+  them, and the keyboard's search key goes to the list.
+- **Empty sky folds the sheet to its line**, and lets go of the star. A trace or Discover stays as it
+  is under the line. Nothing on the sky leaves for Home, however far the sheet is pulled down:
+  leaving is the system's Back, Home in the bar's list or, in the launcher's reader, Back to Home
+  under View.
+- **The sky is laid out once,** for the room it has with the sheet on its line. The sheet opens over
+  it, and `Constellation.tsx` (`under`) pans the camera so the chosen star stays above the sheet, and
+  fits a star and its neighbours, a route or the matches into what is left.
+- **Focus** goes into what unfolds and back to the button that unfolded it. The sheet's own heading
+  takes it when a star is chosen. Nothing opens a window of its own.
 
 ## The dashboard frame
 
@@ -300,6 +386,29 @@ uses the same two bundled fonts (`ObservatoryBody`, DM Sans; `ObservatoryTitle`,
 same type steps in sp with 12 sp the least readable text, the same spacing steps in dp, 48 dp
 touch targets (Android's own least) and `ObservatoryEase`, which is `--ui-ease`. Installed apps
 keep their own artwork, and the Sky, Glass and Original icon styles stay as shipped.
+
+The bar under a page in the launcher (`ReaderBar.kt`) is the web app's bar on a phone (`PhoneBar.tsx`)
+drawn natively: the same height, names, order, list, words and numbers for letting go. Change both
+together. While the list has more rows below, its lowest row's height (48 dp) fades into
+`Ui.surface`, so that a name is always in it; not while keys are used, so the focus ring stays whole.
+
+While the list is unfolded, a keyboard and TalkBack stay in it and its toggle. The page behind is out of
+the focus order and of the accessibility tree (`ReaderWeb.behind`), and the bar's named actions are down
+to folding it. The focus goes to the row of the page shown, and back to the bar's middle name when Back,
+the toggle or a tap beside the list folds it.
+
+A page's last picture never passes for the page (`PagePicture`). What keeps the page is said at its foot,
+above the bar, since the page's own read time is at its top. A screen reader is told those words and
+nothing about the picture. The words are `NO_SIGNAL`, `NO_ANSWER` and `REOPENING` in `RestrictedWeb.kt`.
+A page that cannot open says what failed in one line and what to do in a second one (`PageFailure`).
+
+A page in the launcher grows out of what was tapped in 320 ms and shrinks back in 280 ms, with
+`ObservatoryEase` (`CardMotion.kt`, `HomeMotion.kt`). What has no place on Home fades in 180 ms. Until
+its page has drawn, the reader shows the grown card or the page's name on `Ui.night` (`PageCover.kt`),
+never a blank surface or words about the household. `keepsStill` is the one place that says whether
+there is motion at all. New ways into a page go through `openReader` with the tile that was tapped.
+What grows shows a press or a keyboard's focus with a still light (`StillLight`), not Android's ripple:
+that would be drawn on for most of a second behind the page.
 
 ## The palette check
 

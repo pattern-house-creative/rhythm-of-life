@@ -22,7 +22,7 @@ namespace Knowledge.Mcp;
 // its person reviewed (review and release_all, SB-P3-22), undo its way to a release, put a memory into a capsule slot
 // or take it out (capsule, SB-P3-22; 039 refuses an AI client's channel) and delete for good with the trash row's nonce
 // and a confirmation equal to the memory's id, which the app asks its person for. Its reads are the household view's
-// (the app token speaks for no person), or with app.viewers on, which this version refuses (D-046), a viewer session's,
+// (the app token speaks for no person), or with app.viewers on or required (docs/security.md, Signing in) a viewer session's,
 // bound to its person. An AI client's token never reaches any of it: the door sends a harness token to the MCP tools,
 // which have no op for a capsule slot, the review queue or a release (Perimeter, MemoryTools).
 //
@@ -33,7 +33,7 @@ namespace Knowledge.Mcp;
 // listing and every answer are exactly as they were. It is listed only while memory scopes are on as well (AppEndpoint),
 // since with them off every memory is the household's and a share is refused (scopes_off) before anything is read. The
 // household view (the app token, no person) reads no private memory and wrote no Family memory, so it shares nothing:
-// the app's channel that does is a viewer session bound to its person (app.viewers, which this version refuses, D-046).
+// the app's channel that does is a viewer session bound to its person (app.viewers on or required, off by default).
 //
 // A held memory is served whole to the app, its words with its hold, for a person to review before releasing it (D-160:
 // only the app and the terminal serve them). A list and the trash serve it without its words, as the store does, and
@@ -113,6 +113,10 @@ public static partial class AppMemories
     public const string ShareOp = "share", ShareAllOp = "share_all";
     public static readonly string[] ShareOps = [ShareOp, ShareAllOp];
     static readonly (string[] Required, string[] Optional) ShareShape = (["id"], ["scope", "expected"]), ShareAllShape = (["memories"], ["scope"]);
+    // Make private (migration 127): taken with the share ops and memory.scopes on in the settings (AppEndpoint's levels).
+    public const string MakePrivateOp = "make_private";
+    public const string PrivacyPreview = "project_privacy_preview", PrivacyConfirm = "project_privacy_confirm";
+    static readonly (string[] Required, string[] Optional) MakePrivateShape = (["id"], ["expected"]);
     public static readonly string[] Writes = ["capture", "append", "update", "status", "release", "release_all", "capsule", "forget", "restore", "undo", "delete",
         "dismiss", "undismiss", "link", "unlink", "still_true", "clear_flags", "keep_copy", "settle_contradiction", "resurface_dismiss",
         "undo_group", "forget_all", "restore_all", "delete_all", "project_create", "project_update", "project_delete", "review_insight", "resolve",
@@ -128,7 +132,7 @@ public static partial class AppMemories
         Reasons = [MemoryHolds.Instruction, MemoryHolds.Hidden, MemoryHolds.TooLong, MemoryHolds.Burst, MemoryHolds.HeldProject],
         Capsules = [CapsuleSlots.Core, CapsuleSlots.Project, None],
         Decisions = [MemoryContradictions.KeepBoth, MemoryContradictions.Replace],
-        Slots = [.. CapsuleSlots.CoreSlots, .. CapsuleSlots.ProjectSlots];
+        Slots = [.. CapsuleSlots.All(CapsuleSlots.Core), .. CapsuleSlots.All(CapsuleSlots.Project)];
 
     // Each op's arguments beside op: the required, then the optional.
     static readonly IReadOnlyDictionary<string, (string[] Required, string[] Optional)> Shapes = new Dictionary<string, (string[], string[])>
@@ -139,9 +143,9 @@ public static partial class AppMemories
         ["history"] = (["id"], ["before", "limit"]),
         ["projects"] = ([], ["scope", "archived"]),
         ["review"] = ([], ["scope", "reason", "cursor", "limit"]),
-        ["capture"] = (["content"], ["scope", "tags", "project", "kind", "importance", "volatility", "key", "workType"]),
+        ["capture"] = (["content"], ["scope", "tags", "project", "projectId", "kind", "importance", "volatility", "key", "workType"]),
         ["append"] = (["id", "text"], ["expected", "key"]),
-        ["update"] = (["id"], ["content", "tags", "kind", "importance", "volatility", "project", "clear", "expected", "key"]),
+        ["update"] = (["id"], ["content", "tags", "kind", "importance", "volatility", "project", "projectId", "clear", "expected", "key"]),
         ["status"] = (["id", "status"], ["expected", "key"]),
         ["release"] = (["id"], ["expected"]),
         ["release_all"] = (["memories"], []),
@@ -174,9 +178,10 @@ public static partial class AppMemories
         ["release_claim"] = (["id"], []),
         // A ticket's own view (AppMemoriesTickets.cs): the Projects card's controls on one ticket, only with memory.work on.
         ["ticket"] = (["id"], []),
-        ["ticket_status"] = (["id", "expected", "state"], ["summary"]),
+        // call: the public release call Done or Close takes on a code ticket of a project that makes them (migration 149).
+        ["ticket_status"] = (["id", "expected", "state"], ["summary", "call"]),
         ["ticket_delete"] = (["id", "expected"], []),
-        ["ticket_close"] = (["id", "expected", "summary"], []),
+        ["ticket_close"] = (["id", "expected", "summary"], ["call"]),
         ["ticket_note"] = (["id", "expected", "text"], []),
         ["ticket_grill"] = (["id", "request"], ["retry"]),
         ["undo_group"] = (["group"], []),
@@ -211,8 +216,9 @@ public static partial class AppMemories
     [GeneratedRegex("^[A-Za-z0-9_-]{1,200}$", RegexOptions.CultureInvariant)] private static partial Regex GroupPattern();
 
     // The listing, with memory.tools on. `share`: memory.share is on beside it and memory scopes are on, so the share op
-    // is listed (AppEndpoint); without it the listing is exactly as before.
-    public static object Listing(bool share = false)
+    // is listed (AppEndpoint), and with `levels` (memory.scopes on in the settings) make_private too; without them the
+    // listing is exactly as before.
+    public static object Listing(bool share = false, bool levels = false)
     {
         object Text(int min, int max) => new { type = "string", minLength = min, maxLength = max };
         object Id() => new { type = "string", format = "uuid" };
@@ -229,15 +235,18 @@ public static partial class AppMemories
                 + " op queues (scope): {held, duplicates, contradictions, stale, candidates, insights}, how many wait in each of a person's review queues, each the length of its own list. op insight_candidates (scope, state: waiting, the default, used or rejected, cursor, limit 1-50): {candidates, next, count}, the pairs of an older and a newer memory of one scope the nightly pass found worth a look, best first, with both previews, count the whole list's length. op insight_stream (view: proposed, the default, older, confirmed, snoozed, closed or all, scope, cursor, limit 1-50): {view, count, proposed, older, confirmed, snoozed, closed, candidates, day, insights, next}, the one insight stream, one view at a time, each view's length read with the page, day what today came to, each insight with mayReview. op insight_history (id, limit 1-100): {id, review, count, events}, an insight's feedback and reviews, newest first. op review_insight (id, action: confirm, dismiss or reopen, note): {op, id, review, view, reviewedAt, unchanged}, a person's review, reopen taking one back. op resolve (id, action, target, expected, targetExpected, note, insight, copies): a person's review queues through one door, an item leaving its queue once whatever the word: release (a held memory), keep_copy (a possible copy; copies, each memory it is close to at the revision read: refused, nothing changed, when one the review shows changed since or is not named), settle_keep_both or settle_replace (a possible contradiction: id stands, target the other memory), still_true (may be out of date), use_candidate or reject_candidate (a pair; note, insight), confirm_insight or dismiss_insight (an insight; note): {op, queue, action, id, unchanged, waiting, stillCounted, ...}."
                 + " op resolve_all (action: still_true, reject_candidate, confirm_insight or dismiss_insight; items: 1-50 of {id, expected}, expected the revision read of each memory for still_true and none for an insight or a pair): {op, action, results}, the same step for each, each through resolve's one door and answered on its own: a person's step."
                 + " op standing (scope, project, cursor, limit 1-50): {standing, next, count, firing, held, overLimit, maxInScope, maxFires, served}, the standing instructions this caller reads, oldest first, as list_standing lists them, each with whether it fires and why not, a held one without its words; served says whether any fires at all now. op stop_standing (id, expected): it stops firing and stays a memory, a write's answer; undo starts it again."
-                + " op ticket (id): {ticket}, a work item's controls as its card on Projects has them: status (the status menu: ok, or the reason it is refused, and what a change ends now), close (in Review), note (whom a note tells) and grill (in Backlog or Ready), each with the words it is refused in, and grillSetUp. op ticket_status (id, expected, state backlog, ready, active, review, done or cancelled, summary: one line for done and cancelled), ticket_delete (id, expected: cancelled and to the trash), ticket_close (id, expected, summary), ticket_note (id, expected, text: 1-1000 characters) and ticket_grill (id, request: a UUID made once per press, retry): the card's own writes, which end a lead's work, a claim and the checks on it where the card's do: {op, id, state, summary, revision, request}, summary Rhythm's words of what it did."
-                + (share ? " op share (id, scope, expected): scope shared, the default, shares one of its owner's private memories into Family; scope private takes a Family memory back to its author's private scope, its author's or a Family admin's step. A write's answer with projectLeft, or unchanged where it is already. op share_all (memories: 1-50 of {id, expected}, scope): {op, results}, each answered on its own." : ""),
+                + " op ticket (id): {ticket}, a work item's controls as its card on Projects has them: status (the status menu: ok, or the reason it is refused, and what a change ends now), close (in Review), note (whom a note tells) and grill (in Backlog or Ready), each with the words it is refused in, and grillSetUp. op ticket_status (id, expected, state backlog, ready, active, review, done or cancelled, summary: one line for done and cancelled, call: ready, private or pending, the public release call Done takes where status.releaseCall asks it), ticket_delete (id, expected: cancelled and to the trash), ticket_close (id, expected, summary, call: where close.releaseCall asks it), ticket_note (id, expected, text: 1-1000 characters) and ticket_grill (id, request: a UUID made once per press, retry): the card's own writes, which end a lead's work, a claim and the checks on it where the card's do: {op, id, state, summary, revision, request}, summary Rhythm's words of what it did."
+                + (share ? " op share (id, scope, expected): scope shared, the default, shares one of its owner's private memories into Family; scope private takes a Family memory back to its author's private scope, its author's or a Family admin's step. A write's answer with projectLeft, or unchanged where it is already. op share_all (memories: 1-50 of {id, expected}, scope): {op, results}, each answered on its own." : "")
+                + (share && levels ? " op make_private (id, expected): Make private: a Family memory a person wrote goes back to its author's private scope, as share's scope private; one nobody wrote becomes the caller's own (madeMine), and the other members are told for 14 days. A write's answer with projectLeft and madeMine." : ""),
             inputSchema = new
             {
                 type = "object", additionalProperties = false, required = new[] { "op" },
                 properties = new
                 {
-                    op = new { type = "string", @enum = share ? [.. Ops, .. ShareOps] : Ops },
-                    id = Id(), nonce = Id(), confirm = Id(),
+                    op = new { type = "string", @enum = share ? levels ? [.. Ops, .. ShareOps, MakePrivateOp, PrivacyPreview, PrivacyConfirm] : [.. Ops, .. ShareOps] : Ops },
+                    id = Id(), nonce = Id(), confirm = Id(), projectId = Id(),
+                    basis = new { type = "string", pattern = "^[0-9a-f]{64}$" },
+                    selected = new { type = "array", uniqueItems = true, items = Id() },
                     version = Revision(), before = Revision(), expected = Revision(), to = Revision(),
                     // A list and the trash take at most 50, history at most 100 (Fits): the listing gives the bound every op
                     // keeps to, so a call within it is never refused for its limit.
@@ -290,6 +299,7 @@ public static partial class AppMemories
                     action = new { type = "string", @enum = (string[])[.. MemoryLoops.Actions, .. DueDates.Actions, .. MemoryResolve.ReviewActions, .. ReviewWords] },
                     result = new { type = "string", @enum = MemoryDecisions.Results },
                     until = new { type = "string", minLength = 1, maxLength = 40 },
+                    call = new { type = "string", @enum = Connectors.AgentTeam.ReleaseCalls },
                     group = new { type = "string", pattern = "^[A-Za-z0-9_-]{1,200}$" },
                     name = Text(1, MemoryProjectInput.MaxName),
                     slug = new { type = "string", pattern = "^[a-z0-9][a-z0-9-]{0,63}$" },
@@ -319,8 +329,9 @@ public static partial class AppMemories
     }
 
     // One op with exactly its arguments, each of its type and range; nothing else beside them, no member twice. An update
-    // names at least one thing to change. `share`: memory.share is on beside memory.tools, so the share op is taken too.
-    public static bool Allowed(JsonElement args, bool share = false)
+    // names at least one thing to change. `share`: memory.share is on beside memory.tools, so the share op is taken too,
+    // and with `levels` (memory.scopes on in the settings) make_private.
+    public static bool Allowed(JsonElement args, bool share = false, bool levels = false)
     {
         if (args.ValueKind != JsonValueKind.Object) return false;
         var names = args.EnumerateObject().Select(x => x.Name).ToArray();
@@ -329,6 +340,9 @@ public static partial class AppMemories
         (string[] Required, string[] Optional) shape;
         if (share && op == ShareOp) shape = ShareShape;
         else if (share && op == ShareAllOp) shape = ShareAllShape;
+        else if (share && levels && op == MakePrivateOp) shape = MakePrivateShape;
+        else if (share && levels && op == PrivacyPreview) shape = (["id", "scope"], []);
+        else if (share && levels && op == PrivacyConfirm) shape = (["id", "scope", "basis", "selected"], []);
         else if (!Shapes.TryGetValue(op, out shape)) return false;
         if (shape.Required.Any(r => !args.TryGetProperty(r, out _))) return false;
         foreach (var member in args.EnumerateObject())
@@ -366,7 +380,10 @@ public static partial class AppMemories
         bool Words(int max, Func<JsonElement, bool> each) => v.ValueKind == JsonValueKind.Array && v.GetArrayLength() <= max && v.EnumerateArray().All(each);
         return name switch
         {
-            "id" or "nonce" or "confirm" => Uuid(),
+            "basis" => Text(64) && v.GetString()!.Length == 64 && v.GetString()!.All(char.IsAsciiHexDigitLower),
+            "selected" => v.ValueKind == JsonValueKind.Array && v.EnumerateArray().All(IsUuid)
+                && v.EnumerateArray().Select(i => i.GetGuid()).Distinct().Count() == v.GetArrayLength(),
+            "id" or "nonce" or "confirm" or "projectId" => Uuid(),
             "version" or "before" or "expected" or "to" or "targetExpected" => Number(1, int.MaxValue),
             "limit" => Number(1, op is "history" or "insight_history" ? MemoryStore.HistoryMax : op == "review" ? MemoryStore.ReviewMax
                 : op == "dismissals" ? MapDismissals.Max : MemoryStore.TrashMax),
@@ -430,6 +447,7 @@ public static partial class AppMemories
             "source" => Word(CalibrationSources),
             "result" => Word([.. MemoryDecisions.Results]),
             "until" => Text(40),
+            "call" => Word(Connectors.AgentTeam.ReleaseCalls),
             // Words a list looks for: at most QueryMax characters as sent, as the listing's maxLength and every other text here count
             // them, and something besides spaces (the store trims them before it looks).
             "query" => Text(MemoryStore.QueryMax) && !string.IsNullOrWhiteSpace(v.GetString()),
@@ -487,12 +505,13 @@ public static partial class AppMemories
         async Task<MemoryWrite> Capture()
         {
             var draft = new MemoryDraft(Text("content")!, Many("tags"), Text("scope"), Text("kind"),
-                Number("importance"), Text("volatility"), Text("project"));
+                Number("importance"), Text("volatility"), Text("project"), ProjectId: Uuid("projectId"));
             if (Work("workType") is not { } type) return await store.Create(principal, draft, Way(true), ct);
             var projects = await store.Projects(principal, new(Text("scope"), false), ct);
-            if (!projects.Any(p => p.Slug == draft.Project && p.Scope == draft.Scope))
+            var project = projects.FirstOrDefault(p => p.Slug == draft.Project && p.Scope == draft.Scope);
+            if (project is null || draft.ProjectId is { } chosen && chosen != project.Id)
                 throw new ArgumentException("Choose a current project in this scope.");
-            return (await store.CreateWork(principal, draft, type, "backlog", null, null, Way(true), ct)).Write;
+            return (await store.CreateWork(principal, draft with { ProjectId = project.Id }, type, "backlog", null, null, Way(true), ct)).Write;
         }
         var id = Uuid("id") ?? Guid.Empty;
         (Guid Id, int Revision)[] Revisions() => [.. args.GetProperty("memories").EnumerateArray()
@@ -512,7 +531,7 @@ public static partial class AppMemories
                 "capture" => Written(op, await Capture()),
                 "append" => Written(op, await store.Append(principal, id, Text("text")!, Number("expected"), Way(true), ct)),
                 "update" => Written(op, await store.Update(principal, id, new MemoryChange(Text("content"), Many("tags"), Text("kind"), Number("importance"),
-                    Text("volatility"), Text("project"), Many("clear") is { } clear ? new HashSet<string>(clear, StringComparer.Ordinal) : null),
+                    Text("volatility"), Text("project"), Many("clear") is { } clear ? new HashSet<string>(clear, StringComparer.Ordinal) : null, Uuid("projectId")),
                     Number("expected"), Way(true), ct)),
                 "status" => Written(op, await store.SetStatus(principal, id, Text("status")!, Number("expected"), Way(true), ct)),
                 "release" => Written(op, await store.Release(principal, id, Number("expected"), Way(), ct)),
@@ -520,7 +539,10 @@ public static partial class AppMemories
                 "capsule" => Slotted(Slot(Text("capsule")), Text("slot"),
                     await store.SetCapsule(principal, id, Slot(Text("capsule")), Text("slot"), Number("expected"), Way(), ct)),
                 "undo" => Written(op, await store.Undo(principal, id, Number("to"), Number("expected"), Way(), ct)),
+                PrivacyPreview or PrivacyConfirm => await CollectionPrivacy(services, store, principal, id, Text("scope")!, Text("basis"),
+                    Many("selected")?.Select(Guid.Parse).ToArray(), Way(), ct),
                 ShareOp => await Share(services, store, principal, id, Text("scope"), Number("expected"), Way(), ct),
+                MakePrivateOp => await MadePrivate(services, store, principal, id, Number("expected"), Way(), ct),
                 "dismissals" => Dismissals(await MapReady(() => MapDismissals.List(Host(services), store, principal, Number("limit") ?? MapDismissals.Default, ct))),
                 "dismiss" => Dismissed(await MapReady(() => MapDismissals.Dismiss(Host(services), store, principal, Text("link")!, Way(), ct))),
                 "undismiss" => Undismissed(await MapReady(() => MapDismissals.Restore(Host(services), store, principal, Text("dismissal")!, Way(), ct))),
@@ -734,6 +756,21 @@ public static partial class AppMemories
         };
     }
 
+    internal static async Task<JsonObject> CollectionPrivacy(IServiceProvider services, MemoryStore store, Guid principal, Guid id,
+        string scope, string? basis, Guid[]? selected, MemoryCall call, CancellationToken ct)
+    {
+        if (!MemoryTools.ShareOn(services) || !MemoryTools.LevelsOn(services))
+            throw new MemoryRefused("off", "Collection privacy requires sharing and personal workspaces.");
+        var answer = await store.CollectionPrivacy(principal, id, scope, basis, selected, call, ct);
+        answer["op"] = basis is null ? PrivacyPreview : PrivacyConfirm;
+        if (basis is not null)
+        {
+            try { await new RefreshRequests(services.GetRequiredService<Database>().Source).QueueBounded(ct); }
+            catch (Exception e) when (e is not OperationCanceledException) { services.GetService<RequestLog>()?.Failed(call.Channel, Name, 503, "rebuild", e); }
+        }
+        return answer;
+    }
+
     // A share or a take-back (SB-P3-10, MemoryStore.Share) as the app: the store decides who may and where it lands. A
     // write's answer with projectLeft (it had a project that did not come with it). After a move the map is asked for a
     // rebuild within the share tool's bound (RefreshRequests.QueueBounded, at most one every three minutes), which lists
@@ -749,6 +786,23 @@ public static partial class AppMemories
             catch (Exception e) when (e is not OperationCanceledException) { services.GetService<RequestLog>()?.Failed("app", Name, 503, "rebuild", e); }
         var answer = Written(ShareOp, moved);
         answer["projectLeft"] = moved.ProjectLeft;
+        return answer;
+    }
+
+    // Make private (MemoryStore.MakePrivate, migration 127) as the app: a person's own step, Share's take-back for a
+    // memory a person wrote and Make it mine for one nobody wrote. Taken only with memory.share and memory.scopes on.
+    static async Task<JsonObject> MadePrivate(IServiceProvider services, MemoryStore store, Guid principal, Guid id, int? expected, MemoryCall call,
+        CancellationToken ct)
+    {
+        if (!MemoryTools.ShareOn(services) || !MemoryTools.LevelsOn(services))
+            throw new ArgumentException("Make private is off in this install (memory.share and memory.scopes)");
+        var moved = await store.MakePrivate(principal, id, expected, call, ct);
+        if (!moved.Unchanged)
+            try { await new RefreshRequests(services.GetRequiredService<Database>().Source).QueueBounded(ct); }
+            catch (Exception e) when (e is not OperationCanceledException) { services.GetService<RequestLog>()?.Failed("app", Name, 503, "rebuild", e); }
+        var answer = Written(MakePrivateOp, moved);
+        answer["projectLeft"] = moved.ProjectLeft;
+        answer["madeMine"] = moved.MadeMine;
         return answer;
     }
 

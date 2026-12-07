@@ -52,6 +52,12 @@ public sealed class ClaimCallTests
             // Refused: Rhythm's answer says so (Codex keeps {error} for a failed call).
             var refused = FakeT3.RhythmCall(t3, "thread-demo-w", "claim_work", Input(Ticket, Claim), new JsonObject { ["ok"] = false, ["error"] = "claimed", ["message"] = "DEMO held." }, codex);
             Assert.Empty(T3Runtime.Proofs(Text(refused), Wanted));
+            foreach (var status in new[] { "confirm_work", "awaiting_source" })
+            {
+                var pending = FakeT3.RhythmCall(t3, "thread-demo-w", "report_work", Input(Ticket, Claim),
+                    new JsonObject { ["ok"] = true, ["status"] = status }, codex);
+                Assert.Empty(T3Runtime.Proofs(Text(pending), Wanted));
+            }
             Assert.Empty(T3Runtime.Proofs(Text(FakeT3.RhythmCall(t3, "thread-demo-w", "claim_work", Input(Other), FakeT3.ClaimAnswer(Other, Claim, Label, 5), codex)), Wanted));
             Assert.Empty(T3Runtime.Proofs(Text(FakeT3.RhythmCall(t3, "thread-demo-w", "claim_work", Input(Ticket), FakeT3.ClaimAnswer(Ticket, Other, Label, 5), codex)), Wanted));
             // Another tool that names the claim is no proof.
@@ -631,6 +637,10 @@ public sealed partial class DispatchTests
         var t3 = new FakeT3();
         var s = await Start(t3);
         var (c, board) = await Pooled(s, t3);
+        await Work(s, "prepare the project", state: "backlog");
+        // The lead can receive a notice while the worker's ordinary account is out of usage.
+        Assert.Equal(0, (await Command("""{"source":"account:acct-b","mode":"fixed","model":"model-two"}""",
+            "routing", Demo, "lead", "set")).Code);
         var (item, _, lead, worker, _) = await Claimed(s, t3, board, "test the pond app on a phone", "t3/demo-phone", "t3/demo-pond");
         Assert.Contains(worker, await LaneThreads(item));
         var w = t3.Threads[worker];
@@ -782,9 +792,10 @@ public sealed partial class DispatchTests
     }
 
     // The done-when, fourth case: while the only possible reporter is a stopped worker whose claim is live and who waits for
-    // a move, its lead is not nudged (missing_outcome) and, with the lead's thread settled so the gap would go to the
+    // a move, its lead is not nudged (missing_outcome) and, with the lead's thread archived so the gap would go to the
     // orchestrator, nothing is escalated (lead_escalation); once that claim has ended each is made once, and the advice names
-    // a take-over only for then.
+    // a take-over only for then. Its thread settled is no reason to escalate: the lead holds the ticket and a message still
+    // reaches a settled thread (worker continuation; this case used a settled thread as the unreachable one before).
     [PostgresFact] public async Task No_nudge_or_escalation_while_a_stopped_workers_claim_holds()
     {
         await Clean();
@@ -805,8 +816,8 @@ public sealed partial class DispatchTests
         }
         await Quiet(s, t3, lead);
         Assert.Equal((0L, 0L), await Gaps());
-        // The lead's thread is settled: the lead can't be nudged, so the gap would go to the orchestrator. Held too.
-        t3.Threads[lead].Settled = true;
+        // The lead's thread is archived: the lead can't be nudged, so the gap would go to the orchestrator. Held too.
+        t3.Threads[lead].Archived = true;
         await Quiet(s, t3, lead);
         Assert.Equal((0L, 0L), await Gaps());
         // The same with the claim's thread not found (a worker of its lane that stopped after the claim waits instead).
@@ -816,11 +827,18 @@ public sealed partial class DispatchTests
         // The worker's claim ends while it still waits, the lead's thread back: now the lead may take the ticket over, and is
         // nudged once.
         await MemoryRows.Run(fixture.Source, "UPDATE memory_work_claims SET claimed_at=now()-interval '3 hours',renewed_at=now()-interval '3 hours',expires_at=now()-interval '1 minute' WHERE memory_id=@i", ("i", item));
-        t3.Threads[lead].Settled = false;
+        t3.Threads[lead].Archived = false;
         await Quiet(s, t3, lead);
         Assert.Equal((1L, 0L), await Gaps());
-        // Its thread settled again: the gap goes to the orchestrator, once.
+        // Its thread settled, as T3 may settle it when a run ends: it holds the ticket and is reached as before, so the nudge
+        // waits for its next run, as any lead's does, and nothing is escalated.
         t3.Threads[lead].Settled = true;
+        await Quiet(s, t3, lead);
+        Assert.Equal((1L, 0L), await Gaps());
+        Assert.Equal((1L, 0L), await Gaps());
+        // Its thread archived again: the gap goes to the orchestrator, once.
+        t3.Threads[lead].Settled = false;
+        t3.Threads[lead].Archived = true;
         await Quiet(s, t3, lead);
         Assert.Equal((1L, 1L), await Gaps());
         Assert.Equal((1L, 1L), await Gaps());

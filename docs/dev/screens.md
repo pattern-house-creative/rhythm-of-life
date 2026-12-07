@@ -201,7 +201,10 @@ browser sends `activeAgo` in place of `activeAt`), at
 most 4000 characters as the database stores it (its text form spaces the JSON out a little, so keep well below), titles
 cut to 200 characters:
 - `view`: `home`, `star`, `dashboard`, `search`, `full_screen` (section 8) or `other`.
-- `star` / `dashboard`: `{id, title}` of what is open.
+- `star` / `dashboard`: `{id, title}` of what is open. At Dashboards with dashboards open, `view` is `dashboard` and
+  `dashboard` the one in the pane last used ("Dashboards side by side", below). A phone says the one open place in sight
+  and nothing of the others ("One place per thing on a phone", below): a dashboard as above, the sky as the explorer
+  (its star or its search), Memories as `other`.
 - `query`: the active search.
 - `layout`: `corners`, `hero` or `band`; `tiles`: the place of each tile (`{main: "recovery", recovery: "main", ...}`);
   `narrow`: true when the screen is too narrow to show layouts.
@@ -234,7 +237,8 @@ screen with the default settings.
 - **Applying.** A runner applies each command through App's own functions (`selectNode`, `openDashboard`, `close`,
   `setLayout`, the corner-card setter, and new ones for tiles and search), reached through refs so it always calls the
   current version. The explorer gets a request prop (with a nonce) so a command can open a star, a dashboard or a search
-  while it is already open; opening a star clears any search so the star panel shows. A star or dashboard missing from
+  while it is already open; opening a star clears any search so the star panel shows. A search asked for without words
+  (the app's own, never a command's) puts the focus in the search field, ready to type. A star or dashboard missing from
   the screen's map (the bounded overview read every 15 minutes, plus what it has reached since; the engine checks its
   whole map) is fetched before the screen reports `failed`: a star comes with its neighbours, a dashboard by reading the
   dashboards again. What a command opened stays on the map until Home, and a refresh fetches it again; Undo fetches what
@@ -289,8 +293,9 @@ screen with the default settings.
   project draws its members' lines. Trace and Discover keep every folder and project line and their earlier look, and
   Discover draws every suggestion whatever the switch says. A star's panel lists every link, and the layout reads every
   link, so turning the switch, choosing a star or hovering over one moves no star.
-- **Show on…** In a star's panel (`item-actions`), a "Show on…" button lists the other open screens inline, in the panel
-  (no popup). Choosing one sends `open_star` (`open_dashboard` for a dashboard star) and says inline "Shown on Kitchen
+- **Show on…** In a star's panel (`item-actions`; behind More in an upright phone's sheet,
+  [design-system.md](design-system.md#the-sky-on-a-phone)), a "Show on…" button lists the other open screens inline, in
+  the panel (no popup). Choosing one sends `open_star` (`open_dashboard` for a dashboard star) and says inline "Shown on Kitchen
   iPad", "Sent to Kitchen iPad, not confirmed yet" or why it failed: the facade maps the engine's known refusals (a
   closed screen, a full queue, a star off the map, an unknown dashboard or sender) to the app's words, and anything else
   to the general reason. With no other screen open it says so.
@@ -344,7 +349,9 @@ above stays as it is, except where this section says otherwise.
   enabled edits with a mint dot and an accessible label. The anchored menu scrolls for long permission lists.
   An attempted write while edits are off opens the settings. Desktop full screen keeps its viewing-only controls.
   The Android dashboard reader places the gear beside freshness and uses the launcher's Back and Home.
-- **Full screen** sits over whatever is open. Exiting (its button, Escape, Back; for the Home dashboard's, not Back)
+- **Full screen** sits over whatever is open (on a dashboard open in a pane of Dashboards, the whole view of open
+  dashboards fills the screen itself: "Dashboards side by side"; on a phone it is always one of the open dashboards
+  filling the screen, the Home dashboard's too, with the bar under it: "One place per thing on a phone"). Exiting (its button, Escape, Back; for the Home dashboard's, not Back)
   returns to what is under it: the Home dashboard when it replaced that, else the view or the sky beneath. Undo brings
   back both. `open_star`, `open_dashboard`, `search` and `home` replace
   it; `layout`, `move_tile` and a `corner_card` that changed the card end it so the change shows; `set_home` leaves a
@@ -366,7 +373,8 @@ above stays as it is, except where this section says otherwise.
   change alone leaves it as it is.
 - **History.** The app keeps a history entry for an open view and one for a full screen over the sky or a view, so Back
   steps back through them as above instead of leaving the app, and what closes otherwise takes its own entry off again.
-  The Home dashboard's full screen is Home itself and keeps none: there, as on the sky, Back leaves the app.
+  The Home dashboard's full screen is Home itself and keeps none: there, as on the sky, Back leaves the app. A phone's
+  open places share one entry over Home, however many are open and however often a person moves between them.
 - **Distinct default names.** A default name names the browser too ("Windows PC · Chrome", "iPhone · Safari"; the
   device alone when the browser can't be told). When a screen first registers (an id the engine has no row for) with a
   name another screen seen in the last 30 days already has, compared trimmed and in any case, the engine adds the lowest
@@ -926,15 +934,215 @@ Twelve parts stay well inside the 4,000 characters `showing` may take.
   part's own states stay in its
   cell. A corner card stays the page's card alone.
 - **The page part's frame stays exactly as strict.** It keeps the same two sealed frames, the same policies and the
-  same bridge: data in; `ready`, `idle`, `error`, `openStar`, `openLink` (a session link the page's sessions feed gave;
-  [agent-sessions.md](agent-sessions.md)) and declared writes out. `openStar` leads to a star on this screen's map;
+  same bridge: data in, the device's tilt for a page that asks, what the page kept on this device and, in the launcher's
+  reader, where it was left (Kept and Place, below); `ready`, `idle`, `error`, `openStar`,
+  `openLink` (a session link the page's sessions feed gave; [agent-sessions.md](agent-sessions.md)), the tilt ask, its
+  switch and, for a page that asked, whether it keeps its focus (Tilt, below), a small value to keep (Kept, below), where
+  the person is in it (Place, below), and declared writes out. A frame the app
+  makes only for a snapshot is also asked for one and answers with its image (10.13); no other frame is ever asked.
+  `openStar` leads to a star on this screen's map;
   when it names a saved dashboard's star it opens that dashboard full screen, whether or not that star is on the map
-  (`markLeadsTo`), so one page can point at another, as Agent Team's Approve points at the Projects board. No message reaches layouts, parts
+  (`markLeadsTo`), so one page can point at another, as Agent Team's Approve points at the Projects board, at the ticket
+  it names (Focus, below); a star named with the dashboard that shows it (`beside`, Focus, below) opens that dashboard
+  at the star the same way. In the launcher's reader a dashboard opens in its own card and a star in the sky's ("The
+  launcher's reader", below). No message reaches layouts, parts
   or screens, so a page can never move a part, change a focus or control a screen. Everything that arranges parts is
   the app's own and drawn outside the frame. Arranging listens only to pointer events (with pointer capture) and key
   events that start on the app's own grips and corners; the grid registers no `dragstart`, `dragover` or `drop`
   handlers, so a drag that a page starts in its frame can never move a part. A card part is a corner card's frame
   (mode `card`, writes refused).
+- **What counts as a page failing.** The bridge sends `error` (its message cut to 300 characters) for each uncaught
+  error and each unhandled rejection in the page (`app/src/dashboardFrame.ts`), and for a delivery whose `onData`
+  throws or rejects. Before the page has drawn, that is "The page stopped: ..." and a new version falls back to the one
+  before it, once; after, the page stays and the app notes "The last refresh stopped: ..." (`PageFrame.tsx`). One
+  window error event is not a failure and is never sent, for every page (a person's own, a card, a guest's): the
+  browser's own ResizeObserver loop notice, an error event with no error object whose message is "ResizeObserver loop
+  completed with undelivered notifications." (or, from older browsers, "ResizeObserver loop limit exceeded"). It only
+  says that some size changes, made by an observer's callback, wait for the next frame. A page that throws an error
+  with those words, or any other, still shows. A page avoids the notice by doing an observer's work in the next
+  animation frame, one pending at a time, as Agent Team's Tower and Planets do.
+- **Tilt.** A page's frame has every device permission off (`allow=""`, no `allow-same-origin`) and keeps it, so a page
+  never reads the phone's motion; the app reads it, outside the frame, and hands over one small value (`app/src/tilt.ts`,
+  `PageFrame.tsx`). The page asks with `rhythm.onTilt(fn)` (the bridge sends `{type: "tilt", ask: true}`, once, as soon
+  as it has its channel). The app answers a page that asked, and only one, where its host is an open dashboard (the
+  explorer's reader, a panel, full screen, the launcher's dashboard reader; never a corner or launcher card, which has
+  no page frame of this kind, nor a draft in Studio): `fn({available, on})` once, and again when either changes:
+  `available`, whether the app reads tilt on this device, and `on`, the person's switch for this dashboard. While it is
+  read it sends `fn({available: true, on: true, x, y})`: gravity in the screen's plane, against the screen as it is
+  drawn now (so auto-rotate on or off both work), in g from -1 to 1, x to the right and y down the screen; lying flat
+  reads about {0, 0}, held upright about {0, 1}. It comes from `devicemotion`'s `accelerationIncludingGravity`, which
+  comes sixty times a second, turned by `screen.orientation.angle` (or `deviceorientation`'s angles on a device whose
+  motion events carry none), from the moment reading starts; and at once the app tries a sensor read ten times a second
+  against the screen (`GravitySensor`, else `Accelerometer`, `{frequency: 10, referenceFrame: "screen"}`, each given a
+  second, counted only while the app's document holds the focus): once one reads with the focus there, it is used and
+  the motion events stop (they come back if it fails after). Measured as a
+  phone ([agent-team.md](agent-team.md), the Tower's tilt), the sensor costs next to nothing at rest, where motion
+  events cost 5 to 25 ms of main-thread work a second. Android's WebView in the launcher offers a `GravitySensor` that,
+  on the emulator (WebView 113), neither reads nor fails, so there the motion events carry it (WebView 161 on the same
+  emulator image reads it, as Chrome 161 does). **Focus:** a browser
+  reads the phone for a document only while it holds the focus, or one of its origin does (Generic Sensor API,
+  "focused area"; current Chromium suspends every sensor session of the document otherwise, in the browser process
+  (`FrameSensorProviderProxy`), the ones behind `devicemotion` too). A tap in the page (a robot, one of its tabs) moves
+  the focus into its frame, which has no origin of its own, and another app or the notification shade can take it too:
+  the sensor then falls silent with no error, and motion events keep coming with the reading held when it stopped (an
+  older Chromium, as the emulator's Chrome 113, kept them reading). So for a page that asked, its bridge says, once
+  each tap or focus change in the page settles (the frame's `focus`, `focusin`, `focusout` or a click, then a task
+  later), whether the page keeps its focus: `{type: "tilt", typing}`, true while a text area, a `select`, an editable
+  element or any `input` but a button, checkbox, radio or image holds it, and whenever the page's last input was not a
+  pointer's press (`pointerdown`): the keyboard (a Tab into the page), or a click with no press before it, as a screen
+  reader's may be, so a keyboard or a screen reader stays in the page and the robots rest level meanwhile. While tilt
+  is read and the page doesn't keep it (a tap on a robot, a tab, a button), the app's document takes the focus back
+  (`takeFocusBack`: the frame's `blur()`, else
+  `window.focus()`, only from that frame and only while the app's window has the focus), a few tens of milliseconds
+  after the tap, and the browser reads again; a field the person types in keeps the focus, its caret and its keyboard.
+  Tilt turning on with the focus left in the page (a tap on its own switch, or coming back to the app, below) takes it
+  back the same way. **Asking again** (`wakeSensors`): current Chromium (Chrome and Android's WebView) decides whether
+  to read for the app's document again only when the window gains or loses the focus, when the tab is shown or hidden,
+  and when an element of the document holding the focus gains or loses it (`FrameSensorProviderProxy`:
+  `OnWebContentsFocused` and `OnWebContentsLostFocus`, `OnVisibilityChanged`, and `OnFocusChangedInPage`, which
+  `WebContentsImpl` sends only for an element change in the focused frame; `SetFocusedFrame` tells no one). The frame's
+  `blur()` moves the focused frame back to the app's document and changes no element of it, so nothing decides again
+  and every sensor of the app stays suspended, silently. So each time the app takes the focus back, and a task after
+  the app's window gets its focus back with no element of the app's focused (however it came there: a tap on a bare part
+  of the app after typing in the page, say), a hidden element of the app's takes the focus (`focus({preventScroll:
+  true})`) and gives it up at once, and is removed: a `span`, `tabindex="-1"`, `aria-hidden`, fixed, 1 px and
+  transparent, beside the frame (so a pane that notes a focus within it sees its own). The focus ends on the body as
+  before, nothing is drawn, and an element of the app's that holds the focus is never touched; Chromium then decides
+  again and reads. **Coming back to the app:** leaving it with the focus in the page's frame (a tap just before, such
+  as Open in T3, before the tap settles), on return Chrome shows the page and a moment later puts the focus back into
+  the frame (the frame's window gets `focus`, the app's window none, `document.activeElement` the frame), and Android's
+  WebView fires no focus or blur event at all, leaving and coming back, and keeps the focus where it was
+  (`document.hasFocus()` true throughout). In both every sensor of the app stays silent, devicemotion included. Reading
+  starts afresh when the page is shown and takes the focus back at once where the window has it (WebView); in Chrome
+  the frame's `focus` makes its bridge say whether the page keeps it, and the app takes it back then. Shown on an
+  Android 14 emulator with Chromium 161 (Chrome and System WebView snapshot builds, the emulator's own sensors): with
+  the focus in the app's document, leaving and coming back reads again at once; with it in the frame, nothing reads
+  after the return, nor after the frame's `blur()`, until the hidden element takes and gives up the focus, and then
+  every sensor reads within half a second (on 161 a plain tap in the page, then `blur()`, was the same). A page that
+  doesn't ask for tilt (Projects, with its notes) is never touched, nor is a guest's. While the focus is away (in a
+  frame, `document.activeElement` an iframe, or out of the window since its `blur` until `document.hasFocus()` again;
+  a document that has had no focus since reading started, as the launcher's web view before it is touched, is not
+  counted away), nothing heard is taken, and three tenths of a second away the page hears once that the app can't
+  read the phone now (below), so the Tower's robots rest level while the person types; with the focus back, readings
+  are taken again and the next one is sent whatever it is. The moment the window blurs, the motion events come back
+  too, and they stop again once the sensor reads with the focus back in the app's document; a sensor that never read
+  gets its second again when the focus comes back. **No reading:** while the motion events carry it, nothing heard for
+  a second and a half (no motion event and no sensor reading) means the same, the app can't read the phone now: it
+  sends `fn({available: true, on: true})`, with no x or y, once, and a page takes that as level (the Tower's robots walk
+  back), never as the last reading; the next reading is sent whatever it is. A sensor that reads with the focus here
+  and then hears nothing is a phone held still, not a loss. Motion events are
+  smoothed; a sensor's reading, which comes only when it changes, is taken as it is. Each is sent to two places, only
+  when it moved by 0.02 or more, at most ten times a second, the last move sent when that tenth of a second ends. A
+  reading held back (no channel yet, or the privacy curtain up, as when the app comes back from the background until
+  its first read answers) is offered again a tenth of a second later until it is delivered, so the page gets the tilt
+  of now once the curtain lifts, even from a still phone's sensor, which sends nothing more. It is
+  read only while all of these hold: the page asked; the device is an Android one (a browser that names its
+  platform, through `navigator.userAgentData`, is taken at its word, any other by "Android" in its user
+  agent; an iPhone, an iPad or a computer is never read and never asked for motion); the switch is on; less motion is
+  not asked for (`prefers-reduced-motion`); and the frame is shown and on screen (its document visible, the frame in
+  sight by an `IntersectionObserver`, not hidden by the app, and not under the app's privacy curtain). The moment one
+  stops holding, the listener is removed and nothing more is sent; once all hold again (back from another app or tab,
+  scrolled back), reading starts afresh and its first reading is sent whatever it is. The page's switch is `rhythm.setTilt(on)` (`{type:
+  "tilt", on}`, sent only by a page that asked): the app keeps it in this browser's local storage for this dashboard
+  (`rhythm-of-life.tilt.<dashboard id>`, `off` only, on by default; the launcher's web view keeps its own; without
+  storage it lasts the visit), stops or starts reading, and tells the page. Tilt sends nothing to the engine and is
+  never a write. Agents · Tower is the one page that asks today ([agent-team.md](agent-team.md)). The launcher's web
+  view denies permission requests (`RestrictedWeb.kt`, `onPermissionRequest`), and device motion is not one, so the
+  reader passes tilt with no launcher change (checked on the emulator with the launcher's fixture build: motion events
+  reach the app's document in the reader sixty times a second, and the Tower's robots slide and walk back).
+- **Kept.** A page's frame has no origin, so `localStorage` throws in it. A page that should open as the person left it
+  hands the app one small plain value to keep: `rhythm.keep(value)` (the bridge sends `{type: "keep", value}`, the value
+  as JSON text). The app keeps it outside the frame, in this browser's local storage for this dashboard
+  (`rhythm-of-life.kept.<dashboard id>`, `app/src/kept.ts`; the launcher's web view keeps its own), in place of what was
+  kept before. At most 4 KB of JSON text in UTF-8: anything longer, or that is no JSON, is ignored, and `null` forgets it.
+  It comes back as `kept` in each delivery to the page (`null` for none), so the first drawing already has it and nothing
+  flashes. Only an open dashboard's page (`keep` on `PageFrame`: the reader, a panel, full screen, the launcher's
+  dashboard reader) keeps or gets anything: a guest's frame, a snapshot's, a draft in Studio, a corner card and a launcher
+  card get `kept: null`, and what they would keep goes nowhere. It is the person's: signing out, or someone else signing
+  in on that browser, forgets every dashboard's (`signInState.ts`, with Home's layout). It is never sent to the engine and
+  is never a write, so it needs no Allow edits. Without storage nothing is kept and the page works for the visit. A page
+  reads `kept` as it would any input: it takes the fields and values it knows and drops the rest, since an older version
+  of the page, or another page saved over the same dashboard, may have written it; and it calls `rhythm.keep?.(…)`, since
+  an app before it has none. The starter's Projects page (since version 21) keeps its filters and its sort
+  ([agent-team.md](agent-team.md#projects)).
+- **Place.** Android may end an open dashboard to free memory. When the person comes back to it, the launcher opens it
+  again with a mark, `&return=1` after the percent-encoded id
+  (`launcher.html#rhythm-launcher=dashboard:<id>&return=1`; `launcherReturns` in `launcherNavigation.ts`), and only then is
+  it put back where it was left. Opened afresh it starts at its start, as everywhere else, and where it was left before is
+  forgotten. `launcher-companion.json` says `"returns": true` where the app reads the mark: an older app would take it for
+  part of the id, so a launcher that doesn't find it loads the page plainly.
+  - **The scroll needs nothing from the page.** In the launcher's reader the app keeps how far the page's document is
+    scrolled. The bridge says it once a scroll has rested for 0.2 s, or as the page is hidden (`{type: "scroll", top}`), and
+    on a return puts the document back once the first delivery has drawn. A page still growing is followed for at most two
+    seconds, one that grew shorter lands at its end, and a touch, a key or a wheel ends it at once. Only the document's
+    scroll is kept: let the document scroll on a phone, or keep a panel's own place as below. A dashboard arranged with
+    Home's parts (10.2) folds into one column on a phone, which the app scrolls: that column's scroll is kept too
+    (`useColumnPlace.ts`).
+  - **A page can keep its own place:** `rhythm.place(value)`, called whenever it changes, with the small plain value that
+    says where the person is in the page: the tab, the open item. It is sent, checked and limited as `rhythm.keep` is (JSON
+    text of at most 4 KB, `null` forgets it), and kept apart from it, so neither overwrites the other. What should be there
+    at every opening (a filter) is `keep`'s; what only a return brings back (an open ticket) is `place`'s.
+  - **On a return** each delivery until the page has drawn says `returning: true`, with the value the page last gave as
+    `place` (`null` for none). Every other delivery says `returning: false, place: null`, the page's later ones included, so
+    a page may act on each delivery that says `returning` and is never thrown back by a refresh:
+
+    ```js
+    let tab = "list", open = null;
+    const went = () => rhythm.place?.({ tab, open });  // an app before this has no rhythm.place
+    rhythm.onData((data) => {
+      if (data.returning && data.place) {
+        if (["list", "chart"].includes(data.place.tab)) tab = data.place.tab;
+        open = data.feeds.items.memories.some((m) => m.id === data.place.open) ? data.place.open : null;
+      }
+      draw(data);
+    });
+    ```
+
+    Draw the place in that delivery: the scroll is put back right after it. Read it as any input: take the fields and
+    values you know, drop the rest, and where the open item is gone, show the list. A page that plays something as it opens
+    should not play it on a return. A focus asked for now (below) wins: that delivery is no return, and the place is
+    forgotten. The starter's Projects (version 22) and Agent Team's three views (version 30) do this
+    ([agent-team.md](agent-team.md#the-work-board)).
+  - **Where it is kept:** `rhythm-of-life.place.<dashboard id>` in the launcher's web view (`app/src/pagePlace.ts`): two
+    numbers and the page's value, never sent to the engine, never a write. It is one login's: signing out, someone else
+    signing in, another login's read scope (`rhythm-of-life.place-of` keeps the tag the places belong to), access that is
+    lost and a dashboard that may no longer be read forget every dashboard's; a lost connection does not. The web app in a
+    browser, a guest's frame, a snapshot's, a draft in Studio, a corner card and a launcher card keep and get nothing.
+    Without storage a return starts at the top.
+- **Focus.** A page that opens a saved dashboard can name one thing on it to open at: `rhythm.openStar(star, focus)`,
+  the dashboard's star and a star's id (`provider:kind:id`, at most 200 characters, as a ticket's `graphId`); the bridge
+  sends `{type: "open", star, focus}`. The app keeps the focus for that dashboard for a minute
+  (`app/src/dashboardFocus.ts`), whatever host opens it (the explorer's reader, full screen, the Dashboards view, the
+  launcher's reader), and the next frame of that dashboard to connect takes it, once, and hands it to its page with each
+  delivery as `focus` (`null` when there is none); a focus that is no star's id, or a star that is no dashboard's, is not
+  kept. When that dashboard is open already in another pane of the Dashboards reader ("Dashboards side by side"), its
+  frame, which has handed its page data, takes the focus when the reader asks (`focusAsk`) and hands its page the data
+  it has again with it, so a page that reads each delivery's `focus` (the starter's Projects page does) goes to that
+  ticket; with no focus held it sends nothing. Each delivery also carries `focusAsked`, how many focuses this frame has
+  handed its page (0 for none, as a guest's): it goes up by one with each focus taken, the same star again included,
+  and stays as it is on a refresh, after a write and when the data is read again, so a page that acts once on each
+  `(focusAsked, focus)` pair goes to a ticket each time it is asked (a second Approve on the same ticket, with the
+  board open beside) and never on a refresh. A frame that loads again starts from 0. In the launcher that dashboard has a
+  card, and so a document, of its own: the focus goes there through this device's storage (`handFocus`, `receiveFocus`), one
+  at a time and for the same minute, and is deleted as its dashboard takes it, on opening or on coming to the front. It
+  never leaves the app, and the
+  opened page reads it as data only: the id of something it may show. Agent Team's Approve and a crate dropped on a
+  planet's house name the ticket ([agent-team.md](agent-team.md)); the starter's Projects page (version 6 and later)
+  shows that ticket's project and outlines its card, from version 7 opens the ticket in its panel (beside the board, or
+  full width on a narrow page), and from version 8 does so each time it is asked; version 7 acts on a ticket once and
+  shows nothing for the same ticket asked again in a frame it has open. A page that does not read `focus` opens as
+  before; a page that reads `focus` but not `focusAsked` acts as it did; an app before focus drops it and opens the
+  dashboard at its top, and an app before the count sends no `focusAsked` (version 8 then acts once on each ticket).
+  A page can also name a star and the saved dashboard that shows it: `rhythm.openStar(star, {beside: that dashboard's
+  star})`, sent as `{type: "open", star, beside}` (`beside` a string of at most 1000 characters; anything else in the
+  second place is dropped, so the mark is the star alone). For a star that can be a focus and a `beside` that is a
+  dashboard's star, the frame takes it exactly as `openStar(that dashboard's star, star)`: it holds the star as that
+  dashboard's focus and its host opens that dashboard, wherever the page is shown (in the Dashboards reader the pane
+  that has it open, else the pressing pane's place, "Dashboards side by side"; full screen elsewhere). Otherwise, and
+  for a guest, it is the star alone; an app before it drops the second argument, so there it is the star alone too.
+  Agent Team's Open the ticket and Ticket links (starter version 22) name the ticket and the Projects board this way
+  when the team feed names a board; Approve names the board with the ticket as its focus, which an app before this
+  form already opens.
 - **Maps.** A map part is the app's sky component in its cell. Only Home's sky seeds the explorer's star positions. A
   part's sky pauses when hidden, off screen, under reduced motion or while a panel covers it, as Home's does, and a
   resize settles it again once, when the resize ends. While a dashboard with a map part is in the explorer's reader,
@@ -1150,6 +1358,51 @@ on as well. It is what a project board is built on.
   (`rhythm://guides/dashboards`, under Memories feeds) says where such a board shows, so a client filters on a project
   when a board is about one.
 
+### 10.13 Still snapshots
+
+A person can save a still image of a dashboard's page as a PNG or a PDF, from Snapshot in the reader's settings menu
+(the sheet is in [sharing.md](sharing.md#snapshots-design-67); design 6.7). The app cannot read a sealed frame's
+document, and the frame stays as sealed as ever: the image is drawn inside it, by the bridge.
+
+- **A still frame.** The sheet makes a frame of its own (`PageFrame` `still`) at the width chosen (390 by 844 CSS px for
+  a phone, 1280 by 800 for a desktop), drawn small in the sheet, `inert` and out of the pointer's reach, with the data
+  the reader has read and the selection chosen (a tab, a filter), and edits as the reader has them so the page draws as
+  it does there. Like a guest's frame it reaches nothing past the page: nothing kept on this device (so the Projects
+  board is drawn with its default filters), no focus, no star's focus, no link, no tilt
+  (answered unavailable); its writes are refused ("A snapshot changes nothing."). Only a still frame is asked for a
+  snapshot, and only its answer to the ask it was sent reaches the sheet, once.
+- **The ask.** When the page has drawn (`ready`), and 0.7 s later, the app sends `{type: "snapshot", id, scale: 2}` on
+  the frame's channel. Nothing reaches the page itself: no message, data or permission.
+- **The bridge draws** (`snapshotRoutine` in `dashboardFrame.ts`), with the browser's own functions it kept before the
+  page ran. First it checks this browser: a red block, then a large green picture as an image and as a background,
+  copied and drawn the same way, must come back as drawn, read from a canvas. Then it copies the document as drawn now:
+  each canvas becomes an image of its pixels (an empty one an empty box of its size), each image not already `data:` a
+  `data:` one, each image is marked `decoding="sync"`, each field's state an attribute; each style sheet is written
+  anew from the page's rules as this frame applies them (an `@media` block kept when it matches here, dropped when not;
+  viewport units turned into this frame's pixels), since the copy is drawn in an SVG image whose viewport and colour
+  scheme are not the frame's; an animation running now is held at its current values and every other animation and
+  transition stopped; scripts, metas, links, bases and templates are left out. The copy is drawn
+  through an SVG `foreignObject` onto a canvas at the scale asked, less for a long page (at most 16 million pixels,
+  16384 a side and 16000 CSS px tall; `full` says how tall the page is, and the sheet says when it was cut), twice, two
+  frames apart: WebKit leaves a large image inside an SVG image (an image or a background) out of the first drawing,
+  decoding it only once asked, and the check above makes a browser that still leaves it out say so. It answers
+  `{type: "snapshot", id, ok: true, image (a PNG Blob), width, height, full, scale}`, or `{ok: false, why}`: `test`
+  (this browser's check failed), `copy` with `notes` (the page shows what a copy can't draw: shadow DOM, a box scrolled
+  away, a video, audio, a frame, an object, an unreadable canvas, image or style sheet), or `draw`. Nothing is fetched:
+  everything the copy draws is in the frame already, and the frame's policies still refuse any request.
+- **The app takes pixels alone** (`snapshot.ts`). It checks the answer's exact shape for the width asked, decodes the
+  image with `createImageBitmap` and checks its size, draws it on the reader's background (`--ui-night`) under its own
+  label band ("Snapshot of <title>, <date time>, not live", the time the data was read, in the household's zone), and
+  writes the files itself: a PNG with only `IHDR`, `IDAT` and `IEND` (a browser's encoder may add its own chunks:
+  Firefox an id, WebKit a colour profile) and a one-page PDF 1.4 of the same pixels (`DeviceRGB`, `FlateDecode` through
+  the browser's `CompressionStream`; no info dictionary, id, link, script, font or metadata), the page the image's size
+  at 0.75 pt a CSS pixel. A browser without `CompressionStream` is offered the PNG alone. The file is saved from memory;
+  nothing is uploaded.
+- **Proved** in Edge, Firefox and WebKit (standing in for Safari, which is unverified), Chrome on Android and the
+  launcher's WebView, against each browser's own screenshot of the frame, with no request while drawing: the ticket's
+  probe; and the built sheet, at both widths and both tabs of a page with a canvas, in Edge, Firefox and WebKit. Not
+  offered in the launcher's reader in this milestone.
+
 ## 11. Studio
 
 [Studio](studio.md) adds persisted full-screen drafts and host-owned typed selections. `open_studio`, `dashboard_controls` and `dashboard_action` are internal commands sent by the new tools through the same screen queue and acknowledged by the active browser. They are not arbitrary new `control_screen` actions. Studio follows the tab already holding `rhythm-of-life.screen:<id>`, so background tabs do not compete to validate drafts. The app facade multiplexes `app_studio` through `POST /api/screens?studio=1`, preserving the existing origin, authentication and viewer boundary and the hosted function count. Existing screen actions and saved dashboards keep their behaviour.
@@ -1164,17 +1417,193 @@ For a marked fixture, `delete_dashboard` accepts the dashboard ID alone. For oth
 ## Settings and Dashboards
 
 The top-bar gear opens `#/settings`. Each section has an address. Sources shows diagnostics, observation and
-retrieval times and sync controls. Connections manages accounts and T3. Home & this screen groups layout, Home
-and its previews. Display groups motion and sky visibility. This device offers installation. Models and Connections
-appear on live installations. The source strip opens Sources directly.
+retrieval times and sync controls. Connections manages accounts and T3. Sharing, right after it, lists the shares of
+dashboards with people outside the household, or says what turning sharing on needs ([sharing.md](sharing.md)). Home &
+this screen groups layout, Home and its previews. Display groups motion and sky visibility. This device offers
+installation. Models, Connections and Sharing appear on live installations. The source strip opens Sources directly.
+With `sharing.enabled` on, a dashboard's gear menu in the reader also holds Share, beside Allow edits; the launcher
+reader and Studio never show it.
 
 Dashboards at `#/dashboards` searches saved titles, descriptions and projects. Open a result at
-`#/dashboards/<uuid>`. Browser Back returns to the list. The URL and scroll offset can survive a reload.
+`#/dashboards/<uuid>`, and others beside it (below). Browser Back returns to the list. The URL and scroll offset can
+survive a reload. On a phone Memories (`#/memories`) and the sky (`#/sky`) have addresses too; on a desktop those open
+the explorer, which holds both.
 Free-text searches and unsaved fields stay in memory. Hiding pauses private reads behind the privacy curtain.
 On return the shell checks access and refreshes data in place. Offline or lost access clears private data.
-The native reader can reopen the same target after process death with its existing
-`launcher.html#rhythm-launcher=dashboard:<uuid>` address. A live WebView retains the dashboard frame.
+
+**The launcher's reader** (`launcher.html`, `launcherPage.tsx`) keeps an open page instead. Each page has a task and a web
+view of its own in Android (`OpenPages.kt`, `ReaderActivity.kt`), and once its first household check passed, hiding it,
+losing the signal and coming back neither cover nor unmount it, so the dashboard's frame, scroll, tab and open ticket are
+there at once. Hidden or offline only pauses its reads (`stays` on `useHealthRefresh`, `useDashboards`, `useInsights`,
+`useKnowledge`, `useDashboardVersion` and `DashboardView`; the browser app never sets it). Each return, and the signal
+coming back, checks the household behind the page and reads its data again. Data a failed read leaves in place keeps the
+time it was read. `checkInstance()` tells the answers apart:
+
+| The check | An open page |
+|---|---|
+| read, same login | stays, with new data |
+| access refused, not a live household, another read scope or login | is cleared at once; the native reader closes every open page |
+| nobody answered (no signal, a timeout, 408, 429, 5xx) | stays, and is checked again |
+
+The page says once, on its document's root, when it shows what it was opened for (`data-rhythm-drawn`, `launcherDrawn.ts`):
+the dashboard's own page has drawn its first delivery, or the sky, Memories or a star shows its content, or the page has a
+failure and its button to show. The rule reads the page itself, so a view in the launcher only has to say what is still
+opening with `aria-busy="true"`. The native reader asks for the mark with a fixed query and takes its cover away then. Until
+then the page's last picture stands in front when there is one (`OpenPages.picture`). A page that is there and never says
+it is shown after 8 seconds, and one of an install without `returns` in `launcher-companion.json` as soon as it is there.
+
+A page there that leads to another dashboard, or a dashboard that leads to a star, does not show it in its own place: it asks
+the launcher for a card (`launcherCards.ts`) and stays as it is. It asks by opening
+`launcher.html?open=1#rhythm-launcher=<dashboard or star>:<id>` in its own window. The launcher takes that address when a tap
+on the page asked for it, never loads it, and opens the card or brings it forward as it was left (`askedTile`, `openAsked`).
+A star opens in the sky's card. The launcher says that it does this in the address it gives its page, `cards=1`, as
+`openOriginal=1` says that it opens originals; in a launcher that doesn't say it, the page shows the dashboard or the star in
+its own card. So does a star whose read took so long that the tap no longer counts.
+
+Before the first check passed, every answer but "read" shows no data. The native reader makes the same check itself, and
+covers the page for an answer that is not the household's.
+
+A page can also lose its web view and keep its card: more are loaded than the phone has room for (`OpenPages.makeRoom`: the
+three used last always stay), the renderer all of them share ended, or Android ended the process. It loads again when its
+reader is next seen, behind its last picture (`PagePictures.kt`) and with the same check beside it. A dashboard opens at its
+`launcher.html#rhythm-launcher=dashboard:<uuid>` address, with `&return=1` after it, and comes back where it was left (10.9,
+Place); an install that doesn't say `returns` gets the plain address. The picture stands for 25 seconds at most; then the
+reader says what keeps the page. Without signal that is the signal, and the page loads once there is some. A first check nobody answers keeps the place and the mark for Try again or the signal coming back; an
+answer that clears an open page forgets every place.
+
+While no screen of the launcher is visible, the timers of its web views stand still (`WebView.pauseTimers`, one switch for the
+whole app). While Home or another page is in front, a page that waits is hidden: no frames and no reads, and its own timers
+at most once a second.
 
 For a T3 return, tab storage holds only the attempt id, row and deadline. The app strips the callback query
 before bootstrap and the engine checks the registered return address, state, issuer and PKCE. See
 [Agent sessions](agent-sessions.md) for approval and the manual fallback.
+
+### Dashboards side by side
+
+Up to three dashboards open at once in the Dashboards reader, so two can be read and used together (Agent Team beside
+Projects). It is this device's own arrangement: nothing reaches the engine, and no dashboard's saved layout changes.
+A phone (`(max-width: 760px), (max-height: 500px)`) has no panes, tabs or Open beside: it keeps up to six dashboards
+open, one in sight, with a bar to move between them ("One place per thing on a phone", next). What follows is every
+wider window, a narrow one that draws tabs included.
+
+- **Open beside.** An open dashboard's controls start with Open beside, which unfolds the saved dashboards not open yet
+  in place under the pane's title (no popup; a search when there are more than six; Escape folds it away). The one
+  chosen opens in a pane just to the right. Each pane has its dashboard's title, the controls a dashboard has in the
+  reader (full screen, the gear menu with Allow edits and Share) and, with more than one open, a close control. A
+  dashboard is open in at most one pane.
+- **How many fit** (`app/src/panes.ts`, pure functions with tests in `app/tests/panes.test.ts`). The reader is the app
+  below its top bar, gutters included. Two panes fit from 900 px of it and three from 1400 px, and a pane is never drawn
+  narrower than 360 px (starting values, to tune). One dashboard draws as the reader always has, across the reader's
+  whole width like the panes (the list of dashboards keeps its reading width), so a page that sets things side by side
+  when it has the room, such as Projects' ticket panel from 900 px of its own width, does so on a desktop. More draw
+  side by side while they all fit, else as tabs across the top, one shown at a time (a window wider than a phone but too
+  narrow for two). Open beside is offered while one more fits side by side, and where only one fits, up to three tabs.
+- **Widths.** A bar between two panes resizes them: drag it with a mouse, a finger or a pen (a finger gets 44 px across
+  it), or focus it and use the arrow keys (Shift for bigger steps), Home and End. It is a `separator` with its value as
+  the left pane's share of the two. While it is dragged no frame takes the pointer. Widths are shares of the reader: a
+  new pane takes an even share and the others share the rest as they were, a closed pane gives its room back, and a
+  pane whose dashboard was replaced keeps its own. The widths of each set of dashboards, in order, are kept on this
+  device (`localStorage["rhythm-of-life.pane-widths"]`, the twelve sets used last, by their opaque ids).
+- **Frames load once.** Every pane keeps its sealed frame for as long as its dashboard is open there: resizing,
+  switching from side by side to tabs, choosing a tab, opening or closing another pane and full screen never load a
+  page again. The panes keep one order in the document in every mode, and a tab not chosen stays drawn at the same size,
+  out of sight (`visibility: hidden`, `inert`), so its scroll, an open ticket and words being typed are as they were. It
+  reads no tilt while out of sight (PageFrame's `away`).
+- **The address.** `#/dashboards/<id>+<id>+<id>`, left to right (`places.ts`); an id twice, or more than three (a
+  phone's address names up to six), is read as each once and the first three. Opening one beside, closing one or replacing one is one step in the browser's
+  history: Back closes the pane opened last (or reopens one closed) and Forward does it again, as for one dashboard. A
+  reload brings back the panes in order with their widths, and the pane last used (drawn as tabs, the one that showed).
+- **The pane last used.** A press or focus in a pane, its page's frame included, or a tab chosen, makes it the pane
+  last used; opening one beside makes the new one. A press in a page's frame is read from the window's `blur`, at once
+  and a task later, so a page that reads tilt, whose frame gives the focus back to the app right after (10.9, Tilt),
+  still counts. A screen reports it (section 5), and `open_dashboard` at Dashboards
+  with dashboards open acts on it: a dashboard open in a pane is shown there, any other opens in that pane in place of
+  its own; anywhere else `open_dashboard` opens the explorer's reader as before. `full_screen` with no dashboard named
+  shows it, and Undo brings back the panes as they were.
+- **A page's mark.** A mark on a pane's page that names a saved dashboard (`openStar`, Focus in 10.9) shows it where it
+  is open already, in its own pane, which takes the focus the page named and the keyboard focus on its title, and the
+  pane the press came from stays as it is; a dashboard open in no pane opens in the pane the press came from, in place
+  of its own, as with one dashboard. Pressed again for the same ticket, the pane's page is asked again (`focusAsked`
+  one higher), so Projects 8 opens that ticket's panel again, with nothing loaded again; Projects 7 does not.
+- **A star shown on its board.** A mark that names a star and the saved dashboard that shows it
+  (`rhythm.openStar(star, {beside: that dashboard's star})`, 10.9 Focus; Agent Team's Open the ticket and Ticket
+  links name the ticket and the Projects board) is a mark naming that dashboard at the star, as above: with that
+  dashboard open in another pane, the ticket's panel shows in the board's pane, again on each press, and the pressing
+  pane stays as it is; with it open in no pane (one dashboard, or others beside), the board opens at the ticket in
+  the pressing pane's place, and Back returns to what was there.
+- **Full screen** with dashboards open is the whole view filling the screen: every open pane, side by side at the
+  shares it had, with the bars between them (still resizing), or drawn as tabs, the tabs and the one shown (the tabs
+  still choose), over the app's top bar, each pane with its own frame as it is (an open ticket, words being typed, its
+  scroll): nothing moves a frame in the document, so no page loads again. One Full screen for the view: each pane's
+  Full screen control does it, and while it holds each reads Exit full screen (keyboard focus on the one in the pane
+  last used, the one pressed); the link back to the list, Open beside and close are out of reach. A placeholder keeps
+  the view's place (alone, its height), so leaving (Exit full screen in any pane, Escape, Back) puts the view back at
+  the widths it had, the tab it showed and the place at its scroll, keyboard focus on the Full screen control of the
+  pane last used. It is App's full screen (section 8: its history entry, Escape and Back, what the screen reports,
+  Undo) of the dashboard in the pane last used, or of the one `full_screen` names when that one is open here, drawn in
+  place instead of over what is open; a full screen of any other dashboard, and any full screen while a view is open
+  over Dashboards, draws over what is open as always (FullScreen). A page's mark in full screen keeps it: a dashboard
+  open in another pane shows there, and one open in no pane takes the pressing pane's place, full screen still.
+
+### One place per thing on a phone
+
+A phone is the app where `(max-width: 760px), (max-height: 500px)` matches (`openPlaces.ts` `phoneRule`, the one rule the
+app's phone layout has always had). There each thing has one place, and what was open stays open: every dashboard opened,
+Memories and the sky, one in sight at a time, with a slim bar under it to move between them. Like the panes it is this
+device's own: nothing of it reaches the engine. `App.tsx` holds what is open, `openPlaces.ts` has the rules as pure
+functions (tests in `app/tests/open-places.test.ts`), `PhoneBar.tsx` draws the bar, and `app/tests/phone-places.test.tsx`
+has the whole app on a phone.
+
+- **What opens where.** A dashboard opens as one of the open ones from anywhere: a Home card, the bar's list, a mark on a
+  page, the sky, a screen command. One open already is shown as it was left, never a second time and never in a panel or a
+  reader over something else. Memories and the sky are one open place each. "Open in Memories" on a star shows Memories at
+  that memory, starting the view again there, as on a desktop. What a star's panel reads besides (a note, a document)
+  stays in the sky. How Memories itself is laid out on a phone is in
+  [design-system.md](design-system.md#memories-on-a-phone).
+- **The bar.** 48 px and the safe area at the foot of the screen, under every dashboard, Memories and the sky, full screen
+  included, and never at Home's own sky, in Settings, over a panel or on a desktop. It has the name of the one shown in the
+  middle, the one opened before it on the left and the one after it on the right, each cut with an ellipsis. Sliding along
+  it follows the finger, both pages with it; letting go past a third of the width, or with a flick, moves one place, less
+  goes back, and at either end it gives a little and stays. A tap on a side name moves the same way. It takes only gestures
+  that start on it, so a page keeps every swipe of its own. With reduced motion nothing moves and the next page simply
+  appears. The order is the order they were opened, and using one never changes it.
+- **The list.** The middle name unfolds it in place above the bar, to about two thirds of the screen and scrolling in
+  itself: no popup, nothing dimmed. First the open ones, the one shown marked, each with a close control; then Memories
+  (while the engine serves it) and Search, and every other saved dashboard by name; and Home, always in view at its foot.
+  Search is the sky with its field ready to type. Closing the one shown shows the one after it, else the one before it, else
+  Home. Back folds the list first, and so do Escape, the middle name and a tap beside it.
+- **Six at most.** One dashboard more closes the one used longest ago (one the address named but nobody looked at first).
+  Memories and the sky are beside the six and never closed for room. A dashboard deleted since is closed once the engine's
+  whole list says so; the one in sight says it itself.
+- **Frames load once.** Moving along the bar, choosing in the list, closing another, Settings and Home never load a page
+  again. Everything shown this visit stays in the document, in an order of its own (by id) that nothing changes; out of
+  sight it is `visibility: hidden` and `inert` at the same size, so its scroll, an open ticket and words being typed are as
+  they were. It is at rest there: its app parts pause, it reads no tilt, and its feeds are not read (`useDashboardVersion`'s
+  `resting`); shown again, it reads at once what was due meanwhile. One that only the address names is loaded when it is
+  first shown.
+- **Home.** Home's own sky stays a view of its own, with no star chosen on it; a star pressed there opens the sky at it.
+  This phone's Home dashboard (section 8) is always one of the open ones, first along the bar unless it was open before it
+  became Home, filling the screen, with no close control, and it does not count toward the six. Its exit shows Home's sky.
+- **Back and the address.** All the open places share one history entry over Home, so Back goes Home whatever was moved to,
+  and one full screen or the unfolded list is one more entry above it. The address is `#/dashboards/<id>+…` with every open
+  dashboard in order while one is in sight, `#/memories` or `#/sky`. The history entry also keeps what is open and which
+  one showed, as opaque ids and those two words, so a reload, or a phone's browser that dropped the tab, comes back to it.
+  It is Home's entry too. An address from elsewhere opens what it names beside what is open.
+- **Commands** (sections 2, 5 and 8). `open_dashboard` shows its dashboard among the open ones, `open_star` and `search`
+  the sky, `full_screen` with none named the one in sight; moved along the bar, a full screen stays one. A screen reports
+  the one in sight and never the others, so an engine that knows three panes reads what it always has. Undo shows what was
+  in sight and opens again a dashboard the command closed for room, where it was.
+- **The keyboard and a screen reader.** The bar is a navigation landmark, "Open pages". Its middle button says the name,
+  which of how many it is, and whether the list is unfolded; the side buttons say Previous and Next with the name. Moving
+  along leaves the keyboard on the bar and says the place aloud; a row chosen moves it to the heading of what opened; a row
+  closed, to the one that took its place. Every target is 44 px or more.
+- **`--phone-bar`** (`index.css`) is the room the bar takes: its height and the safe area on a phone, 0 anywhere else. It
+  stays that at Home and in Settings, where no bar shows, so nothing behind them is laid out again. Whatever a phone draws
+  down to its foot ends above it.
+- **Crossing the rule.** A window made narrow, or a folding phone opened, keeps what is in sight: a phone's dashboards
+  become the first three panes (the one in sight among them), Memories and the sky the explorer, and back.
+- **The launcher** draws a bar of its own outside the page, so in its web view the app draws none, `--phone-bar` is 0 and
+  one page shows at a time. `launcher.html#rhythm-launcher=place:memories`, `place:sky` and `place:search` open Memories, the
+  sky, and the sky with its search field ready to type, beside `dashboard:<uuid>`. `launcher-companion.json` names the ones
+  this app opens under `places`; an app from before has no such key, and the launcher offers none of them there.

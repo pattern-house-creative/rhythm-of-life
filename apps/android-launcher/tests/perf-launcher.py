@@ -7,8 +7,9 @@ Needs an emulator system image whose WebViews expose DevTools (the Google APIs i
 debug build, with the launcher already connected to a household (the instrumented tests' fixture server will do) and
 the Home previews to measure in place. Each --tap is the centre of one Home preview that is not interactive (the whole
 card opens its reader). It only reads from the household: it starts the launcher, goes to Clock and back, opens each
-preview's reader and presses Back, turns mobile data off and on, and reads each WebView's own timing over DevTools. It
-records timings, counts and sizes, never content. Emulator numbers are not handset numbers.
+preview's reader and presses Back, opens it once more while its card is still open, closes that card, turns mobile data
+off and on, and reads each WebView's own timing over DevTools. It records timings, counts and sizes, never content.
+Emulator numbers are not handset numbers.
 """
 import argparse
 import asyncio
@@ -115,6 +116,24 @@ class Device:
         find = lambda pattern: int(m.group(1)) if (m := re.search(pattern, raw)) else None
         return {"pss_kb": find(r"TOTAL PSS:\s+(\d+)"), "webviews": find(r"WebViews:\s+(\d+)"), "activities": find(r"Activities:\s+(\d+)")}
 
+    def close_readers(self):
+        """Close the pages left open, so the next tap opens one anew. Only tasks that hold a reader and not Home: on a
+        launcher whose reader ends with Back there are none."""
+        shown = self.adb("shell", "dumpsys activity activities", check=False)
+        tasks = lambda activity: set(re.findall(rf"{re.escape(self.package)}/\S*\.{activity} t(\d+)", shown))
+        left = sorted(tasks("ReaderActivity") - tasks("MainActivity"), key=int)
+        for task in left:
+            self.adb("shell", f"am stack remove {task}", check=False)
+        return len(left)
+
+    def reset_frames(self):
+        self.adb("shell", f"dumpsys gfxinfo {self.package} reset")
+
+    def frames(self):
+        shown = self.adb("shell", f"dumpsys gfxinfo {self.package}")
+        return {k: (re.search(k + r":\s*([^\n]+)", shown) or [None, None])[1]
+                for k in ["Total frames rendered", "Janky frames", "50th percentile", "90th percentile", "99th percentile"]}
+
     def cpu_ticks(self):
         pids = (self.adb("shell", f"pidof {self.package}", check=False) + " "
                 + self.adb("shell", "ps -A -o PID,NAME | grep sandboxed_process | awk '{print $1}'", check=False)).split()
@@ -210,6 +229,19 @@ async def new_pages(device, before, want, count, t0, timeout=40, taps=None):
     return results
 
 
+async def returned(device, before, tap):
+    """Tap a preview whose page is still open: when that same document is seen again, and how many were loaded instead."""
+    for page in before.values():
+        await evaluate(page["webSocketDebuggerUrl"], "(() => { window.__back = null; document.addEventListener('visibilitychange',"
+                       " () => { if (!document.hidden) window.__back ??= performance.timeOrigin + performance.now(); }); })()")
+    t0, _ = device.stamped(f"input tap {tap[0]} {tap[1]}")
+    await asyncio.sleep(4)
+    seen = [await evaluate(page["webSocketDebuggerUrl"], "window.__back") for page in before.values()]
+    seen = [at for at in seen if at]
+    return {"visible_ms": round(min(seen) - t0) if seen else None,
+            "loaded_again": len([p for p in device.pages() if kind(p["url"]) == "reader" and p["id"] not in before])}
+
+
 async def run(device, taps, rounds, startup_only=False, initial_cache="unspecified", clear_cache=False):
     report = {"android": device.adb("shell", "getprop ro.build.version.release"),
               "webview": (re.search(r"\(com.google.android.webview, ([\d.]+)\)", device.adb("shell", "dumpsys webviewupdate")) or [None, None])[1],
@@ -252,11 +284,22 @@ async def run(device, taps, rounds, startup_only=False, initial_cache="unspecifi
         for i, (x, y) in enumerate(taps):
             for repeat in range(2):
                 before = {t["id"] for t in device.pages()}
+                device.reset_frames()
                 t0, _ = device.stamped(f"input tap {x} {y}")
-                add(scenario=f"open-reader-{i}", round=round_, repeat=repeat,
-                    reader=await new_pages(device, before, "reader", 1, t0, timeout=30), memory=device.memory())
+                reader = await new_pages(device, before, "reader", 1, t0, timeout=30)
+                opening, memory = device.frames(), device.memory()
+                device.reset_frames()
                 device.adb("shell", "input keyevent 4")
                 time.sleep(3)
+                add(scenario=f"open-reader-{i}", round=round_, repeat=repeat, reader=reader, memory=memory,
+                    frames={"opening": opening, "closing": device.frames()})
+                left = {t["id"]: t for t in device.pages() if kind(t["url"]) == "reader"}
+                if repeat and left:
+                    add(scenario=f"return-to-reader-{i}", round=round_, reader=await returned(device, left, (x, y)))
+                    device.adb("shell", "input keyevent 4")
+                    time.sleep(3)
+                if device.close_readers():
+                    time.sleep(1)
         device.adb("shell", "svc data disable")
         time.sleep(5)
         before = {t["id"] for t in device.pages()}
@@ -271,15 +314,13 @@ async def run(device, taps, rounds, startup_only=False, initial_cache="unspecifi
     time.sleep(60)
     c1, w1 = device.cpu_ticks(), time.monotonic()
     report["idle_home"] = {"cpu_ms_per_s": round((c1 - c0) * 10 / (w1 - w0), 1), "memory": device.memory()}
-    device.adb("shell", f"dumpsys gfxinfo {device.package} reset")
+    device.reset_frames()
     for _ in range(4):
         device.adb("shell", "input swipe 540 2000 540 600 250")
         time.sleep(1.2)
         device.adb("shell", "input keyevent 4")
         time.sleep(1.2)
-    frames = device.adb("shell", f"dumpsys gfxinfo {device.package}")
-    report["drawer_frames"] = {k: (re.search(k + r":\s*([^\n]+)", frames) or [None, None])[1]
-                               for k in ["Total frames rendered", "Janky frames", "50th percentile", "90th percentile", "99th percentile"]}
+    report["drawer_frames"] = device.frames()
     return report
 
 

@@ -3,18 +3,17 @@ import { dayIn } from "../src/timeLabel.js";
 import { settings } from "./config.js";
 import { callTool } from "./engine.js";
 import { json } from "./http.js";
-import { watchGuard, watchReadError } from "./watch.js";
+import { watchProjection, watchReadError } from "./watch.js";
 import { watchDay, wristText } from "./watchDay.js";
 
 // The daily insight is the household's already-curated single focus. Return
 // only its title and short summary; feedback and linked source records stay off the watch.
-export async function handleWatchDaily(
+export const handleWatchDaily = watchProjection("daily", readDaily);
+async function readDaily(
   request: Request,
-  fetcher = fetch,
-  clock = Date.now,
+  fetcher: typeof fetch,
+  clock: () => number,
 ) {
-  const denied = watchGuard(request, "DAILY");
-  if (denied) return denied;
   try {
     const result = await callTool(
       "app_insights",

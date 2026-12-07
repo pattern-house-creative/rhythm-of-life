@@ -450,7 +450,9 @@ public sealed class PersonShareDatabaseTests(DatabaseFixture fixture, ITestOutpu
             var (code, said) = await Share("--person", "alex", own.ToString(), "--revision", "1");
             Assert.Equal(0, code);
             Assert.StartsWith($"Shared into Family: {own} (revision 2). Every member reads it now", said);
-            Assert.Contains("  Its project there: medlar-plot (made for it).", said);
+            Assert.Contains("Its project did not come with it", said);
+            Assert.DoesNotContain("medlar-plot", said);
+            Assert.Empty(await Store.Projects(who.Sam, new(Name: "medlar-plot"), default));
             Assert.Contains($"./rhythm share-memory --person alex {own} --private", said);
             Assert.Equal(("household", "alex"), ((await Store.Get(who.Sam, own, default))!.Subject, (await Store.Get(who.Sam, own, default))!.Author));
             Assert.True((long)(await Scalar("SELECT count(*) FROM relationship_refresh_requests WHERE requested_at>=@since", ("since", since)))! >= 1);
@@ -464,6 +466,11 @@ public sealed class PersonShareDatabaseTests(DatabaseFixture fixture, ITestOutpu
             Assert.Null(await Store.Get(who.Sam, own, default));
             Assert.Equal("created:mcp:DEMO client,shared:cli:rhythm,unshared:cli:rhythm", await Trail(own));
             Assert.StartsWith($"It is private already, so nothing moved: {own}", (await Share("--person", "alex", own.ToString(), "--private")).Item2);
+            // An already listed Family namesake can still receive an individually shared memory.
+            var familyPlot = (await Store.CreateProject(who.Alex, new("Medlar plot", Scope: "shared"), Mcp, default)).Project;
+            var next = await Store.Create(who.Alex, new("DEMO: the allotment has a new gate.", Project: "medlar-plot"), Mcp, default);
+            Assert.Contains("Its project there: medlar-plot.", (await Share("--person", "alex", next.Id.ToString())).Item2);
+            Assert.Equal(familyPlot.Id, (await Store.Get(who.Sam, next.Id, default))!.Project!.Id);
             // A memory in a slot leaves it with a person's move, and the answer says so.
             var slotted = (await Store.Create(who.Alex, new("DEMO: Alex keeps the Medlar Lane key."), Mcp, default)).Id;
             await Store.SetCapsule(await TerminalLogin.For(s, "alex", default), slotted, "core", "identity", null, new("cli", "rhythm"), default);

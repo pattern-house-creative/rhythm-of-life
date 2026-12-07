@@ -47,6 +47,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +70,9 @@ class MainActivity : ComponentActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == WIDGET_CONFIG) widgetResult = resultCode
     }
+    /** The motion between this Home and the pages it opens. */
+    internal lateinit var motion: HomeMotion
+        private set
     private var homeSignal by mutableIntStateOf(0)
     private var homeAgain by mutableIntStateOf(0)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,11 +81,14 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         }
+        OpenPages.follow(this)
         // Owner-authorized: screenshots and system captures of the launcher are allowed.
         setContent { MaterialTheme(typography = ObservatoryTypography, colorScheme = ObservatoryColors) {
-                CompositionLocalProvider(LocalContentColor provides Ui.ink) { Launcher(homeSignal, homeAgain) }
+                CompositionLocalProvider(LocalContentColor provides Ui.ink, LocalOpenPlaces provides motion.places) { Launcher(homeSignal, homeAgain) }
             } }
+        motion = HomeMotion(this)
     }
+    override fun onEnterAnimationComplete() { super.onEnterAnimationComplete(); motion.seen() }
     // A gesture can resume Home before Android delivers its HOME intent. A fresh touch on Home
     // makes a subsequent Home press deliberate again, even if our activity never stopped.
     private var returning = true
@@ -86,18 +96,29 @@ class MainActivity : ComponentActivity() {
     override fun onStop() { returning = true; super.onStop() }
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && hasWindowFocus()) returning = false
+        motion.touched(event)
         return super.dispatchTouchEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // A page went back to Home as it was left (ReaderActivity): nothing on it closes.
+        if (intent.getBooleanExtra(BACK, false)) return
         // Home pressed while Home is already showing returns to the first page; coming back from an app keeps the page.
         if (intent.action != Intent.ACTION_MAIN || !intent.hasCategory(Intent.CATEGORY_HOME)) return
         if (!returning && hasWindowFocus() && intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT == 0) homeAgain++
         returning = false
         homeSignal++
     }
+    internal companion object { const val BACK = "home.back" }
 }
+/** Under Home's title once the household refused this phone: a button to where it is connected. */
+internal const val CONNECT_AGAIN = "$ACCESS_LOST · Connect\u00A0again"
+private val connectAgain = buildAnnotatedString {
+    append("$ACCESS_LOST · ")
+    withStyle(SpanStyle(color = Ui.mint, fontWeight = FontWeight.Medium)) { append("Connect\u00A0again") }
+}
+internal const val INSIGHT_LOST = "Connect your household to see insights"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
@@ -116,6 +137,12 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
     var appRevision by remember { mutableIntStateOf(0) }
     var switching by remember { mutableStateOf(false) }
     var sessionError by remember { mutableStateOf("") }
+    // Who the household says this phone is signed in as (HouseholdSignIn.kt), read while Settings > Household shows.
+    var signedInAs by remember(origin) { mutableStateOf<String?>(null) }
+    // Whether the household offers signing in: Open household sign-in and Sign out show only then. Kept from the last
+    // answer while the household can't say, and false until it first does.
+    var signInOffered by remember(origin) { mutableStateOf(false) }
+    var householdNotice by remember { mutableStateOf("") }
     var appsReady by remember { mutableStateOf(false) }
     var previews by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var apps by remember { mutableStateOf(emptyList<LaunchApp>()) }
@@ -124,7 +151,9 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
     var searchedWords by remember { mutableStateOf("") }
     // Keep the mounted cards and their action mode while Home verifies access again on return.
     // A missing capability value means the preview documents must be removed.
-    var previewActions by remember(origin) { mutableStateOf<Boolean?>(null) }
+    // A cold start opens the cards with the last check's answer (LauncherStore.previewsLive), beside the new check, instead
+    // of after it; each card checks the household itself, and the new check's answer replaces it.
+    var previewActions by remember(origin) { mutableStateOf(store.previewsLive(origin)) }
     var query by remember { mutableStateOf("") }
     val found = if (searchedWords == query.trim()) searchPage.items else emptyList()
     var insight by remember { mutableStateOf<DailyInsight?>(null) }
@@ -167,11 +196,20 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
     var searchRequest by remember(query, client, visible, online) { mutableIntStateOf(0) }
     var searching by remember(query, client, visible, online) { mutableStateOf(false) }
     var searchFailed by remember(query, client, visible, online) { mutableStateOf(false) }
-    fun openReader(url: String, title: String) {
+    val activity = androidx.activity.compose.LocalActivity.current as MainActivity
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer(1)
+    /** [from] is what was tapped on Home: the page grows out of it. */
+    fun openReader(url: String, title: String, from: Tile? = null) {
+        val page = ReaderPage(origin, url, title)
         // The dashboard's first reads go out with the tap, before the reader's activity and WebView exist (EarlyReads).
-        if (origin.isNotEmpty()) EarlyReads.start(origin, EarlyReads.planFor(origin, url))
-        try { ReaderActivity.open(context, ReaderPage(origin, url, title)) }
-        catch (_: RuntimeException) { status = "The reader couldn’t open" }
+        // A page that waits in Recents comes back as it was left and reads for itself.
+        if (origin.isNotEmpty() && !OpenPages.isLoaded(page)) EarlyReads.start(origin, EarlyReads.planFor(origin, url))
+        val moves = activity.motion.open(page, from) { width ->
+            measurer.measure(page.name, PageName, TextOverflow.Ellipsis, maxLines = PAGE_NAME_LINES,
+                constraints = androidx.compose.ui.unit.Constraints(maxWidth = width.coerceAtLeast(1)))
+        }
+        try { OpenPages.show(context, page, if (moves || keepsStill(context)) OpenPages.inPlace(activity.window.decorView) else null) }
+        catch (_: RuntimeException) { activity.motion.empty(); status = "The reader couldn’t open" }
     }
     fun localHour() = java.time.ZonedDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.HOURS)
     var rotationHour by remember { mutableStateOf(localHour()) }
@@ -212,10 +250,11 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
     }
     fun accessLost() {
         client?.clearDiscovery()
+        store.forgetPreviews()
         previewActions = null
         insight = null; insightOpen = false; household = null; searchPage = SearchPage()
-        ReaderActivity.closeAll(context, keepSignIn = true)
-        status = "Household access denied"
+        OpenPages.closeAll(context, keepSignIn = true)
+        status = CONNECT_AGAIN; insightState = INSIGHT_LOST
     }
     // The reader found household access lost: Home forgets what it loaded and says so, as it does for its own reads.
     val readerAccessLoss by ReaderEvents.accessLost.collectAsState()
@@ -275,7 +314,6 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
     }
     fun widgetOptions(info: android.appwidget.AppWidgetProviderInfo) =
         widgetSpan(info, dragState.cellWidth, dragState.rowStep, pageRows)
-    val activity = androidx.activity.compose.LocalActivity.current as MainActivity
     val picker = rememberWidgetPicker(activity, host, add = { id, info ->
         val bounds = widgetOptions(info)
         val previous = layout.tiles.find { it.target == widgetReplacement && it.kind == TileKind.WIDGET }
@@ -343,9 +381,9 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
             if (event == Lifecycle.Event.ON_RESUME) { visible = true; refresh++; LauncherNotifications.refresh() }
             if (event == Lifecycle.Event.ON_PAUSE) {
                 drawerMotion.snapClosed();dragState.cancel();editHome=false;visible = false; insight = null; insightOpen = false; searchPage = SearchPage()
-                // The household and its map stay through a pause, so the previews show again the moment Home does while
-                // the household is read again behind them (the map only once it is five minutes old). Lost access, going
-                // offline, a failed read and another household address still clear them.
+                // Dashboard previews keep their own access checks. Refresh the sky before showing its titles again.
+                household = household?.copy(stars = emptyList(), links = emptyList(), coverage = "Loading the household sky.")
+                searchRequest = 0
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -371,7 +409,9 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
     LaunchedEffect(origin, pageRows > 0) {
         if (origin.isEmpty() || pageRows <= 0) return@LaunchedEffect
         withFrameNanos { }
-        if (!EarlyReads.firstHome()) return@LaunchedEffect
+        // Previews opened with the last check's answer have asked for their own reads as Home drew (RestrictedWeb), and
+        // may have taken them already: asked again here, they would be read twice.
+        if (!EarlyReads.firstHome() || previewActions != null) return@LaunchedEffect
         val shown = layout.page(pager.page.coerceIn(0, maxOf(0, layout.pageCount - 1)))
         shown.mapNotNull { tile ->
             val board = when (tile.kind) {
@@ -386,18 +426,21 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
         if (client == null || !online) { previewActions = null; household = null; return@LaunchedEffect }
         if (!visible) return@LaunchedEffect
         while (isActive) {
-            if (household == null) status = "Connecting to household…"
+            // Lost access stays said, with its way out, until the household lets this phone in again.
+            if (household == null && status != CONNECT_AGAIN) status = "Connecting to household…"
             try {
                 val loaded = client.load { dashboards ->
                     previewActions = dashboards.previewActions
+                    store.rememberPreviews(origin, dashboards.previewActions)
                     if (household == null) household = dashboards
                     status = dashboards.warning
                 }
                 previewActions = loaded.previewActions; household = loaded; status = loaded.warning
+                store.rememberPreviews(origin, loaded.previewActions)
             }
             catch (e: CancellationException) { throw e }
             catch (_: HouseholdAccessDenied) { accessLost() }
-            catch (_: Exception) { previewActions = null; client.clearDiscovery(); household = null; status = "Household unavailable · you can still open apps" }
+            catch (e: Exception) { previewActions = null; client.clearDiscovery(unreachable = e is java.io.IOException); household = null; status = "Household unavailable · you can still open apps" }
             delay(60_000)
         }
     }
@@ -409,6 +452,7 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
         insightState=when {
             origin.isBlank() -> "Connect your household"
             !online -> "Offline · reconnect for insights"
+            status == CONNECT_AGAIN -> INSIGHT_LOST
             else -> "Loading your insight…"
         }
         if(origin.isBlank() || !visible || !online)return@LaunchedEffect
@@ -418,11 +462,10 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
                 val generation = current.accessGeneration
                 val result = currentDailyInsight(current.insights(), System.currentTimeMillis())
                 if (generation == current.accessGeneration) insight = result
-                insightState="No current insight available"
+                insightState=if(status==CONNECT_AGAIN)INSIGHT_LOST else "No current insight available"
             } catch(e:CancellationException) { throw e }
             catch(e:HouseholdAccessDenied) {
-                accessLost()
-                insightState="Household access denied";break
+                accessLost();break
             } catch(_:Exception) {
                 insight=null;insightOpen=false;insightState="Daily insight unavailable"
             }
@@ -467,7 +510,7 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
                 launchInstalled(context, tile.target, appsByKey[tile.key])
             }
             catch (_: Exception) { status = "This app couldn’t open"; refresh++ }
-        } else if (origin.isEmpty()) showSettings(SettingsPage.HOUSEHOLD) else openReader(webDestination(origin, if (tile.kind == TileKind.STACK) Tile(TileKind.DASHBOARD, tile.currentMember ?: return) else tile), title(tile))
+        } else if (origin.isEmpty()) showSettings(SettingsPage.HOUSEHOLD) else openReader(webDestination(origin, if (tile.kind == TileKind.STACK) Tile(TileKind.DASHBOARD, tile.currentMember ?: return) else tile), title(tile), tile)
     }
     BackHandler {
         when {
@@ -556,10 +599,13 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
             Row(Modifier.fillMaxWidth().padding(start=Ui.space4,end=Ui.space1).heightIn(min=52.dp), verticalAlignment = Alignment.CenterVertically) {
                 RhythmGlyph(Modifier.size(16.dp))
                 Spacer(Modifier.width(Ui.space2))
-                Column(Modifier.weight(1f)) {
+                // Lost access is a button as tall as the header, to where the household is connected.
+                Column(Modifier.weight(1f).then(if (status != CONNECT_AGAIN) Modifier else Modifier.clip(RoundedCornerShape(Ui.radiusControl))
+                    .clickable(role = Role.Button) { showSettings(SettingsPage.HOUSEHOLD) }.heightIn(min = Ui.target).testTag("connect-again")),
+                    verticalArrangement = Arrangement.Center) {
                     Text("Rhythm OS", fontSize = Ui.textSection, fontFamily = ObservatoryTitle, fontWeight = FontWeight.SemiBold,
                         letterSpacing = (-.3).sp, color = Ui.ink, maxLines = 1)
-                    if (status.isNotEmpty()) Text(status, color = Ui.soft, fontSize = Ui.textMeta, lineHeight = 16.sp,
+                    if (status.isNotEmpty()) Text(if (status == CONNECT_AGAIN) connectAgain else AnnotatedString(status), color = Ui.soft, fontSize = Ui.textMeta, lineHeight = 16.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
                 // While Home is being edited the same button reads Done and looks chosen, so the mode is never colour alone.
@@ -607,14 +653,14 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
                                     if (next != latest) save(layout.replace(latest, next))
                                 }
                             }
-                            CompositionLocalProvider(LocalWidgetHost provides host) {
+                            CompositionLocalProvider(LocalWidgetHost provides host, LocalOnHome provides inView) {
                             LauncherTile(tile,title(tile),appsByKey[tile.key],origin,
                                 previewOrigin != null,online,cellModifier,
                                 {if(editHome)edit(tile)else open(tile)},{edit(tile)},
                                 if(index>0)({moveTile(layout.shift(tile.key,true,pageRows),tile.key)}) else null,
                                 if(index>=0 && index<layout.tiles.lastIndex)({moveTile(layout.shift(tile.key,false,pageRows),tile.key)}) else null,
                                 ::accessLost,
-                                onRemove=if (tile.kind == TileKind.FOLDER || tile.kind == TileKind.STACK) null else ({removeHome(tile)}),editing=editHome,webActive={inView && visible && household != null && !drawerMotion.covered},
+                                onRemove=if (tile.kind == TileKind.FOLDER || tile.kind == TileKind.STACK) null else ({removeHome(tile)}),editing=editHome,webActive={inView && previewActions != null && !drawerMotion.covered},
                                 folderApps = appsByKey, supportsActions = previewActions == true,
                                 noticeCount = if (indicators && visible) appsByKey[tile.key]?.let { notices[AppInstance(it.component.packageName, it.profile)]?.count } else null,
                                 cycle = { direction -> save(layout.replace(tile, tile.cycle(direction))) },
@@ -756,8 +802,8 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
     fun changeOrigin(next: String) {
         if (switching) return
         val old = origin
-        ReaderActivity.closeAll(context); accessLost(); status = ""; origin = ""; store.origin = ""
-        switching = true; sessionError = ""
+        OpenPages.closeAll(context); accessLost(); status = ""; origin = ""; store.origin = ""
+        switching = true; sessionError = ""; householdNotice = ""
         drawerScope.launch {
             try {
                 clearWebSession(context)
@@ -771,6 +817,34 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
                 sessionError = "Disconnected. Update Android System WebView and retry clearing the web session."
             } finally { switching = false }
         }
+    }
+    // Signs this phone out of the household: the household ends the session while the cookie can still say which, then
+    // the phone forgets its cookies, web storage, the WebViews' cache, Home's previews and pinned stars, and an unsent
+    // quick capture. Home keeps its apps and the household's address, for whoever signs in next.
+    fun signOut() {
+        if (switching || origin.isEmpty()) return
+        val from = client; val here = origin
+        OpenPages.closeAll(context); client?.clearDiscovery(); store.forgetPreviews()
+        previewActions = null; insight = null; insightOpen = false; household = null; searchPage = SearchPage()
+        switching = true; sessionError = ""; householdNotice = ""; status = ""
+        drawerScope.launch {
+            try {
+                val ended = try { from?.endSession() == true } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                clearWebSession(context)
+                store.forgetHouseholdPins(); committed = store.load()
+                CaptureStore(context, here).clear()
+                signedInAs = null; householdNotice = signedOutNotice(ended); refresh++
+            } catch (e: CancellationException) { throw e }
+            catch (_: RuntimeException) {
+                sessionError = "Not signed out on this phone. Update Android System WebView and try Sign out again."
+            } finally { switching = false }
+        }
+    }
+    LaunchedEffect(client, settings, settingsPage, refresh) {
+        if (client == null || !settings || settingsPage != SettingsPage.HOUSEHOLD) return@LaunchedEffect
+        val viewer = try { client.signedIn() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        signedInAs = viewer?.label
+        if (viewer != null) signInOffered = viewer.offered
     }
     if (drawer && library && query.isBlank() && selected == null && !settings && libraryGroup != null) {
         ExpandedLibraryCategory(libraryGroup, appsByKey, ::title,
@@ -826,10 +900,7 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
                     insightOpen=false
                     insightRefresh++
                     android.widget.Toast.makeText(context, "Feedback saved", android.widget.Toast.LENGTH_SHORT).show()
-                } catch (_: HouseholdAccessDenied) {
-                    accessLost()
-                    insightState="Household access denied"
-                }
+                } catch (_: HouseholdAccessDenied) { accessLost() }
             }, onClose={ insightOpen=false })
         }
     }
@@ -977,7 +1048,18 @@ internal fun Launcher(homeSignal: Int, homeAgain: Int = 0) {
                             modifier=Modifier.padding(horizontal=Ui.space3).padding(top=Ui.space2).testTag("address-change-notice")
                                 .semantics { liveRegion = LiveRegionMode.Polite })
                     }
-                    if (origin.isNotEmpty()) TextButton(onClick = { settings = false; openReader(origin, "Household sign-in") }) { Text("Open household sign-in",fontSize=Ui.textBody) }
+                    if (origin.isNotEmpty() && signInOffered) {
+                        signedInAs?.let { who ->
+                            Text("Signed in as $who", fontSize=Ui.textSmall, color=Ui.soft,
+                                modifier=Modifier.padding(horizontal=Ui.space3).padding(top=Ui.space2).testTag("household-signed-in"))
+                        }
+                        TextButton(onClick = { settings = false; openReader(householdSignIn(origin), "Household sign-in") }) { Text("Open household sign-in",fontSize=Ui.textBody) }
+                        // Locked things (VaultActivity.kt), for a signed-in person: the page itself says when it can't open.
+                        if (signedInAs != null) TextButton(onClick = { settings = false; VaultActivity.open(context) }) { Text("Locked things",fontSize=Ui.textBody) }
+                        TextButton(enabled = !switching, onClick = ::signOut) { Text("Sign out",fontSize=Ui.textBody) }
+                    }
+                    if (householdNotice.isNotEmpty()) Text(householdNotice, fontSize=Ui.textSmall, color=Ui.soft,
+                        modifier=Modifier.padding(horizontal=Ui.space3).semantics { liveRegion = LiveRegionMode.Polite })
                     if (sessionError.isNotEmpty()) Text(sessionError,fontSize=Ui.textSmall,color=Ui.alert,modifier=Modifier.padding(horizontal=Ui.space3))
                     TextButton(enabled = !switching, onClick = { changeOrigin("") }) { Text("Disconnect and clear web session",fontSize=Ui.textBody) }
                     Button(enabled = !switching, onClick = {

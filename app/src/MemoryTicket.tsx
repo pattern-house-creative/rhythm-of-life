@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type {
   Memory,
   MemoryWork,
+  ReleaseCall,
   TicketControls,
   TicketWritten,
   WorkState,
@@ -21,7 +22,9 @@ import { requestId } from "./studioProtocol";
 // asks before it sends, saying what the change ends and what it leaves; Close and Grill it show under it where the card shows
 // them. The view places the note's box where Add an update's was, and Forget… on a ticket asks as the menu's Delete does and
 // sends the same write. No Good to go here: approvals stay on the Projects board. One continuous page: nothing pops up, every
-// step opens in place and closes back to the line.
+// step opens in place and closes back to the line. Done and Close of a code ticket whose project makes public release calls
+// (status.releaseCall, close.releaseCall; migration 149) wait for its call, Ready, Keep private or Pending, picked with a tap
+// beside the line and sent as the write's call.
 
 export type TicketSend = (
   request: Record<string, unknown>,
@@ -49,6 +52,50 @@ const finalChoice = (c: Choice) =>
   c === "done" || c === "cancelled" || c === "not-needed" || c === "delete";
 // How long a Close waits with Undo before it is sent, as the card's does.
 export const closeGrace = 5000;
+
+// The public release call, as the card names each and says what it means once picked.
+const callChoices: readonly [ReleaseCall, string, string][] = [
+  ["ready", "Ready", "Public-safe: it waits in the Releases queue."],
+  ["private", "Keep private", "It stays private and never waits to go out."],
+  ["pending", "Pending", "Its project lead settles it at its next batch."],
+];
+const callNamed = (c: ReleaseCall) =>
+  callChoices.find(([k]) => k === c)?.[1] ?? c;
+
+// The call's three presses, one pressed, and what it means; a press picks it, the go button sends it.
+function CallPick({
+  call,
+  onPick,
+  disabled,
+}: {
+  call: ReleaseCall | null;
+  onPick: (c: ReleaseCall) => void;
+  disabled: boolean;
+}) {
+  return (
+    <fieldset className="memory-ticket-call">
+      <legend>Public release call</legend>
+      <span className="memory-row">
+        {callChoices.map(([key, words]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={call === key}
+            disabled={disabled}
+            onClick={() => onPick(key)}
+          >
+            {words}
+          </button>
+        ))}
+      </span>
+      <span className="memory-hint">
+        {call
+          ? callChoices.find(([k]) => k === call)![2]
+          : "It changed code, so pick one before it is Done."}
+      </span>
+    </fieldset>
+  );
+}
 
 // What a change to the trash asks, and what it ends and leaves, as the card's Delete says it: the menu's Delete… and Forget… alike.
 function TrashWords({
@@ -121,11 +168,13 @@ export function TicketWork({
     to: Choice;
     line: string;
     sending: boolean;
+    call?: ReleaseCall | null;
   } | null>(null);
   const [closing, setClosing] = useState<{
     line: string;
     waiting: boolean;
     sending: boolean;
+    call?: ReleaseCall | null;
   } | null>(null);
   const [grilling, setGrilling] = useState<{
     request: string;
@@ -180,10 +229,13 @@ export function TicketWork({
       </>
     );
 
+  // Done of a code ticket whose project makes public release calls takes its call.
+  const asksCall = asking?.to === "done" && Boolean(st?.releaseCall);
   async function change() {
     if (!asking || asking.sending || !controls) return;
     const line = asking.line.trim().slice(0, ticketLineMax);
     if (lines[asking.to] && !line) return;
+    if (asksCall && !asking.call) return;
     const revision = controls.status!.revision;
     const request =
       asking.to === "delete"
@@ -194,6 +246,7 @@ export function TicketWork({
             expected: revision,
             state: asking.to === "not-needed" ? "cancelled" : asking.to,
             ...(lines[asking.to] ? { summary: line } : {}),
+            ...(asksCall && asking.call ? { call: asking.call } : {}),
           };
     setAsking({ ...asking, sending: true });
     const done = await send(request);
@@ -216,7 +269,7 @@ export function TicketWork({
         {c && !c.ok && c.reason && !same(c) && (
           <p className="memory-hint">{c.reason}</p>
         )}
-        {c?.ok && closeControl(c.revision)}
+        {c?.ok && closeControl(c.revision, Boolean(c.releaseCall))}
         {g && !same(g) && grillControl()}
         {!g &&
           (w.state === "backlog" || w.state === "ready") &&
@@ -227,7 +280,7 @@ export function TicketWork({
     );
   }
 
-  function closeControl(revision: number) {
+  function closeControl(revision: number, needsCall: boolean) {
     if (!closing)
       return (
         <div
@@ -259,6 +312,7 @@ export function TicketWork({
         >
           <span className="memory-hint">
             Closing in a few seconds: “{closing.line}”
+            {closing.call ? ` · ${callNamed(closing.call)}` : ""}
           </span>
           <button
             onClick={() => {
@@ -273,18 +327,22 @@ export function TicketWork({
       );
     const start = () => {
       const line = closing.line.trim().slice(0, ticketLineMax);
-      if (!line) return;
-      setClosing({ line, waiting: true, sending: false });
+      const call = needsCall ? (closing.call ?? null) : null;
+      if (!line || (needsCall && !call)) return;
+      setClosing({ line, waiting: true, sending: false, call });
       timer.current = setTimeout(async () => {
         timer.current = null;
-        setClosing({ line, waiting: false, sending: true });
+        setClosing({ line, waiting: false, sending: true, call });
         const done = await send({
           op: "ticket_close",
           id: m.id,
           expected: revision,
           summary: line,
+          ...(call ? { call } : {}),
         });
-        setClosing(done ? null : { line, waiting: false, sending: false });
+        setClosing(
+          done ? null : { line, waiting: false, sending: false, call },
+        );
       }, closeGrace);
     };
     return (
@@ -303,7 +361,6 @@ export function TicketWork({
           id="ticket-close"
           ref={closeBox}
           className="memory-input"
-          autoFocus
           value={closing.line}
           maxLength={ticketLineMax}
           enterKeyHint="done"
@@ -315,6 +372,13 @@ export function TicketWork({
             }
           }}
         />
+        {needsCall && (
+          <CallPick
+            call={closing.call ?? null}
+            disabled={false}
+            onPick={(call) => setClosing({ ...closing, call })}
+          />
+        )}
         <div className="memory-row">
           <button type="button" onClick={() => setClosing(null)}>
             Cancel
@@ -322,7 +386,7 @@ export function TicketWork({
           <button
             type="submit"
             className="primary-action"
-            disabled={!closing.line.trim()}
+            disabled={!closing.line.trim() || (needsCall && !closing.call)}
           >
             Close it
           </button>
@@ -476,6 +540,13 @@ export function TicketWork({
               />
             </span>
           )}
+          {asksCall && (
+            <CallPick
+              call={asking.call ?? null}
+              disabled={asking.sending}
+              onPick={(call) => setAsking({ ...asking, call })}
+            />
+          )}
           {asking.sending ? (
             <span className="memory-ticket-said">Saving…</span>
           ) : (
@@ -485,7 +556,10 @@ export function TicketWork({
                 className={
                   asking.to === "delete" ? "memory-danger" : "memory-ticket-go"
                 }
-                disabled={Boolean(lines[asking.to]) && !asking.line.trim()}
+                disabled={
+                  (Boolean(lines[asking.to]) && !asking.line.trim()) ||
+                  (asksCall && !asking.call)
+                }
               >
                 {asking.to === "delete"
                   ? "Move to the trash"
@@ -602,7 +676,6 @@ export function TicketNote({
         value={text}
         rows={3}
         maxLength={ticketNoteMax}
-        autoFocus
         disabled={sending}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {

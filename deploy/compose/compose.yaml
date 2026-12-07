@@ -6,6 +6,7 @@
 # Needs Docker Compose 2.20 or later (for include). Each component owns its own file:
 #   engine.compose.yaml   postgres, engine, adapter workers, the cli    (owned by engine/)
 #   app.compose.yaml      the app: built PWA plus its server facade    (owned by app/)
+#   share.compose.yaml    the share container, profile share           (owned by app/)
 # This file holds only what they share: networks, the app token and the settings file.
 #
 # Install-specific files live next to this one and are never committed:
@@ -23,6 +24,7 @@ name: rhythm
 include:
   - path: engine.compose.yaml
   - path: app.compose.yaml
+  - path: share.compose.yaml
   # Exposure recipes that run a container, each off unless its profile is on (deploy/exposure/README.md).
   - path: ../exposure/tailscale/compose.yaml
   - path: ../exposure/cloudflare/compose.yaml
@@ -39,6 +41,10 @@ networks:
   egress: {}
   # The app-facing gateways need both app and engine, outbound connectivity and published ports.
   edge: {}
+  # The share container's own (docs/dev/sharing.md): it, the engine's door and the Cloudflare tunnel, nothing else;
+  # no internet and no host ports, so a guest's page reaches nothing but the engine's POST /share.
+  share:
+    internal: true
 
 secrets:
   # The one token the app's server sends to the engine (contracts/README.md section 1.2).

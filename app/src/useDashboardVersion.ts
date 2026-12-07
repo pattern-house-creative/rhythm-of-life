@@ -7,9 +7,12 @@ import {
 } from "react";
 import { afterArranging, arrangingNow } from "./arranging";
 import { dashboardCache } from "./dashboardCache";
+import { accessRefused } from "./readDeadline";
+import { instance } from "./instance";
 import type { Dashboard, DashboardData } from "./dashboards";
 import type { GraphSession } from "./liveGraph";
 import type { Layout } from "./parts";
+import { takeVersion } from "./versionAsk";
 
 // While a dashboard is open its feeds are read again every two minutes (and
 // after Sync now has had time to land), with no AI call.
@@ -48,22 +51,38 @@ export interface Arrangement {
 // without any frame loading again. A newer version, saved meanwhile by an AI or
 // in Studio, is looked for as often, from the saved dashboards' list (which has
 // no pages), and drawn in place of the one open.
+// Signed in as a person, a read that fails takes the page away, since its feeds' visibility can no longer be confirmed.
+// `stays` is the launcher's reader, where a read nobody answered (no signal) leaves the page with what was read last,
+// marked as a refresh that failed, with its time; a refusal takes it away there too.
 export function useDashboardVersion(
   id: string,
   session: Pick<GraphSession, "dashboard" | "dashboardData" | "dashboards">,
+  stays = false,
+  // Open but out of sight (a phone's open ones): nothing is read until it shows again, and then at once if a read was
+  // due meanwhile.
+  resting = false,
 ) {
-  // The version asked for (null: the latest) and a version that didn't draw.
-  const [asked, setAsked] = useState<number | null>(null);
+  // The version asked for (null: the latest) and a version that didn't draw. A reader opened from Settings › Sharing's
+  // "View version N" starts at that version (versionAsk.ts).
+  const [asked, setAsked] = useState<number | null>(() => takeVersion(id));
   const [failed, setFailed] = useState<{
     version: number;
     reason: string;
     fellBack: boolean;
   } | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // One that could not be read, asked for again by hand.
+  const [tries, setTries] = useState(0);
+  const [trying, setTrying] = useState(false);
+  const retry = useCallback(() => {
+    setTrying(true);
+    setTries((n) => n + 1);
+  }, []);
   const [data, setData] = useState<{
     id: string;
     version: number;
     read: DashboardData | null;
+    readScope?: string;
     at: number;
     refreshFailed: boolean;
   } | null>(null);
@@ -113,12 +132,17 @@ export function useDashboardVersion(
   useEffect(() => {
     if (!session.dashboard) return;
     const controller = new AbortController();
-    const kept = dashboardCache.version(id, asked ?? undefined);
+    // Feed visibility can change while the same login and dashboard version survive.
+    const kept = instance().readScope ? undefined : dashboardCache.version(id, asked ?? undefined);
     // eslint-disable-next-line react/set-state-in-effect
     if (kept) setLoaded({ key, dashboard: kept });
     session.dashboard(id, asked ?? undefined, controller.signal).then(
       (d) => {
+        if (controller.signal.aborted) return;
+        setTrying(false);
+        if (d && (d.id !== id || d.readScope !== instance().readScope)) d = null;
         if (d) dashboardCache.keepVersion(d, asked ?? undefined);
+        else dashboardCache.forget(id);
         if (
           !kept ||
           !d ||
@@ -131,13 +155,17 @@ export function useDashboardVersion(
         // Arranged since it was kept: drawn so, with the same frame.
         else newer(kept, d);
       },
-      () => {
-        if (!controller.signal.aborted && !kept)
+      (error) => {
+        if (controller.signal.aborted) return;
+        setTrying(false);
+        if (instance().readScope || accessRefused(error))
+          dashboardCache.forget(id);
+        if (!kept || !dashboardCache.version(id, asked ?? undefined))
           setLoaded({ key, dashboard: null });
       },
     );
     return () => controller.abort();
-  }, [id, asked, key, session, newer]);
+  }, [id, asked, key, session, newer, tries]);
 
   // A new version that breaks falls back to the one before it, once.
   const fail = useCallback(
@@ -186,6 +214,11 @@ export function useDashboardVersion(
         .dashboard(dashboard.id, undefined, signal)
         .catch(() => null);
       if (signal?.aborted || !d) return;
+      if (d.id !== dashboard.id || d.readScope !== instance().readScope || d.readScope !== dashboard.readScope) {
+        dashboardCache.forget(dashboard.id);
+        setLoaded({ key, dashboard: null });
+        return;
+      }
       if (arrangingNow(dashboard.id)) return again();
       // Kept first, so the latest opens as this one at once, never the version before it.
       dashboardCache.keepVersion(d);
@@ -216,30 +249,41 @@ export function useDashboardVersion(
       const sequence = ++readSequence.current;
       setBusy(true);
       let result: DashboardData | null = null;
+      let discard = false;
       try {
         result = await session.dashboardData(
           dashboard.id,
           dashboard.version,
           signal,
         );
-      } catch {
-        // Keep the last successful read for this version and show the failure.
+      } catch (error) {
+        discard = accessRefused(error);
       }
       if (signal?.aborted || sequence !== readSequence.current) return;
       const { id, version } = dashboard;
-      if (result?.dashboard.id !== id || result.dashboard.version !== version)
-        result = null;
+      if (discard || dashboard.readScope !== instance().readScope ||
+          (result && (result.readScope !== dashboard.readScope || result.dashboard.id !== id || result.dashboard.version !== version))) {
+        dashboardCache.forget(id);
+        setLoaded({ key, dashboard: null });
+        setData(null);
+        setBusy(false);
+        return;
+      }
       if (result) {
         dashboardCache.keepData(result);
         newer(dashboard, result.dashboard);
-      }
+      } else if (dashboard.readScope && !stays) dashboardCache.forget(id);
       const readAt = Date.now();
       setData((previous) => {
         const kept =
-          previous?.id === id && previous.version === version ? previous : null;
+          (stays || !dashboard.readScope) && previous?.id === id && previous.version === version &&
+          previous.readScope === dashboard.readScope
+            ? previous
+            : null;
         return {
           id,
           version,
+          readScope: dashboard.readScope,
           read: result ?? kept?.read ?? null,
           at: result ? Date.parse(result.asOf) : (kept?.at ?? 0),
           refreshFailed: !result,
@@ -248,13 +292,22 @@ export function useDashboardVersion(
       setNow(readAt);
       setBusy(false);
     },
-    [dashboard, session, newer],
+    [dashboard, session, newer, key, stays],
   );
+  const rests = useRef(resting);
+  const due = useRef(false);
+  useEffect(() => {
+    rests.current = resting;
+    if (resting || !due.current) return;
+    due.current = false;
+    void read();
+    void recheckNow.current();
+  }, [resting, read]);
   useEffect(() => {
     if (!dashboard) return;
     const controller = new AbortController();
     // What was read last draws at once; the feeds are read again as it opens.
-    const kept = dashboardCache.data(dashboard.id, dashboard.version);
+    const kept = dashboard.readScope ? undefined : dashboardCache.data(dashboard.id, dashboard.version);
     if (kept)
       // eslint-disable-next-line react/set-state-in-effect
       setData({
@@ -274,6 +327,10 @@ export function useDashboardVersion(
     let reading = false;
     const interval = setInterval(() => {
       const recheck = ++beats % recheckEvery === 0;
+      if (rests.current) {
+        due.current = true;
+        return;
+      }
       if (document.hidden) return setNow(Date.now());
       if (!reading) {
         reading = true;
@@ -283,6 +340,10 @@ export function useDashboardVersion(
     }, every);
     const visible = () => {
       if (document.hidden) return;
+      if (rests.current) {
+        due.current = true;
+        return;
+      }
       void read(controller.signal);
       void recheckNow.current(controller.signal);
     };
@@ -291,14 +352,17 @@ export function useDashboardVersion(
         void recheckNow.current(controller.signal);
     };
     document.addEventListener("visibilitychange", visible);
+    // The signal is back: a page that stayed without it reads at once, not at its next beat.
+    if (stays) window.addEventListener("online", visible);
     window.addEventListener(savedEvent, saved);
     return () => {
       controller.abort();
       clearInterval(interval);
       document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("online", visible);
       window.removeEventListener(savedEvent, saved);
     };
-  }, [dashboard, read]);
+  }, [dashboard, read, stays]);
 
   // Draws an arrangement of this version in place (a change saved here, or put
   // back), and keeps a saved one with the version, so it opens so next time.
@@ -323,7 +387,7 @@ export function useDashboardVersion(
   );
 
   const current =
-    dashboard && data?.id === dashboard.id && data.version === dashboard.version
+    dashboard && data?.id === dashboard.id && data.version === dashboard.version && data.readScope === dashboard.readScope
       ? data
       : null;
   return {
@@ -341,5 +405,7 @@ export function useDashboardVersion(
     now,
     arrangement,
     show,
+    retry,
+    trying,
   };
 }

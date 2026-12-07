@@ -37,6 +37,8 @@
     <EmbeddedResource Include="../../../demo/engine/*.json" LogicalName="Knowledge.Demo.%(Filename)%(Extension)" />
     <!-- The settings schema: the keys of rhythm.yaml this version knows (Config/SettingsKeys.cs). -->
     <EmbeddedResource Include="../../../contracts/rhythm.schema.json" LogicalName="Knowledge.Contracts.rhythm.schema.json" />
+    <!-- The grill's shipped default instructions (docs/dev/grill.md), in force until the operator stores others. -->
+    <EmbeddedResource Include="Grill/instructions.md" LogicalName="Knowledge.Grill.instructions.md" />
     <InternalsVisibleTo Include="Knowledge.Tests" />
   </ItemGroup>
   <ItemGroup>

@@ -1,4 +1,4 @@
-import { providerId } from "./validation.js";
+import { providerId, readScopeOf } from "./validation.js";
 
 // This install: its name, the people in it and its time zone, from the app's server
 // (GET /api/instance, read from rhythm.yaml; contracts/README.md section 1.3), and the provider id
@@ -9,6 +9,7 @@ export interface Person {
   name: string;
 }
 export interface Instance {
+  readScope?: string;
   name: string;
   people: Person[];
   timezone: string;
@@ -79,6 +80,7 @@ export function cleanInstance(value: unknown): Instance | null {
     people.push({ id: p.id, name: p.name });
   }
   return {
+    ...readScopeOf(value.readScope),
     name: value.name,
     people,
     timezone: value.timezone,
@@ -90,14 +92,24 @@ export function cleanInstance(value: unknown): Instance | null {
 
 // Reads the install's settings: true once they are read. Any failure keeps the settings in
 // use (the demo's, at start, which are always safe to show) and answers false.
-export async function loadInstance(timeout = 4000): Promise<boolean> {
+export const loadInstance = async (timeout = 4000): Promise<boolean> =>
+  (await checkInstance(timeout)) === "read";
+
+// The same read, saying why it failed: "unreachable" when nobody answered in time (no signal, or a server that is
+// restarting or too busy and says so), "refused" for any other answer that is not this install's settings (lost access, a front
+// door's sign-in). The launcher's reader keeps its open page through the first and never through the second.
+export async function checkInstance(
+  timeout = 4000,
+): Promise<"read" | "unreachable" | "refused"> {
   try {
     const response = await fetch("/api/instance", {
       credentials: "same-origin",
       cache: "no-store",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(timeout),
     });
+    if (response.status >= 500 || [408, 429].includes(response.status))
+      return "unreachable";
     if (
       response.ok &&
       response.headers.get("content-type")?.includes("application/json")
@@ -105,13 +117,14 @@ export async function loadInstance(timeout = 4000): Promise<boolean> {
       const next = cleanInstance(await response.json());
       if (next) {
         setInstance(next);
-        return true;
+        return "read";
       }
     }
+    return "refused";
   } catch {
-    // Unreachable or refused: the settings in use stay.
+    // No answer: the settings in use stay.
+    return "unreachable";
   }
-  return false;
 }
 
 // One failed read at start (a weak connection, a front end starting cold) must not leave a

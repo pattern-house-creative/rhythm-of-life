@@ -198,6 +198,7 @@ public sealed class MemoryProtectionTests(DatabaseFixture fixture) : IClassFixtu
             "SELECT supersede_memory(@p,@o,@m,NULL,@ch)",
             "SELECT set_memory_validity(@p,@m,'{\"valid_until\":\"2026-01-01T00:00:00Z\"}'::jsonb,NULL,@ch)",
             "SELECT forget_memory(@p,@m,NULL,@ch)",
+            "SELECT make_memory_private(@p,@m,NULL,@ch)",
             "SELECT clear_memory_flags(@p,@m,NULL,@ch)",
             "SELECT clear_memory_duplicates(@p,@m,NULL,@ch)",
             "SELECT confirm_memory(@p,@m,NULL,@ch)",
@@ -222,11 +223,14 @@ public sealed class MemoryProtectionTests(DatabaseFixture fixture) : IClassFixtu
         Assert.Equal(before, await Row(mine));
         Assert.Equal(0L, await MemoryLogins.Scalar(s, "SELECT count(*) FROM memory_events WHERE channel='system' AND memory_id=@m", ("m", mine)));
         // Every definer function that takes a channel reads it through memory_channel, which takes no system channel, or
-        // hands it to create_memory, which does (058's commitment and 060's decision writers).
+        // delegates to a checked writer with the same principal and channel (the commitment, decision and Make private wrappers).
         Assert.Equal(0L, await MemoryLogins.Scalar(s, """
             SELECT count(*) FROM pg_proc p WHERE p.pronamespace=current_schema()::regnamespace AND p.prosecdef
               AND 'p_channel'=ANY(coalesce(p.proargnames,'{}'::text[])) AND 'p_principal'=ANY(coalesce(p.proargnames,'{}'::text[]))
               AND p.prosrc NOT LIKE '%memory_channel(p_principal,p_channel%' AND p.prosrc NOT LIKE '%create_memory(p_principal,%,p_channel,%'
+              AND NOT (p.oid='make_memory_private(uuid,uuid,integer,text,text)'::regprocedure
+                AND p.prosrc LIKE '%RETURN make_memory_mine(p_principal,p_memory,p_expected,p_channel,p_client);%'
+                AND p.prosrc LIKE '%RETURN share_memory(p_principal,p_memory,''private'',p_expected,p_channel,p_client);%')
             """));
         Assert.Equal("22023", await Code("SELECT memory_channel(@p,@ch,NULL)", who.Alex, "system"));
     }

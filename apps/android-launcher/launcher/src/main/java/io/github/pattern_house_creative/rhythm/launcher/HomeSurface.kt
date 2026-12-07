@@ -18,6 +18,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
@@ -143,6 +144,14 @@ internal enum class DragSource { HOME, DRAWER, DOCK }
     // (PreviewFrame), not as a square overlay past its rounded corners.
     val tileInteraction=remember { MutableInteractionSource() }
     val preview=tile.kind in listOf(TileKind.PREVIEW, TileKind.STACK) && !listRow
+    // What opens a page is where the page grows from and shrinks back to (CardMotion.kt).
+    val place=if(tile.kind in listOf(TileKind.APP, TileKind.WIDGET, TileKind.FOLDER)) null else openPlace(tile,when {
+        listRow -> Look.ROW
+        tile.kind==TileKind.PREVIEW -> Look.CARD
+        tile.kind==TileKind.STACK -> Look.STACK
+        else -> Look.ICON
+    })
+    if(!live) SideEffect { place?.drawn=false }
     Box(modifier.testTag("tile:${tile.key}").semantics {
         if (tile.kind == TileKind.STACK) {
             contentDescription = title
@@ -160,12 +169,12 @@ internal enum class DragSource { HOME, DRAWER, DOCK }
             pageMoves.forEach { (label,move)->add(CustomAccessibilityAction(label){move();true}) }
         }
         onLongClick(label="Home options"){onEdit();true}
-    }.clickable(interactionSource=tileInteraction,indication=if(preview)null else LocalIndication.current,
+    }.then(if(place!=null)Modifier.focusRequester(place.focus) else Modifier).clickable(interactionSource=tileInteraction,indication=if(preview)null else if(place!=null)StillLight else LocalIndication.current,
         role=Role.Button,onClickLabel=tileActionLabel(tile,title,editing),onClick=onOpen)) {
       if (tile.kind == TileKind.WIDGET && !listRow) {
           WidgetContent(tile, Modifier.fillMaxSize(), onEdit)
       } else if (listRow) {
-          Row(Modifier.fillMaxSize().padding(horizontal=Ui.space2), verticalAlignment=Alignment.CenterVertically,
+          Row(Modifier.fillMaxSize().standsAt(place).padding(horizontal=Ui.space2), verticalAlignment=Alignment.CenterVertically,
               horizontalArrangement=Arrangement.spacedBy(Ui.space4)) {
               if(app!=null) Image(app.icon.asImageBitmap(),null,Modifier.size(36.dp))
               else DashboardGlyph(title,tile.target,Modifier.size(36.dp))
@@ -174,7 +183,7 @@ internal enum class DragSource { HOME, DRAWER, DOCK }
       } else Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally) {
         if(preview) {
             Box(Modifier.weight(1f).then(if (tile.kind == TileKind.STACK)
-                Modifier.padding(end = 18.dp).testTag("stack-preview:" + tile.key).clearAndSetSemantics {} else Modifier)) {
+                Modifier.padding(end = 18.dp).testTag("stack-preview:" + tile.key).clearAndSetSemantics {} else Modifier).standsAt(place)) {
                 val actions = tile.actions && supportsActions
                 PreviewFrame(title, tileActionLabel(tile, title, editing), onOpen, tileInteraction,
                     interactive = actions && !editing && live) {
@@ -186,13 +195,14 @@ internal enum class DragSource { HOME, DRAWER, DOCK }
                         })
                         tile.kind == TileKind.STACK -> StackPreviews(origin, tile, webActive(), onAccessLost)
                         else -> RestrictedWeb(origin, webDestination(origin, tile, true) + (if (actions) "&actions=1" else ""),
-                            Modifier.fillMaxSize(), active = webActive(), backdrop = Ui.card, accessLost = onAccessLost)
+                            Modifier.fillMaxSize(), active = webActive(), backdrop = Ui.card, afterFirstFrame = true,
+                            drawn = { place?.drawn = it }, accessLost = onAccessLost)
                     }
                 }
             }
         } else {
             Spacer(Modifier.height(2.dp))
-            if(tile.kind==TileKind.FOLDER) FolderIcon(tile, folderApps) else if(app!=null)Image(app.icon.asImageBitmap(),null,Modifier.size(44.dp)) else DashboardGlyph(title,tile.target)
+            if(tile.kind==TileKind.FOLDER) FolderIcon(tile, folderApps) else if(app!=null)Image(app.icon.asImageBitmap(),null,Modifier.size(44.dp)) else DashboardGlyph(title,tile.target,Modifier.standsAt(place))
             Spacer(Modifier.height(Ui.space1))
             // At least 12 sp and legible over any part of the sky. Two lines when they fit; when a large font
             // leaves room for one, the label ends in an ellipsis instead of being cut through.
@@ -263,7 +273,7 @@ internal val AppLabel = TextStyle(fontFamily=ObservatoryBody,fontSize=Ui.textMet
             .border(Ui.cardRing,Ui.focus,RoundedCornerShape(Ui.radiusCard-Ui.cardRingInset)))
         // Native full-card hit target. Renderer HTML receives no native bridge.
         Box((if (interactive) Modifier.align(Alignment.TopEnd).size(Ui.target) else Modifier.fillMaxSize()).clearAndSetSemantics { contentDescription=title }
-            .clickable(interactionSource=interaction,indication=LocalIndication.current,role=Role.Button,onClickLabel=actionLabel,onClick=onOpen))
+            .clickable(interactionSource=interaction,indication=StillLight,role=Role.Button,onClickLabel=actionLabel,onClick=onOpen))
     }
 }
 
@@ -289,7 +299,7 @@ private const val PREVIEW_MARK_EMS = 10.5f
             val showing = current == board
             RestrictedWeb(origin, webDestination(origin, Tile(TileKind.PREVIEW, board), true),
                 Modifier.fillMaxSize().then(if (showing) Modifier else Modifier.clearAndSetSemantics {}.graphicsLayer { alpha = 0f }),
-                active = active && showing, backdrop = Ui.card, accessLost = accessLost)
+                active = active && showing, backdrop = Ui.card, afterFirstFrame = true, accessLost = accessLost)
         } }
     }
 }

@@ -146,11 +146,8 @@ public sealed class MapAnswersRun(ITestOutputHelper output)
         Directory.CreateDirectory(folder);
         foreach (var mode in new[] { ParityMode.Copies, ParityMode.Installed })
         {
-            var server = Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!;
             var name = "rhythm_map_" + Guid.NewGuid().ToString("N")[..12];
-            await using (var admin = NpgsqlDataSource.Create(server))
-            await using (var create = admin.CreateCommand($"CREATE DATABASE {name}")) await create.ExecuteNonQueryAsync();
-            var source = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString);
+            var source = await MemoryRows.NewDatabase(name);
             try
             {
                 var run = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -174,11 +171,7 @@ public sealed class MapAnswersRun(ITestOutputHelper output)
             }
             finally
             {
-                await source.DisposeAsync();
-                NpgsqlConnection.ClearAllPools();
-                await using var admin = NpgsqlDataSource.Create(server);
-                await using var drop = admin.CreateCommand($"DROP DATABASE IF EXISTS {name} WITH (FORCE)");
-                await drop.ExecuteNonQueryAsync();
+                await MemoryRows.DropDatabase(source, name);
                 TestSettings.Use();
             }
         }

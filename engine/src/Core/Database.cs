@@ -6,8 +6,9 @@ using NpgsqlTypes;
 namespace Knowledge;
 
 // An authenticated caller: its principal, role (harness, app, ingest; system for the engine's own jobs) and, for an
-// ingest principal, the plugin it writes for.
-public sealed record Caller(Guid Id, string Name, string Role, string? Plugin, Guid? ReadAs = null);
+// ingest principal, the plugin it writes for. SharedAccount: a harness token for the household's shared AI account
+// (migration 126), whose calls the door serves as the adult each one names (SharedAccount.cs).
+public sealed record Caller(Guid Id, string Name, string Role, string? Plugin, Guid? ReadAs = null, bool SharedAccount = false);
 
 public sealed class Database(NpgsqlDataSource source, ProviderPolicies? policies = null)
 {
@@ -199,24 +200,26 @@ public sealed class Database(NpgsqlDataSource source, ProviderPolicies? policies
     // The door's check. A token bound to a suspended or former person is refused like a revoked one
     // (Principals.PersonCurrent). A viewer session's credential (an app principal bound to a person, D-070) is refused too
     // once it is older than ViewerSessions.Lifetime, as the app's cookie is, and at once while app.viewers is off
-    // (`viewers` false, Program.cs), so switching viewer sessions off returns every browser to the household view. A
-    // terminal login (migration 044, the rhythm memory commands' own) is never admitted: it has no token anyone holds,
-    // and none would make it an AI client's.
+    // (`viewers` false, Program.cs), so switching viewer sessions off returns every browser to the household view; a
+    // screen's session (migration 126) the same. A terminal login (migration 044, the rhythm memory commands' own) is
+    // never admitted: it has no token anyone holds, and none would make it an AI client's. Nor is a guest (migration 122,
+    // a share's invited person), which holds none, nor a shared-account token's login for one adult (126,
+    // Principals.TokenCurrent), which only the door makes and serves.
     public async Task<Caller?> Authenticate(string token, bool viewers, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand($"""
             UPDATE principals p SET last_used_at=greatest(p.last_used_at,clock_timestamp())
-            WHERE p.token_hash=@hash AND {Principals.TokenCurrent} AND {Principals.PersonCurrent}
-              AND (p.role<>'app' OR p.person_id IS NULL OR @viewers AND {ViewerSessions.Current})
+            WHERE p.token_hash=@hash AND {Principals.TokenCurrent} AND {Principals.PersonCurrent} AND p.role<>'guest'
+              AND (p.role<>'app' OR p.person_id IS NULL AND NOT p.screen OR @viewers AND {ViewerSessions.Current})
               AND (p.role<>'reader' OR p.read_project IS NOT NULL OR p.read_as IN (SELECT p.id FROM principals p WHERE {Principals.ReadSource}))
-            RETURNING p.id,p.name,p.role,p.plugin,p.read_as
+            RETURNING p.id,p.name,p.role,p.plugin,p.read_as,p.shared_account
             """);
         cmd.Parameters.AddWithValue("hash", Hashing.Hash(token));
         cmd.Parameters.AddWithValue("viewers", viewers);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         return new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3),
-            reader.IsDBNull(4) ? null : reader.GetGuid(4));
+            reader.IsDBNull(4) ? null : reader.GetGuid(4), reader.GetBoolean(5));
     }
     public async Task<string?> RoleOf(Guid principal, CancellationToken ct)
     {

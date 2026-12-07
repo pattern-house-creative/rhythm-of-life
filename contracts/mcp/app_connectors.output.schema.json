@@ -159,6 +159,10 @@
               "required": ["address", "server", "access", "signIn", "signedInAt", "expiresAt", "capabilities", "projects"],
               "properties": {
                 "address": { "type": ["string", "null"], "maxLength": 500 },
+                "linkPrefix": {
+                  "description": "Where every link to one of this environment's sessions starts: T3's web app address, /threads/, the environment id and a slash; a session's link adds its thread. Null without an https app address. An older engine sends none.",
+                  "type": ["string", "null"], "maxLength": 1000
+                },
                 "server": {
                   "oneOf": [
                     { "type": "null" },

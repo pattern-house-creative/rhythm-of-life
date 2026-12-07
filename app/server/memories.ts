@@ -4,6 +4,7 @@ import {
   maxMemoryBody,
   memoryReads,
   memoryRequest,
+  personLevelOps,
   personLinkOps,
   personShareOps,
 } from "../src/memories.js";
@@ -14,6 +15,7 @@ import {
   EngineError,
   engineMode,
   forgetTools,
+  hasMemoryLevels,
   hasMemoryShare,
   listTools,
 } from "./engine.js";
@@ -46,10 +48,13 @@ export async function handleMemories(
   const rejected = requestGuard(request, "GET");
   if (rejected) return rejected;
   const available = await served(request.signal, fetcher);
+  if (!available || !(await hasMemoryShare(request.signal, fetcher)))
+    return json({ available });
+  // Make private and Make it mine (family-accounts.md section 7): only while the listing names them too.
   return json(
-    available && (await hasMemoryShare(request.signal, fetcher))
-      ? { available, share: true }
-      : { available },
+    (await hasMemoryLevels(request.signal, fetcher))
+      ? { available, share: true, levels: true }
+      : { available, share: true },
   );
 }
 
@@ -85,6 +90,11 @@ async function ask(request: Request, fetcher: typeof fetch) {
   if (
     personShareOps.includes(op) &&
     !(await hasMemoryShare(request.signal, fetcher))
+  )
+    return json({ error: "Invalid request" }, 400);
+  if (
+    personLevelOps.includes(op) &&
+    !(await hasMemoryLevels(request.signal, fetcher))
   )
     return json({ error: "Invalid request" }, 400);
   const on = await served(request.signal, fetcher);

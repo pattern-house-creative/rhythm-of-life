@@ -101,8 +101,10 @@ def backup(archive, staging):
     if ":" not in repository and not (Path(repository) / "config").exists():
         run([os.environ.get("RESTIC", "restic"), "init"])
     staging.mkdir(parents=True, exist_ok=False)
-    # The DB snapshot references only files already atomically published. Archive files are immutable
-    # and this platform never garbage-collects them, so copying after pg_dump is consistent.
+    # The DB snapshot references only files already atomically published. Archive files are immutable;
+    # the one removal is a lock (docs/security.md, Locked things), of an original no record names any
+    # more. A lock between pg_dump and this copy leaves the dump's row (made before the lock) without
+    # its original; its text is in the dump. Otherwise copying after pg_dump is consistent.
     run([os.environ.get("PG_DUMP", "pg_dump"), "--format=custom", "--no-owner", "--no-acl", "--file", staging / "database.dump"])
     if archive.exists():
         shutil.copytree(archive, staging / "archive", ignore=shutil.ignore_patterns("*.tmp"))

@@ -6,10 +6,13 @@ import {
   useRef,
   useState,
 } from "react";
+import type { RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useReducedMotion } from "motion/react";
 import { select } from "d3-selection";
 import { drag } from "d3-drag";
 import { zoom, zoomIdentity, zoomTransform } from "d3-zoom";
+import type { ZoomTransform } from "d3-zoom";
 import { Brain, Minus, Plus, Scan, Tags } from "lucide-react";
 import type { GraphWork } from "./knowledge";
 import {
@@ -85,6 +88,13 @@ const starParts = ".graph-node, .graph-label, .graph-hit";
 // Graph units the selected star's name keeps from its centre: outside the
 // ring of dots (r 25) drawn round it.
 const selectionClear = 27;
+// How long the camera takes to a new subject.
+const cameraMs = 650;
+// CSS px a chosen star keeps from the open sky's edges, its ring and name with
+// it, and the least open sky worth moving it into (a sheet pulled all the way
+// up leaves less).
+const sightMargin = 44;
+const leastSight = 120;
 
 // What shows of a sky on screen (CSS px), for its names to fit: the svg's
 // rectangle cut by each ancestor that clips it (`clips`, found once), and
@@ -170,7 +180,8 @@ export function Constellation({
   loading = false,
   minHeight,
   onPanStart,
-  insetBottom = 0,
+  under,
+  controlsIn,
   pinned: pinnedIds = [],
   own = false,
   still = false,
@@ -206,9 +217,14 @@ export function Constellation({
   onPanStart?: () => void;
   // Stars pinned to the sky: named first after the selection, with a soft ring.
   pinned?: string[];
-  // Screen pixels at the bottom of the sky covered by a resting panel: the
-  // camera frames records above it.
-  insetBottom?: number;
+  // The phone's sheet (Explorer.tsx), which lies over the sky's foot and shares
+  // its offset parent. However tall it is now, the camera frames records above
+  // it, a chosen star is panned out from under it, and names are placed above
+  // it. The sky itself keeps its size, so the sheet never lays it out again.
+  under?: RefObject<HTMLElement | null>;
+  // Where the sky's controls are drawn instead of over its stars: the phone's
+  // View, or nowhere while that is folded (null).
+  controlsIn?: HTMLElement | null;
   // A map part's sky (parts/MapPart.tsx), drawn beside Home's: it never seeds
   // the explorer's star positions, and a resize lays it out again once, when
   // the resize ends.
@@ -259,6 +275,12 @@ export function Constellation({
   const quiet = quietSky(width, (height * width) / 820);
   const lastCamera = useRef("");
   const cameraFrame = useRef(0);
+  // CSS px of the sky's foot under the sheet now, until when the camera is on
+  // its way to a new subject, and what a sheet that moved does to the camera.
+  const cover = useRef(0);
+  const aimedUntil = useRef(0);
+  const aimAgain = useRef(() => {});
+  const uncover = useRef(() => {});
   // A star picked up by a press and hold: the sky's layout moves it.
   const held = useRef<{
     grab: (id: string) => boolean;
@@ -440,6 +462,35 @@ export function Constellation({
   useEffect(() => {
     redraw.current();
   }, [unit]);
+  // Follows the sheet over the sky's foot, also while it is pulled or grows
+  // with what it holds. Before the camera's own effect, so a first view is
+  // framed above it.
+  useEffect(() => {
+    const sheet = under?.current,
+      sky = frame.current;
+    if (!sheet || !sky) return;
+    let placed = 0;
+    const measure = () => {
+      const box = sky.offsetParent as HTMLElement | null;
+      const foot = (box?.offsetTop ?? 0) + sky.offsetTop + sky.offsetHeight;
+      const covered = Math.max(0, foot - sheet.offsetTop);
+      if (covered === cover.current) return;
+      cover.current = covered;
+      uncover.current();
+      // Names move into the open sky once the sheet has come to rest.
+      window.clearTimeout(placed);
+      placed = window.setTimeout(() => redraw.current(), 150);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(sheet);
+    observer.observe(sky);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(placed);
+      cover.current = 0;
+    };
+  }, [under]);
   useEffect(() => {
     if (!svg.current || !layer.current) return;
     const behavior = zoom<SVGSVGElement, unknown>()
@@ -450,7 +501,8 @@ export function Constellation({
       .scaleExtent([0.55, 3.2])
       .translateExtent([
         [-410, -height / 2],
-        [1230, height * 1.5],
+        // Under a sheet the sky's foot can be brought up above it.
+        [1230, height * (under ? 2.5 : 1.5)],
       ])
       .clickDistance(5)
       .filter(
@@ -473,6 +525,7 @@ export function Constellation({
           cancelAnimationFrame(cameraFrame.current);
       })
       .on("zoom", (e) => {
+        if (e.sourceEvent) aimedUntil.current = 0;
         if (e.sourceEvent?.type === "touchmove")
           cancelAnimationFrame(cameraFrame.current);
         select(layer.current).attr("transform", e.transform.toString());
@@ -484,6 +537,32 @@ export function Constellation({
     controller.current = behavior;
     const element = select(svg.current);
     element.call(behavior).on("dblclick.zoom", null);
+    // The sky not under the sheet, in graph units: this much of its height.
+    const openSky = () => height - (cover.current * 820) / Math.max(1, width);
+    // A camera moved just enough, never zoomed, that the chosen star is in the
+    // open sky.
+    const inSight = (camera: ZoomTransform) => {
+      const star = under && selected ? graph.byId.get(selected) : undefined;
+      const px = 820 / Math.max(1, width);
+      if (!star || openSky() < leastSight * px) return camera;
+      const margin = sightMargin * px;
+      const [x, y] = camera.apply([star.x, star.y]);
+      const dx = Math.min(Math.max(x, margin), 820 - margin) - x;
+      const dy = Math.min(Math.max(y, margin), openSky() - margin) - y;
+      return Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5
+        ? camera
+        : zoomIdentity.translate(camera.x + dx, camera.y + dy).scale(camera.k);
+    };
+    // The sheet often opens with a new subject: until both have settled the
+    // camera aims above the sheet as it is now. After that a sheet that moves
+    // only pans the chosen star out from under it.
+    uncover.current = () => {
+      if (!under || !svg.current) return;
+      if (performance.now() < aimedUntil.current) return aimAgain.current();
+      const now = zoomTransform(svg.current),
+        next = inSight(now);
+      if (next !== now) element.call(behavior.transform, next);
+    };
     const fit = (ease = false) => {
       cancelAnimationFrame(cameraFrame.current);
       if (!graph.points.length) {
@@ -504,25 +583,43 @@ export function Constellation({
       // A record with no links is shown among its neighbours in the sky,
       // not alone in an empty close-up.
       const most = framed?.length && focused.length < 2 ? 1.1 : 1.65;
-      // The part of the sky not under a resting panel, in graph units.
-      const open = height - (insetBottom * 820) / Math.max(1, width);
-      const k = Math.max(
-        0.55,
-        Math.min(most, 780 / (maxX - minX), (open - 75) / (maxY - minY)),
-      );
-      // The ambient sky is already laid out to fill its frame. Fitting it
-      // again with room for names only shrank it, whenever the screen
-      // changed size after the stars arrived.
-      const target =
-        !interactive && !framed?.length
+      // The room kept at the sky's foot for its legend and controls, which a
+      // phone's sky does not have over it.
+      const foot = under ? 20 : 65;
+      const aim = () => {
+        const open = openSky();
+        const k = Math.max(
+          0.55,
+          Math.min(
+            most,
+            780 / (maxX - minX),
+            (open - foot - 10) / (maxY - minY),
+          ),
+        );
+        // The ambient sky is already laid out to fill its frame. Fitting it
+        // again with room for names only shrank it, whenever the screen
+        // changed size after the stars arrived.
+        return !interactive && !framed?.length
           ? zoomIdentity
-          : zoomIdentity
-              .translate(
-                410 - (k * (minX + maxX)) / 2,
-                (open - 65) / 2 - (k * (minY + maxY)) / 2,
-              )
-              .scale(k);
-      if (!ease || reduced || !svg.current) {
+          : inSight(
+              zoomIdentity
+                .translate(
+                  410 - (k * (minX + maxX)) / 2,
+                  (open - foot) / 2 - (k * (minY + maxY)) / 2,
+                )
+                .scale(k),
+            );
+      };
+      const target = aim();
+      const eased = ease && !reduced && !!svg.current;
+      if (under) {
+        aimedUntil.current = performance.now() + cameraMs;
+        // A glide aims again at every step by itself.
+        aimAgain.current = () => {
+          if (!eased) element.call(behavior.transform, aim());
+        };
+      }
+      if (!eased || !svg.current) {
         element.call(behavior.transform, target);
         return;
       }
@@ -530,16 +627,17 @@ export function Constellation({
       const from = zoomTransform(svg.current);
       const start = performance.now();
       const step = (now: number) => {
-        const t = Math.min(1, (now - start) / 650),
-          e = 1 - (1 - t) ** 3;
+        const t = Math.min(1, (now - start) / cameraMs),
+          e = 1 - (1 - t) ** 3,
+          to = under ? aim() : target;
         element.call(
           behavior.transform,
           zoomIdentity
             .translate(
-              from.x + (target.x - from.x) * e,
-              from.y + (target.y - from.y) * e,
+              from.x + (to.x - from.x) * e,
+              from.y + (to.y - from.y) * e,
             )
-            .scale(from.k + (target.k - from.k) * e),
+            .scale(from.k + (to.k - from.k) * e),
         );
         if (t < 1) cameraFrame.current = requestAnimationFrame(step);
       };
@@ -567,7 +665,8 @@ export function Constellation({
     path,
     focusIds,
     reduced,
-    insetBottom,
+    under,
+    selected,
     still,
   ]);
   // A glide outlives effect re-runs (so a re-render never strands the camera
@@ -661,6 +760,7 @@ export function Constellation({
         p = userPoint(x, y);
       if (!behavior || !p) return;
       cancelAnimationFrame(cameraFrame.current);
+      aimedUntil.current = 0;
       const sky = select(el),
         from = zoomTransform(el).k;
       if (touchProps.current.reduced) {
@@ -1003,7 +1103,12 @@ export function Constellation({
           right = (812 - camera.x) / camera.k;
         const top = (8 - camera.y) / camera.k,
           bottom =
-            (height - labelFloor(interactive, width) - camera.y) / camera.k;
+            (height -
+              (under
+                ? ((cover.current + 8) * 820) / Math.max(1, width)
+                : labelFloor(interactive, width)) -
+              camera.y) /
+            camera.k;
         const ctm = layer.current?.getScreenCTM?.();
         // Names fit what shows of the sky, below Home's heading and clear of
         // the explorer's zoom controls; a sky with little showing paints only
@@ -1349,6 +1454,7 @@ export function Constellation({
     textScale,
     own,
     still,
+    under,
   ]);
   // A star a pointer or the keyboard comes to rest on is named at once, also
   // on a still or paused sky; the next placement pass keeps it in place.
@@ -1359,6 +1465,7 @@ export function Constellation({
   // Zoom buttons and keys take the camera from a glide in progress.
   const adjust = (factor: number) => {
     cancelAnimationFrame(cameraFrame.current);
+    aimedUntil.current = 0;
     if (svg.current && controller.current)
       select(svg.current).call(controller.current.scaleBy, factor);
   };
@@ -1426,6 +1533,7 @@ export function Constellation({
           if (move[e.key]) {
             e.preventDefault();
             cancelAnimationFrame(cameraFrame.current);
+            aimedUntil.current = 0;
             select(svg.current).call(
               controller.current.translateBy,
               ...move[e.key],
@@ -1907,7 +2015,7 @@ export function Constellation({
         </g>
       </svg>
       {!nodes.length && (
-        <div className="graph-empty" role="status">
+        <div className="graph-empty" role="status" aria-busy={loading || undefined}>
           <h3>
             {loading
               ? "Loading the sky"
@@ -1922,26 +2030,55 @@ export function Constellation({
           </p>
         </div>
       )}
-      <div className="graph-controls" ref={controls}>
-        <button aria-label="Zoom out" onClick={() => adjust(0.8)}>
-          <Minus size={15} />
-        </button>
-        <span>{Math.round(scale * 100)}%</span>
-        <button aria-label="Zoom in" onClick={() => adjust(1.25)}>
-          <Plus size={15} />
-        </button>
-        <button aria-label="Reset graph view" onClick={reset}>
-          <Scan size={15} />
-        </button>
-        <button
-          aria-label="Show all labels"
-          title={allLabels ? "Use fewer labels" : "Show all labels"}
-          aria-pressed={allLabels}
-          onClick={() => setAllLabels((value) => !value)}
-        >
-          <Tags size={15} />
-        </button>
-      </div>
+      {controlsIn &&
+        createPortal(
+          <>
+            <button aria-label="Zoom out" onClick={() => adjust(0.8)}>
+              <Minus size={18} aria-hidden="true" />
+            </button>
+            <button aria-label="Zoom in" onClick={() => adjust(1.25)}>
+              <Plus size={18} aria-hidden="true" />
+            </button>
+            <button
+              aria-label={selected ? "Fit the chosen star" : "Fit the whole sky"}
+              title="Fit the whole sky, or the chosen star"
+              onClick={reset}
+            >
+              Fit
+            </button>
+            <button
+              aria-label="Names: show every star’s name"
+              title={allLabels ? "Use fewer names" : "Show every name"}
+              aria-pressed={allLabels}
+              onClick={() => setAllLabels((value) => !value)}
+            >
+              Names
+            </button>
+          </>,
+          controlsIn,
+        )}
+      {controlsIn === undefined && (
+        <div className="graph-controls" ref={controls}>
+          <button aria-label="Zoom out" onClick={() => adjust(0.8)}>
+            <Minus size={15} />
+          </button>
+          <span>{Math.round(scale * 100)}%</span>
+          <button aria-label="Zoom in" onClick={() => adjust(1.25)}>
+            <Plus size={15} />
+          </button>
+          <button aria-label="Reset graph view" onClick={reset}>
+            <Scan size={15} />
+          </button>
+          <button
+            aria-label="Show all labels"
+            title={allLabels ? "Use fewer labels" : "Show all labels"}
+            aria-pressed={allLabels}
+            onClick={() => setAllLabels((value) => !value)}
+          >
+            <Tags size={15} />
+          </button>
+        </div>
+      )}
       {interactive && (
         <p className="graph-hint">Drag a star · Pan the sky · Scroll to zoom</p>
       )}

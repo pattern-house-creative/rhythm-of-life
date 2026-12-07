@@ -606,10 +606,14 @@ public sealed class CaptureEndpointTests(DatabaseFixture fixture) : IClassFixtur
 
         // A mirror it made in one mode is not rewritten from another scope.
         await Mode("off");
+        var delivery = new { text = "DEMO: a retried capture.", idempotencyKey = "scope-switch-retry" };
+        var original = await door.Post(alex.Token, Body(delivery));
+        Assert.Equal(Id(original.Body), Id((await door.Post(alex.Token, Body(delivery))).Body));
         var kept = await door.Post(alex.Token, Body(new { text = "DEMO: a mirror written with scopes off.", mirror = "scope:item/1" }));
         Assert.Equal("household", (await Row(Id(kept.Body))).Subject);
         await Refused(alex.Token, new { text = "DEMO: Alex's token, a private memory with scopes off.", scope = "private" });
         await Mode("on");
+        await Refused(alex.Token, delivery);
         var (status, moved) = await door.Post(alex.Token, Body(new { text = "DEMO: the mirror again, from her private scope.", mirror = "scope:item/1" }));
         Assert.Equal((HttpStatusCode.Forbidden, "forbidden"), (status, Code(moved)));
         Assert.Equal("DEMO: a mirror written with scopes off.", (await Row(Id(kept.Body))).Content);
@@ -653,7 +657,7 @@ public sealed class CaptureEndpointTests(DatabaseFixture fixture) : IClassFixtur
 
         // The ordinary token command still makes no capture token, and a capture token is one more name it never overwrites.
         var e = await Assert.ThrowsAsync<ArgumentException>(() => People.Create("gone-role", "capture", null, null, Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")), default));
-        Assert.Equal("role is harness, ingest, reader or work-hook", e.Message);
+        Assert.Equal("role is harness, ingest, reader, work-hook or share-door", e.Message);
     }
 
     // What the person owes is theirs to say: the tag task from outside, as a field or in the words, is dropped and reported, so a
@@ -1085,7 +1089,7 @@ public sealed class CaptureEndpointTests(DatabaseFixture fixture) : IClassFixtur
             Assert.Contains("Revoked 1 token(s)", o.ToString());
             // The token command takes no capture role: the setting's own command makes them.
             var refused = await Assert.ThrowsAsync<ArgumentException>(() => TokenCommand.Token(deploy, ["create", "cli-role", "--role", "capture"], new StringWriter(), People));
-            Assert.Equal("role is harness, ingest, reader or work-hook", refused.Message);
+            Assert.Equal("role is harness, ingest, reader, work-hook or share-door", refused.Message);
         }
         finally { Directory.Delete(root, true); }
     }

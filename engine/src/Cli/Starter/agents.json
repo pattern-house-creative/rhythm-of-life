@@ -1,6 +1,6 @@
 {
-  "title": "Agents",
-  "description": "Agent Team: answer questions and checks, close what waits in Review for you, steer agents, keep the model pool and pick up hand-offs from one drill-down page.",
+  "title": "Agents · Sky",
+  "description": "Agent Team as a sky: answer questions and checks, close what waits in Review for you, steer agents, keep the model pool and pick up hand-offs, over a solar system of your agents.",
   "feeds": [
     { "name": "team", "kind": "team" },
     { "name": "sessions", "kind": "sessions" },
@@ -12,17 +12,6 @@
         "state": ["ready", "active", "review"]
       },
       "limit": 200
-    },
-    {
-      "name": "milestones",
-      "kind": "memories",
-      "where": {
-        "work": true,
-        "workType": "feature",
-        "state": { "not": ["done", "cancelled"] },
-        "status": { "not": ["deprecated"] }
-      },
-      "limit": 60
     }
   ],
   "writes": [
@@ -39,5 +28,5 @@
     { "name": "rules", "kind": "team", "verb": "rules" },
     { "name": "close", "kind": "team", "verb": "close" }
   ],
-  "note": "Installed from Rhythm starter version 16. Needs you lists each ticket in Review that is yours to close, milestones included, with Close and its one line."
+  "note": "Installed from Rhythm starter version 29. Agent Team's Sky, one of its views built from one shared core, with a View row to the others."
 }

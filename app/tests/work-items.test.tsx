@@ -44,7 +44,9 @@ import {
   project,
   uuid,
 } from "./memoryFake";
+import { openFilter, openMore } from "./memoryReach";
 import { record, relation } from "./synthetic";
+import { fromView } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -138,12 +140,7 @@ function working(memories: Memory[], on = true) {
       (r.workPriority === undefined ||
         (m.work.priority ?? 0) === r.workPriority));
   call.mockImplementation(async (request: Record<string, unknown>) => {
-    const rest = Object.fromEntries(
-      Object.entries(request).filter(([name]) => !name.startsWith("work")),
-    );
-    const answer = await plain(rest);
-    // The request the view sent is the one recorded, its work filter included.
-    fake.calls[fake.calls.length - 1] = request;
+    const answer = await plain(request);
     if (request.op === "list" && answer.ok)
       return {
         ...answer,
@@ -174,9 +171,7 @@ async function opened(client: MemoryClient, nodes: GraphNode[] = []) {
       knowledge={controller(page, { memories: client })}
     />,
   );
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Memories" }),
-  );
+  await userEvent.click(await fromView("Memories"));
   return screen.findByRole("region", { name: "Memories" });
 }
 
@@ -485,19 +480,23 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       name: "Recent memories",
     });
     expect(await within(list).findAllByRole("listitem")).toHaveLength(4);
-    // A work item's row says what it is, before what every row says; an ordinary memory's is as it was.
+    // A work item's row says what it is, before what every row says; an ordinary memory's is as it was. A phone's row is its words, its
+    // day and its collection, and the rest shows once it is open (memory-phone-controls.test.tsx).
     const row = (words: RegExp) =>
       within(list).getByText(words).closest("li") as HTMLElement;
-    expect(
-      within(row(/gate latch sticks/)).getByText(
-        /^Bug · backlog · priority 2 · Draft/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(row(/seed trays/)).getByText(/^Task · done · Draft/),
-    ).toBeInTheDocument();
-    expect(within(row(/number 14/)).getByText(/^Draft/)).toBeInTheDocument();
+    if (size === "desktop") {
+      expect(
+        within(row(/gate latch sticks/)).getByText(
+          /^Bug · backlog · priority 2 · Draft/,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(row(/seed trays/)).getByText(/^Task · done · Draft/),
+      ).toBeInTheDocument();
+      expect(within(row(/number 14/)).getByText(/^Draft/)).toBeInTheDocument();
+    } else expect(row(/gate latch sticks/)).not.toHaveTextContent(/Bug|Draft/);
 
+    openFilter();
     const filters = within(region).getByRole("group", {
       name: "Filter these memories",
     });
@@ -582,7 +581,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     expect(within(list).getByText(/seed trays/)).toBeInTheDocument();
     // Clear filters takes the work filter off with the rest.
     await userEvent.click(
-      within(filters).getByRole("button", { name: "Clear filters" }),
+      within(region).getByRole("button", { name: "Clear filters" }),
     );
     await waitFor(() =>
       expect(fake.asked("list").at(-1)).toEqual({ op: "list", limit: 20 }),
@@ -645,19 +644,22 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const row = (words: RegExp) =>
       within(list).getByText(words).closest("li") as HTMLElement;
     await within(list).findByText(/rain gauge/);
-    expect(
-      within(row(/gate latch sticks/)).getByText(
-        /^Bug · backlog · priority 2 · for Sam · Draft/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(row(/rain gauge/)).getByText(
-        /^Feature · active · priority 1 · for Rain gauge - claude-code · claimed by Rain gauge - claude-code until 11:30 · Draft/,
-      ),
-    ).toBeInTheDocument();
+    if (size === "desktop") {
+      expect(
+        within(row(/gate latch sticks/)).getByText(
+          /^Bug · backlog · priority 2 · for Sam · Draft/,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(row(/rain gauge/)).getByText(
+          /^Feature · active · priority 1 · for Rain gauge - claude-code · claimed by Rain gauge - claude-code until 11:30 · Draft/,
+        ),
+      ).toBeInTheDocument();
+    }
 
     // Opened, it says who holds it until when, and Release claim lets it go; the memory itself does not change.
     await userEvent.click(within(list).getByText(/rain gauge/));
+    await openMore();
     expect(
       await within(region).findByText(
         "Work item: Feature · active · priority 1 · for Rain gauge - claude-code",
@@ -700,6 +702,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       }),
     ]) {
       const view = await opened(fake.client);
+      openFilter();
       const filters = within(view).getByRole("group", {
         name: "Filter these memories",
       });

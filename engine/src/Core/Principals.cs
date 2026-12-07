@@ -48,11 +48,11 @@ public sealed partial class Principals(NpgsqlDataSource source)
         await using var tx = await c.BeginTransactionAsync(ct);
         await Database.Execute(c, tx, "SELECT pg_advisory_xact_lock(61984423)", ct);
         await AdminAudit.As(c, tx, AdminActor.AppToken, ct);
-        await using (var find = Database.Command(c, tx, "SELECT id FROM principals WHERE role='app' AND person_id IS NULL AND enabled AND token_hash=@h", ("h", hash)))
+        await using (var find = Database.Command(c, tx, "SELECT id FROM principals WHERE role='app' AND person_id IS NULL AND NOT screen AND enabled AND token_hash=@h", ("h", hash)))
             if (await find.ExecuteScalarAsync(ct) is Guid same) { await tx.CommitAsync(ct); return same; }
         await using (var off = Database.Command(c, tx, "UPDATE principals SET enabled=false WHERE role='app' AND enabled")) await off.ExecuteNonQueryAsync(ct);
         // The file is the authority: a restore's quarantine disables every token, and the app's comes back from its file.
-        await using (var back = Database.Command(c, tx, "UPDATE principals SET enabled=true WHERE role='app' AND person_id IS NULL AND token_hash=@h RETURNING id", ("h", hash)))
+        await using (var back = Database.Command(c, tx, "UPDATE principals SET enabled=true WHERE role='app' AND person_id IS NULL AND NOT screen AND token_hash=@h RETURNING id", ("h", hash)))
             if (await back.ExecuteScalarAsync(ct) is Guid again) { await tx.CommitAsync(ct); return again; }
         var id = Guid.NewGuid();
         await using (var insert = Database.Command(c, tx, "INSERT INTO principals(id,name,token_hash,role) VALUES(@id,@n,@h,'app')", ("id", id), ("n", AppName), ("h", hash)))
@@ -68,17 +68,19 @@ public sealed partial class Principals(NpgsqlDataSource source)
     public Task<Guid> Create(string name, string role, string? plugin, string output, CancellationToken ct) => Create(name, role, plugin, null, output, ct);
 
     public async Task<Guid> Create(string name, string role, string? plugin, string? person, string output, CancellationToken ct,
-        DateTimeOffset? expiresAt = null, Guid? readProject = null, string? readAs = null)
+        DateTimeOffset? expiresAt = null, Guid? readProject = null, string? readAs = null, bool sharedAccount = false)
     {
+        if (sharedAccount && (role != "harness" || person is not null || readProject.HasValue || readAs is not null))
+            throw new ArgumentException("--shared-account is a harness token with no person: each call names the adult it acts for (docs/security.md, The shared AI account)");
         if (!NamePattern().IsMatch(name) || name is AppName or GraphName) throw new ArgumentException("name is 1-40 lower case letters, digits, '-', '_' or ':', and not app or graph");
-        if (role is not ("harness" or "ingest" or "reader" or "work-hook")) throw new ArgumentException("role is harness, ingest, reader or work-hook");
+        if (role is not ("harness" or "ingest" or "reader" or "work-hook" or "share-door")) throw new ArgumentException("role is harness, ingest, reader, work-hook or share-door");
         if ((role == "reader") != (readProject.HasValue || readAs is not null) || readProject.HasValue && readAs is not null)
             throw new ArgumentException("A reader requires exactly one of --read-as or --project; these options are for readers only");
         if (role == "ingest" != (plugin is not null) || plugin is not null && !RhythmConfig.AdapterPattern().IsMatch(plugin))
             throw new ArgumentException("an ingest token names its plugin (--plugin <name>), and only an ingest token does");
         if (person is not null && role is not ("harness" or "work-hook"))
             throw new ArgumentException("--person is for a harness or work-hook token (an AI client, or a work hook that reads as that person); an ingest token writes for its plugin, never as a person");
-        return await Make(name, role, plugin, person, output, expiresAt, ct, readProject, readAs);
+        return await Make(name, role, plugin, person, output, expiresAt, ct, readProject, readAs, sharedAccount);
     }
 
     // A capture token (rhythm capture connect, SB-P7-01): it writes into one scope, a person's private scope once scopes are
@@ -90,7 +92,7 @@ public sealed partial class Principals(NpgsqlDataSource source)
     }
 
     async Task<Guid> Make(string name, string role, string? plugin, string? person, string output, DateTimeOffset? expiresAt, CancellationToken ct,
-        Guid? readProject = null, string? readAs = null)
+        Guid? readProject = null, string? readAs = null, bool sharedAccount = false)
     {
         if (expiresAt <= DateTimeOffset.UtcNow) throw new ArgumentException("The token expiry must be in the future");
         var full = Path.GetFullPath(output);
@@ -127,8 +129,9 @@ public sealed partial class Principals(NpgsqlDataSource source)
             await using var original = Database.Command(c, tx, $"SELECT id FROM principals p WHERE p.name=@name AND {ReadSource} FOR SHARE", ("name", readAs));
             sourceId = await original.ExecuteScalarAsync(ct) as Guid? ?? throw new ArgumentException("--read-as needs a current non-terminal harness credential name");
         }
-        await using (var insert = Database.Command(c, tx, "INSERT INTO principals(id,name,token_hash,role,plugin,person_id,expires_at,read_project,read_as) VALUES(@id,@n,@h,@r,@p,@person,@expires,@project,@source)",
-            ("id", id), ("n", name), ("h", Hashing.Hash(token)), ("r", role), ("p", plugin), ("person", person), ("expires", expiresAt?.ToUniversalTime()), ("project", readProject), ("source", sourceId)))
+        await using (var insert = Database.Command(c, tx, "INSERT INTO principals(id,name,token_hash,role,plugin,person_id,expires_at,read_project,read_as,shared_account) VALUES(@id,@n,@h,@r,@p,@person,@expires,@project,@source,@shared)",
+            ("id", id), ("n", name), ("h", Hashing.Hash(token)), ("r", role), ("p", plugin), ("person", person), ("expires", expiresAt?.ToUniversalTime()), ("project", readProject), ("source", sourceId),
+            ("shared", sharedAccount)))
         {
             insert.Parameters["source"].NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid;
             insert.Parameters["project"].NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid;
@@ -151,7 +154,9 @@ public sealed partial class Principals(NpgsqlDataSource source)
     // like a revoked one, whatever its enabled flag says (docs/dev/memory.md section 3). Database.Authenticate and
     // Enabled take this condition on `p`.
     public const string PersonCurrent = "(p.person_id IS NULL OR EXISTS(SELECT 1 FROM subjects s WHERE s.id=p.person_id AND s.status='current'))";
-    public const string TokenCurrent = "p.enabled AND NOT p.terminal AND (p.expires_at IS NULL OR p.expires_at>clock_timestamp())";
+    // A shared-account token's login for one adult (migration 126, delegate_of) holds no token either: only the door makes
+    // and serves it, behind its token (SharedAccount).
+    public const string TokenCurrent = "p.enabled AND NOT p.terminal AND p.delegate_of IS NULL AND (p.expires_at IS NULL OR p.expires_at>clock_timestamp())";
     public const string ReadSource = "p.role='harness' AND " + TokenCurrent + " AND " + PersonCurrent;
 
     // Whether a token still opens the engine as a harness (`rhythm up` checks the token files it points people to).
@@ -162,27 +167,39 @@ public sealed partial class Principals(NpgsqlDataSource source)
         return await cmd.ExecuteScalarAsync(ct) is true;
     }
 
-    // rhythm token revoke <name>: a harness, reader, plugin, capture or work-hook token, or a viewer session's credential (an
+    // rhythm token revoke <name>: a harness, reader, plugin, capture, work-hook or share-door token, or a viewer session's credential (an
     // app principal bound to a person, D-070), which token list shows; never the shared app token's principal, whose file is its authority. A
     // capture token's mirrors stay, read-only, until rhythm capture disconnect moves them to the trash (migration 067).
-    public Task<int> Revoke(string name, CancellationToken ct) => AsHost(
-        "UPDATE principals SET enabled=false WHERE name=@n AND (role IN ('harness','reader','ingest','capture','work-hook') OR role='app' AND person_id IS NOT NULL) AND enabled",
-        ct, ("n", name));
+    // A shared-account token's logins for each adult (migration 126) end with it.
+    public Task<int> Revoke(string name, CancellationToken ct) => AsHost($"""
+        WITH delegates AS (UPDATE principals SET enabled=false WHERE enabled AND delegate_of IN (SELECT id FROM principals WHERE {Revocable}))
+        UPDATE principals SET enabled=false WHERE {Revocable}
+        """, ct, ("n", name));
+
+    const string Revocable = "name=@n AND delegate_of IS NULL AND enabled AND (role IN ('harness','reader','ingest','capture','work-hook','share-door') OR role='app' AND (person_id IS NOT NULL OR screen))";
 
     // After a leak (rhythm token revoke --all): every token anyone was given is disabled at once, for good: each harness,
-    // reader, plugin, capture and work-hook token, a viewer session's credential (an app principal bound to a person, D-070)
-    // and any legacy one.
+    // reader, plugin, capture, work-hook and share-door token, a viewer session's credential (an app principal bound to a
+    // person, D-070) and any legacy one. A share's guests hold no token and are left as they are: the share door's token
+    // going ends every guest's reads until a new one is made.
     // The shared app token's principal is left alone: its file is the authority and the engine takes it back from there
     // every minute (SyncApp), so it is replaced by writing a new file, not here. The engine's own principals have no
     // usable token. Nothing turns a disabled token on again: new ones are made with token create (capture connect for a
     // capture token).
     public Task<int> RevokeAll(CancellationToken ct) => AsHost(
-        "UPDATE principals SET enabled=false WHERE enabled AND (role IN ('harness','reader','ingest','legacy','capture','work-hook') OR role='app' AND person_id IS NOT NULL)", ct);
+        "UPDATE principals SET enabled=false WHERE enabled AND (role IN ('harness','reader','ingest','legacy','capture','work-hook','share-door') OR role='app' AND (person_id IS NOT NULL OR screen))", ct);
 
     // Whether any work-hook token is enabled now, which is what token revoke --all's message says.
     public async Task<bool> AnyWorkHook(CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("SELECT EXISTS(SELECT 1 FROM principals WHERE role='work-hook' AND enabled)");
+        return await cmd.ExecuteScalarAsync(ct) is true;
+    }
+
+    // Whether a share-door token is enabled now, which is what token revoke --all's message says.
+    public async Task<bool> AnyShareDoor(CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT EXISTS(SELECT 1 FROM principals WHERE role='share-door' AND enabled)");
         return await cmd.ExecuteScalarAsync(ct) is true;
     }
 
@@ -275,10 +292,11 @@ public sealed partial class Principals(NpgsqlDataSource source)
     {
         var rows = new List<Token>();
         await using var cmd = source.CreateCommand($"""
-            SELECT p.name,CASE WHEN p.terminal THEN 'terminal' ELSE p.role END,p.plugin,p.person_id,s.status,p.created_at,
-              (p.role='app' AND p.person_id IS NOT NULL AND NOT {ViewerSessions.Current}),p.id,p.last_used_at,p.expires_at,p.read_project,original.name
+            SELECT p.name,CASE WHEN p.terminal THEN 'terminal' WHEN p.shared_account THEN 'shared-account' WHEN p.screen THEN 'screen' ELSE p.role END,
+              p.plugin,p.person_id,s.status,p.created_at,
+              ({ViewerSessions.IsSession} AND NOT {ViewerSessions.Current}),p.id,p.last_used_at,p.expires_at,p.read_project,original.name
             FROM principals p LEFT JOIN subjects s ON s.id=p.person_id LEFT JOIN principals original ON original.id=p.read_as
-            WHERE p.enabled AND p.role IN ('harness','reader','app','ingest','capture','work-hook') ORDER BY p.role,p.name,p.created_at
+            WHERE p.enabled AND p.delegate_of IS NULL AND p.role IN ('harness','reader','app','ingest','capture','work-hook','share-door') ORDER BY p.role,p.name,p.created_at
             """);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
@@ -297,13 +315,75 @@ public sealed partial class Principals(NpgsqlDataSource source)
     // The offboardings on the same database (SB-P7-13, Core/Offboarding.cs), which rhythm person list and unsuspend name.
     public Offboardings Offboardings => new(source);
 
+    // The mark (migration 132; docs/security.md, A project's charter): one enabled AI client's login (harness), bound to one
+    // current person, marked as speaking for them in a conversation, so its change of a project's charter lands and its
+    // grill may set a project's ship rule and permission mode. A shared account's token is never marked whole: its login for
+    // one adult (<token>/<person>, made the first time the account is used for them) is. Client, when given, narrows the mark
+    // to calls whose client label is exactly that: an extra layer only, since a label is the client's own word. Off by default;
+    // only the operator sets it, here. Each change is an admin_events row.
+    public sealed record Mark(string Name, string Person, string? Client, DateTimeOffset At);
+
+    public async Task<Mark> SetMark(string name, string? client, CancellationToken ct)
+    {
+        if (client is not null && (client.Length is < 1 or > 80 || client.Any(char.IsControl)))
+            throw new ArgumentException("--client is the client's label as it gives it, 1 to 80 characters");
+        await using var c = await source.OpenConnectionAsync(ct);
+        await using var tx = await c.BeginTransactionAsync(ct);
+        await using (var why = Database.Command(c, tx, """
+            SELECT p.role,p.person_id,p.terminal,p.shared_account,s.status FROM principals p LEFT JOIN subjects s ON s.id=p.person_id
+            WHERE p.name=@n AND p.enabled ORDER BY p.created_at DESC LIMIT 1
+            """, ("n", name)))
+        await using (var r = await why.ExecuteReaderAsync(ct))
+        {
+            if (!await r.ReadAsync(ct))
+                throw new ArgumentException(name.Contains('/')
+                    ? $"No login {name} yet: a shared account's login for one adult is made the first time the account is used for them. Use it once, then mark it"
+                    : $"No enabled login {name}: ./rhythm token list names them");
+            if (r.GetBoolean(3))
+                throw new ArgumentException($"{name} is a shared account's token, which acts for whichever adult each call names: mark its login for one adult, {name}/<person>, instead");
+            if (r.GetString(0) != "harness" || r.GetBoolean(2))
+                throw new ArgumentException($"{name} is no AI client's token: only one may be marked as speaking for its person");
+            if (r.IsDBNull(1)) throw new ArgumentException($"{name} speaks for no person (the household view): only a login bound to one person may speak for them");
+            if (r.IsDBNull(4) || r.GetString(4) != "current") throw new ArgumentException($"{name} speaks for someone who is not a current person here");
+        }
+        Mark? marked = null;
+        await using (var set = Database.Command(c, tx, """
+            UPDATE principals SET marked_at=coalesce(marked_at,now()),marked_client=@client
+            WHERE name=@n AND enabled AND role='harness' AND person_id IS NOT NULL AND NOT terminal AND NOT shared_account
+            RETURNING name,person_id,marked_client,marked_at
+            """, ("n", name), ("client", client)))
+        await using (var r = await set.ExecuteReaderAsync(ct))
+            if (await r.ReadAsync(ct)) marked = new(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetFieldValue<DateTimeOffset>(3));
+        await tx.CommitAsync(ct);
+        return marked ?? throw new ArgumentException($"No enabled login {name}: ./rhythm token list names them");
+    }
+
+    // The mark taken off: the login's change of a charter is a suggestion again. Answers how many it took off (0 or 1).
+    public async Task<int> Unmark(string name, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("UPDATE principals SET marked_at=NULL,marked_client=NULL WHERE name=@n AND marked_at IS NOT NULL");
+        cmd.Parameters.AddWithValue("n", name);
+        return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    // Every enabled login marked now, a shared account's logins for one adult among them.
+    public async Task<IReadOnlyList<Mark>> Marks(CancellationToken ct)
+    {
+        var rows = new List<Mark>();
+        await using var cmd = source.CreateCommand("SELECT name,person_id,marked_client,marked_at FROM principals WHERE enabled AND marked_at IS NOT NULL ORDER BY name");
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct)) rows.Add(new(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetFieldValue<DateTimeOffset>(3)));
+        return rows;
+    }
+
     // The people this install knows, with their status, Family membership and enabled tokens (rhythm person list). A
-    // terminal login (044) holds no token anyone has, so it is not counted among them.
+    // terminal login (044) holds no token anyone has, so it is not counted among them, nor a shared-account token's login
+    // for them (126).
     public async Task<IReadOnlyList<(string Id, string Status, string? Family, int Tokens)>> People(CancellationToken ct)
     {
         var rows = new List<(string, string, string?, int)>();
         await using var cmd = source.CreateCommand("""
-            SELECT s.id,s.status,m.role,(SELECT count(*) FROM principals p WHERE p.person_id=s.id AND p.enabled AND NOT p.terminal)::int
+            SELECT s.id,s.status,m.role,(SELECT count(*) FROM principals p WHERE p.person_id=s.id AND p.enabled AND NOT p.terminal AND p.delegate_of IS NULL)::int
             FROM subjects s LEFT JOIN memberships m ON m.person_id=s.id WHERE s.kind='person' ORDER BY s.id
             """);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
@@ -372,12 +452,17 @@ public sealed partial class Principals(NpgsqlDataSource source)
     // rhythm family add: `person`, someone in people, joins Family as a member (section 4: after the switch's first start
     // nobody joins but by this). A suspended member reads nothing until the suspension is lifted. The answer: whether
     // they were added (false: already in Family) and their status.
-    public async Task<(bool Added, string Status)> Join(string person, CancellationToken ct)
+    // `actor`: the Members page's admin (Members), checked again in this transaction; the host's otherwise. `current`: the
+    // Members page's invite, which also makes a code, so a suspended person is refused here and nothing changes.
+    public async Task<(bool Added, string Status)> Join(string person, CancellationToken ct, AdminActor? actor = null, bool current = false)
     {
         await using var c = await source.OpenConnectionAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
-        await AdminAudit.As(c, tx, AdminActor.Host, ct);
+        if (actor?.Principal is { } login) await Members.Check(c, tx, login, ct);
+        await AdminAudit.As(c, tx, actor ?? AdminActor.Host, ct);
         var status = await InPeople(c, tx, person, "cannot join Family", ct);
+        if (current && status != "current")
+            throw new ArgumentException($"{person} is suspended; lift it first (rhythm person unsuspend {person})");
         var added = await Change(c, tx, "INSERT INTO memberships(person_id) VALUES(@p) ON CONFLICT DO NOTHING", ct, ("p", person));
         await tx.CommitAsync(ct);
         return (added == 1, status);
@@ -386,11 +471,19 @@ public sealed partial class Principals(NpgsqlDataSource source)
     // rhythm family remove: `person` leaves Family at once, an admin role with it. Their private records, the Family
     // records they wrote and their source shares stay. The answer: the role they had (null: they were not in Family) and
     // whether Family still has an admin.
-    public async Task<(string? Role, bool Admins)> Leave(string person, CancellationToken ct)
+    // `actor`: the Members page's admin (Members), checked again in this transaction, which also ends the person's sessions
+    // and unused codes in the same step; the host's otherwise.
+    public async Task<(string? Role, bool Admins)> Leave(string person, CancellationToken ct, AdminActor? actor = null)
     {
         await using var c = await source.OpenConnectionAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
-        await AdminAudit.As(c, tx, AdminActor.Host, ct);
+        if (actor?.Principal is { } login) await Members.Check(c, tx, login, ct);
+        await AdminAudit.As(c, tx, actor ?? AdminActor.Host, ct);
+        if (actor is not null)
+        {
+            await Change(c, tx, "UPDATE principals SET enabled=false WHERE person_id=@p AND role='app' AND enabled", ct, ("p", person));
+            await Change(c, tx, "DELETE FROM viewer_codes WHERE person_id=@p AND used_at IS NULL", ct, ("p", person));
+        }
         await Person(c, tx, person, ct);
         string? role;
         await using (var cmd = Database.Command(c, tx, "DELETE FROM memberships WHERE person_id=@p RETURNING role", ("p", person)))
@@ -474,7 +567,8 @@ public sealed partial class Principals(NpgsqlDataSource source)
     // every record, so it is refused while anything private of Rhythm's own exists. Private native memories (trashed ones
     // included), the private earlier versions of memories since shared into Family, and private memory projects: with
     // scopes off a private memory is refused (D-048), so none may outlive the switch. A save_document copy, insight or
-    // dashboard can cite a private memory only while that memory exists, which refuses already. Adapter rows go back to
+    // dashboard can cite a private memory only while that memory exists, which refuses already. A dashboard that
+    // landed in its person's Private or moved there also refuses on its own. Adapter rows go back to
     // the household model they had before, and the preview counts them.
     const string PrivateNative = """
         SELECT subject_id,'private memories',count(*) FROM memories WHERE scope='private' GROUP BY 1
@@ -483,6 +577,9 @@ public sealed partial class Principals(NpgsqlDataSource source)
         UNION ALL SELECT e.subject_id,'earlier private changes of memories now in Family',count(*) FROM memory_events e
           JOIN memories m ON m.id=e.memory_id WHERE e.subject_id<>'household' AND m.scope<>'private' GROUP BY 1
         UNION ALL SELECT subject_id,'private memory projects',count(*) FROM memory_projects WHERE subject_id<>'household' GROUP BY 1
+        UNION ALL SELECT author_id,'private collection settings',count(*) FROM memory_projects WHERE subject_id='household'
+          AND (coalesce(private_description,'')<>'' OR cardinality(private_aliases)>0) GROUP BY 1
+        UNION ALL SELECT subject_id,'private dashboards',count(*) FROM dashboards WHERE private_by IS NOT NULL AND scope='private' GROUP BY 1
         ORDER BY 1,2
         """;
     public sealed record SwitchOffPreview(IReadOnlyList<(string Person, string What, long Count)> Private,

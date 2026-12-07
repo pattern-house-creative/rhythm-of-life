@@ -10,7 +10,7 @@
     "actions": { "open": 0, "recent": [] },
     "createdAt": "2026-10-28T12:00:00Z", "updatedAt": "2026-10-28T12:00:00Z",
     "runtime": {
-      "address": "https://t3.example.invalid/mcp", "server": { "name": "t3-code", "version": "0.1.11" }, "access": "operate", "level": "full", "signIn": 1,
+      "address": "https://t3.example.invalid/mcp", "linkPrefix": "https://app.t3.example.invalid/threads/env-demo-0001/", "server": { "name": "t3-code", "version": "0.1.11" }, "access": "operate", "level": "full", "signIn": 1,
       "signedInAt": "2026-10-28T12:00:00Z", "expiresAt": "2026-11-27T12:00:00Z",
       "capabilities": {
         "observe": { "supported": true, "reason": null },

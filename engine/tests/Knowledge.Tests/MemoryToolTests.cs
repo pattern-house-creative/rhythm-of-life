@@ -262,8 +262,21 @@ public sealed class MemoryToolTests
             var success = contract["anyOf"]![0]!;
             if (success["$ref"] is { } reference)
                 success = JsonNode.Parse(File.ReadAllText(Path.Combine(Schemas.Folder("mcp"), "memory.defs.schema.json")))!["$defs"]![((string)reference!).Split('/')[^1]]!;
-            Assert.Equal(success["properties"]!.AsObject().Select(p => p.Key), listed.GetProperty("properties").EnumerateObject().Select(p => p.Name));
-            Assert.Equal(success["required"]!.AsArray().Select(r => (string)r!), listed.GetProperty("required").EnumerateArray().Select(r => r.GetString()));
+            // A tool whose change of a charter may be stored as a suggestion instead (migration 132) lists both answers: the
+            // write's fields first, then the suggestion's own, each answer's required fields under its anyOf branch.
+            var names = listed.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToArray();
+            var own = success["properties"]!.AsObject().Select(p => p.Key).ToArray();
+            Assert.Equal(own, names.Take(own.Length));
+            var required = listed.TryGetProperty("anyOf", out var answers) ? answers[0].GetProperty("required") : listed.GetProperty("required");
+            Assert.Equal(success["required"]!.AsArray().Select(r => (string)r!), required.EnumerateArray().Select(r => r.GetString()));
+            if (tool.Name is "append" or "update")
+            {
+                var suggested = JsonNode.Parse(File.ReadAllText(Path.Combine(Schemas.Folder("mcp"), "memory.defs.schema.json")))!["$defs"]!["suggested"]!;
+                Assert.Equal("memory.defs.schema.json#/$defs/suggested", (string?)contract["anyOf"]![1]!["$ref"]);
+                Assert.Equal(suggested["properties"]!.AsObject().Select(p => p.Key).Except(own), names.Skip(own.Length));
+                Assert.Equal(suggested["required"]!.AsArray().Select(r => (string)r!), answers[1].GetProperty("required").EnumerateArray().Select(r => r.GetString()));
+            }
+            else Assert.Equal(own, names);
             foreach (var token in new[] { "{people}", "{subjects}", "{first}", "{instance}" }) Assert.DoesNotContain(token, tool.Description);
             Assert.Contains("Test install", tool.Description);
         }
@@ -273,12 +286,14 @@ public sealed class MemoryToolTests
         Assert.Equal(MemoryToolSettings.HistoryEvents,
             System.Text.RegularExpressions.Regex.Match(history, @"what happened \(([a-z_, ]+)\)").Groups[1].Value.Split(", "));
         // That list is every event a migration writes on a memory's audit row (the first word its VALUES name), but a
-        // purge's, after which the memory has no history to read, a share's, which it names only with memory.share on
-        // (MemoryShareToolTests), and a work item's, which it names only with memory.work on (MemoryWorkToolTests).
+        // purge's and a lock's (139), after each of which the memory has no history to read, a share's, which it names only
+        // with memory.share on (MemoryShareToolTests), and a work item's, which it names only with memory.work on
+        // (MemoryWorkToolTests).
         var migrations = Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", "..", "migrations"]);
         var written = Directory.GetFiles(migrations, "*.sql").SelectMany(f => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(f),
             @"INSERT INTO memory_events\(memory_id,[^)]*\)\s*VALUES\([^']*'([a-z_]+)'").Select(m => m.Groups[1].Value)).ToHashSet();
         Assert.True(written.Remove("purged"));
+        Assert.True(written.Remove("locked"));
         Assert.Equal(MemoryToolSettings.HistoryEvents.Concat(MemoryToolSettings.ShareEvents).Concat(MemoryToolSettings.WorkEvents).Order(), written.Order());
         // Nothing among them releases, deletes for good, shares or slots: those are a person's, or another item's.
         Assert.DoesNotContain(tools, t => t.ProtocolTool.Name.Contains("delete") || t.ProtocolTool.Name.Contains("release")

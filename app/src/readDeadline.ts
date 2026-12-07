@@ -1,3 +1,14 @@
+export class ReadFailed extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super("Access or source unavailable. Reload to verify access.");
+    this.status = status;
+  }
+}
+
+export const accessRefused = (error: unknown) =>
+  error instanceof ReadFailed && [401, 403, 404].includes(error.status);
+
 // AbortSignal.any is absent on older Android System WebViews. Keep cancellation
 // and bounded reads without a global polyfill, retaining the caller's reason.
 export async function readDeadline<T>(

@@ -577,7 +577,7 @@ public sealed class WorkLayerTests(DatabaseFixture fixture) : IClassFixture<Data
     {
         var config = TestSettings.Use();
         await new Principals(source).Install(config, default);
-        var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+        var app = await Scoped.Principal(source, Principals.AppName, "app");
         var house = await Scoped.Principal(source, "upgrade-house", "harness");
         var store = new MemoryStore(source);
         var draft = new DashboardDraft("Projects", "", "<p>Projects</p>", [new("sessions", "sessions", null!)], "First version.", []);
@@ -708,7 +708,7 @@ public sealed class WorkLayerTests(DatabaseFixture fixture) : IClassFixture<Data
             await Apply(source, Before);
             var config = TestSettings.Use();
             await new Principals(source).Install(config, default);
-            var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+            var app = await Scoped.Principal(source, Principals.AppName, "app");
             var house = await Scoped.Principal(source, "upgrade-house", "harness");
             var store = new MemoryStore(source);
             var ticket = (await store.CreateWork(house, new("DEMO: accepted call", Project: "upgrade-demo"), "task", "review", null, null, MemoryLogins.Mcp, default)).Write.Id;
@@ -751,7 +751,7 @@ public sealed class WorkLayerTests(DatabaseFixture fixture) : IClassFixture<Data
             await Apply(source, Before);
             var config = TestSettings.Use();
             await new Principals(source).Install(config, default);
-            var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+            var app = await Scoped.Principal(source, Principals.AppName, "app");
             var house = await Scoped.Principal(source, "upgrade-house", "harness");
             var store = new MemoryStore(source);
             var draft = new DashboardDraft("Projects", "", "<p>Projects</p>", [new("sessions", "sessions", null!)], "First version.", []);

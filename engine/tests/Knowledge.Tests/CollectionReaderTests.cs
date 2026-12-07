@@ -87,6 +87,24 @@ public class CollectionReaderTests(DatabaseFixture fixture) : IClassFixture<Data
             foreach (var (name, arguments) in denied)
                 Assert.Equal(HttpStatusCode.Forbidden, (await Send("tools/call", new { name, arguments })).Status);
             Assert.Equal(before, await State());
+            if (scopes == "on")
+            {
+                async Task Move(string scope, params Guid[] selected)
+                {
+                    var plan = await memories.CollectionPrivacy(people.Alex, project.Id, scope, null, null, call, default);
+                    await memories.CollectionPrivacy(people.Alex, project.Id, scope, (string)plan["basis"]!, selected, call, default);
+                }
+                await Move("private");
+                Assert.Equal(HttpStatusCode.NotFound, (await Send("resources/read", new { uri = $"rhythm://records/{included}" })).Status);
+                Assert.Equal(HttpStatusCode.NotFound, (await Send("tools/call", new { name = "read_record", arguments = new { id = workItem } })).Status);
+                var hidden = await reader.CallToolAsync("search_records", new Dictionary<string, object?> { ["query"] = "test card" });
+                Assert.Empty(hidden.StructuredContent!.Value.GetProperty("records").EnumerateArray());
+                var signedOut = await engine.Send("POST", "/mcp", """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", null);
+                using (signedOut.Response) Assert.Equal(HttpStatusCode.Unauthorized, signedOut.Status);
+                await Move("shared", included);
+                Assert.Equal(HttpStatusCode.OK, (await Send("resources/read", new { uri = $"rhythm://records/{included}" })).Status);
+                Assert.Equal(HttpStatusCode.NotFound, (await Send("resources/read", new { uri = $"rhythm://records/{workItem}" })).Status);
+            }
             await memories.UpdateProject(people.Alex, project.Id, new(Status: "archived"), null, call, default);
             Assert.Equal(HttpStatusCode.NotFound, (await Send("resources/read", new { uri = $"rhythm://records/{included}" })).Status);
             Assert.Contains(await owner.ListToolsAsync(), t => t.Name == "remember");

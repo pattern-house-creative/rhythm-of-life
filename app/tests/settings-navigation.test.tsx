@@ -92,3 +92,49 @@ it("keeps an unfinished settings form mounted across two visibility cycles", asy
     }
   } finally { hidden.mockRestore(); }
 });
+
+// Dashboards side by side (docs/dev/screens.md): two demo dashboards open at one address, Back and Forward close and
+// reopen the one opened beside, and a reload brings both back, each frame drawn once while they stay open.
+it("opens a dashboard beside another at one address, steps through it with Back and Forward, and reloads it", async () => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+  try {
+    const user = userEvent.setup();
+    let mounted = render(<App />);
+    await openSettings(user, "Dashboards");
+    await user.click(await screen.findByRole("link", { name: /^Week at a glance/ }));
+    await screen.findByRole("heading", { name: "Week at a glance" });
+    const one = location.hash;
+    await user.click(screen.getByRole("button", { name: "Open beside" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Open beside" })).getByRole("button", { name: /^Sample training week/ }),
+    );
+    const week = await screen.findByRole("region", { name: "Sample training week" });
+    expect(location.hash).toBe(`${one}+00000000-0000-4000-8000-00000000d0a5`);
+    const glance = screen.getByRole("region", { name: "Week at a glance" });
+    const frame = glance.querySelector("iframe");
+    expect(within(week).getByRole("heading", { name: "Sample training week" })).toHaveFocus();
+    await act(async () => history.back());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Sample training week" })).toBeNull());
+    expect(location.hash).toBe(one);
+    // The dashboard left open kept its frame.
+    expect(document.querySelector("iframe")).toBe(frame);
+    await act(async () => history.forward());
+    await screen.findByRole("region", { name: "Sample training week" });
+    expect(screen.getByRole("separator", { name: "Resize Week at a glance and Sample training week" })).toBeInTheDocument();
+    const entries = history.length;
+    mounted.unmount();
+    mounted = render(<App />);
+    await screen.findByRole("region", { name: "Sample training week" });
+    expect(screen.getByRole("region", { name: "Week at a glance" })).toBeInTheDocument();
+    expect(history.length).toBe(entries);
+    await act(async () => history.back());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Sample training week" })).toBeNull());
+    await screen.findByRole("heading", { name: "Week at a glance" });
+    await act(async () => history.back());
+    await screen.findByRole("searchbox");
+    mounted.unmount();
+  } finally {
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+  }
+}, 30000);

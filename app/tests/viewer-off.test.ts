@@ -5,18 +5,27 @@ import { handleInsights } from "../server/insights";
 import { allAppTools, appToken, rpc, withEngine } from "./engine";
 import { cookieValue } from "../server/viewerScope";
 
-// Viewer sessions as every install has them: off (app.viewers absent or off), and on refused by
-// this version at start (viewerGate.ts; docs/security.md, Viewer sessions). With them off nothing
-// reads a cookie and every route answers as it did, with the app token.
+// Signing in as every install has it: off (app.viewers absent or off; docs/security.md, Signing
+// in). With it off nothing reads a cookie and every route answers as it did, with the app token.
+// on and required are the only other values.
 const head = "version: 1\ntimezone: UTC\npeople: [{ id: alex, name: Alex }]\n";
 const origin = "http://rhythm.example.invalid";
 
 describe("viewer sessions, off", () => {
-  it("are off unless rhythm.yaml says on, and this version refuses on", () => {
+  it("are off unless rhythm.yaml says on or required", () => {
     expect(parseSettings(head).viewers).toBe(false);
+    expect(parseSettings(head).viewersRequired).toBe(false);
     expect(parseSettings(`${head}app:\n  viewers: off\n`).viewers).toBe(false);
     expect(parseSettings(`${head}app:\n  viewers:\n`).viewers).toBe(false);
-    for (const value of ["on", "true", "yes", "maybe"]) {
+    expect(parseSettings(`${head}app:\n  viewers: on\n`)).toMatchObject({
+      viewers: true,
+      viewersRequired: false,
+    });
+    expect(parseSettings(`${head}app:\n  viewers: required\n`)).toMatchObject({
+      viewers: true,
+      viewersRequired: true,
+    });
+    for (const value of ["true", "yes", "maybe", "Required", "On"]) {
       let issues: string[] = [];
       try {
         parseSettings(`${head}app:\n  viewers: ${value}\n`);
@@ -78,8 +87,8 @@ describe("viewer sessions, off", () => {
     expect(vi.mocked(fetch).mock.calls.length).toBe(calls);
   });
 
-  it("stop at the settings when rhythm.yaml says on: the app answers nothing from the engine", async () => {
-    withEngine({ extra: "app:\n  viewers: on" });
+  it("stop at the settings when rhythm.yaml names another value: the app answers nothing from the engine", async () => {
+    withEngine({ extra: "app:\n  viewers: always" });
     const instance = await routes["/api/instance"](
       new Request(`${origin}/api/instance`),
     );

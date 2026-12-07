@@ -20,13 +20,16 @@ namespace Knowledge.Connectors;
 // it for another app, or mark it done), pool (save the model pool), limit (mark a model out of usage, or clear it) and
 // rules (a project's ship rule and lead pin) (AgentTeamSettings.cs), Projects' close (a ticket in Review the owner
 // closes, AgentTeamClose.cs), status (a person sets a ticket's status by hand, or deletes it, AgentTeamStatus.cs), note
-// (a few lines on a ticket, its lead told, AgentTeamNote.cs) and grill (a T3 session on a ticket no agent works,
-// AgentTeamGrill.cs). Each write checks the revision or question the page read, so a stale page is refused (grill checks
-// the ticket as it is now); the page's own Allow edits gates them all, and page settings the pool and the rules.
+// (a few lines on a ticket, its lead told, AgentTeamNote.cs), grill (a T3 session on a ticket no agent works,
+// AgentTeamGrill.cs), package (Package these on the Releases view: a release ticket for a target's waiting tickets,
+// AgentTeamPackage.cs); dispatch also takes the supervision switches (the orchestrator's reviews and automatic archive,
+// AgentTeamSupervision.cs). Each write checks the revision or question the page read, so a stale page is refused (grill
+// checks the ticket as it is now; a switch sends the value wanted, never a toggle); the page's own Allow edits gates them
+// all, and page settings the pool, the rules and supervision.
 // Only what the reader reads is shown or written: the visibility rules are the scopes'.
 public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime, TimeProvider? clock = null)
 {
-    public static readonly string[] Verbs = ["answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill"];
+    public static readonly string[] Verbs = ["answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill", "charter", "package"];
     public const string Handoffs = "agent-handoffs";
     public static readonly TimeSpan PickupFor = TimeSpan.FromHours(24);
     public const int MaxHandoffs = 40, MaxTimeline = 120, MaxText = 6000;
@@ -101,11 +104,25 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
             ["ok"] = k is not null && k.Mode != DispatchSettings.Off,
             ["reason"] = k is null || k.Mode == DispatchSettings.Off ? Off : null,
         };
+        if (k is not null && await new ConnectorStore(source).Connection(k.Connection, ct) is { } supervised
+            && (readable is null || readable.Contains(supervised.Subject)))
+        {
+            // Always, both off included: the Orchestrator panel's switches (AgentTeamSupervision.cs). SupervisionRow builds the row
+            // afresh: the status row is still a child of the array DispatchStore.Rows parsed, and a node takes one parent.
+            summary["supervision"] = await SupervisionRow(principal, k.Connection, ct);
+            var hygiene = await dispatch.HygieneHistory(k.Connection, ct);
+            if (hygiene.Count > 0) summary["hygiene"] = hygiene;
+        }
         payload["dispatch"] = summary;
         // Where Good to go is given: the Projects board's own approval log, opened as its star.
         payload["board"] = k?.Board is { } board ? new JsonObject { ["id"] = board.ToString("D"), ["graphId"] = $"{CatalogStars.Provider}:dashboard:{board:D}" } : null;
+        // Agent Team's views installed here, for the View row each one draws.
+        payload["views"] = await Views(source, readable, ct);
         payload["decisions"] = await Decisions(principal, readable, ct);
         payload["questions"] = await Questions(principal, readable, ct);
+        payload["cards"] = await Cards(principal, readable, ct);
+        payload["charters"] = await Charters(principal, ct);
+        payload["learn"] = await Learning(readable, ct);
         payload["ready"] = await Ready(readable, ct);
         var handoffs = await HandoffList(readable, now, ct);
         payload["handoffs"] = handoffs;
@@ -128,9 +145,50 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
         return payload;
     }
 
+    // Agent Team's views (docs/dev/agent-team.md, The View row), in the row's fixed order: each its id (what its page knows
+    // itself by), the starter template whose receipts name its dashboard (starter.<template>.<version>.<dashboard>, written
+    // when the starter installs the view) and its name in the row. A later view is one more line here and its template.
+    public static readonly (string View, string Template, string Label)[] TeamViews = [("sky", "agents", "Sky"), ("tower", "tower", "Tower"), ("planets", "planets", "Planets")];
+
+    // Each view installed: the dashboard its newest receipt names, while that dashboard is here and the reader reads it (not
+    // a test fixture), with its title now. {view, label, id, graphId, title}, a view the starter never installed left out.
+    internal static async Task<JsonArray> Views(NpgsqlDataSource source, IReadOnlySet<string>? readable, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("""
+            SELECT DISTINCT ON (r.template) r.template,d.id,v.title FROM
+              (SELECT split_part(key,'.',2) AS template,split_part(key,'.',3) AS version,split_part(key,'.',4) AS dashboard
+                 FROM install_settings WHERE key LIKE 'starter.%') r
+              JOIN dashboards d ON d.id::text=r.dashboard AND NOT d.test AND (@all OR d.subject_id=ANY(@subjects))
+              CROSS JOIN LATERAL (SELECT title FROM dashboard_versions WHERE dashboard_id=d.id ORDER BY version DESC LIMIT 1) v
+            WHERE r.template=ANY(@templates) AND r.version ~ '^[0-9]{1,6}$'
+            ORDER BY r.template,r.version::int DESC,d.updated_at DESC
+            """);
+        cmd.Parameters.AddWithValue("all", readable is null);
+        cmd.Parameters.AddWithValue("subjects", (readable ?? new HashSet<string>()).ToArray());
+        cmd.Parameters.AddWithValue("templates", TeamViews.Select(v => v.Template).ToArray());
+        var found = new Dictionary<string, (Guid Id, string Title)>();
+        await using (var r = await cmd.ExecuteReaderAsync(ct))
+            while (await r.ReadAsync(ct)) found[r.GetString(0)] = (r.GetGuid(1), r.GetString(2));
+        var list = new JsonArray();
+        foreach (var (view, template, label) in TeamViews)
+            if (found.TryGetValue(template, out var d))
+                list.Add(new JsonObject { ["view"] = view, ["label"] = label, ["id"] = d.Id.ToString("D"),
+                    ["graphId"] = $"{CatalogStars.Provider}:dashboard:{d.Id:D}", ["title"] = d.Title });
+        return list;
+    }
+
     NpgsqlCommand Command(string sql, IReadOnlySet<string>? readable)
     {
         var cmd = source.CreateCommand(sql);
+        cmd.Parameters.AddWithValue("all", readable is null);
+        cmd.Parameters.AddWithValue("subjects", (readable ?? new HashSet<string>()).ToArray());
+        return cmd;
+    }
+
+    // The same, on a connection inside a transaction.
+    static NpgsqlCommand Command(string sql, IReadOnlySet<string>? readable, NpgsqlConnection c, NpgsqlTransaction tx)
+    {
+        var cmd = new NpgsqlCommand(sql, c, tx);
         cmd.Parameters.AddWithValue("all", readable is null);
         cmd.Parameters.AddWithValue("subjects", (readable ?? new HashSet<string>()).ToArray());
         return cmd;
@@ -199,20 +257,93 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
     // client reading the feed through Rhythm's tools) gets each entry without them, to be answered by a person.
     async Task<JsonArray> Questions(Guid principal, IReadOnlySet<string>? readable, CancellationToken ct)
     {
-        var connections = (await new ConnectorStore(source).Connections(ct)).Where(c => T3Runtime.Is(c) && c.Runs && (readable is null || readable.Contains(c.Subject)))
-            .ToDictionary(c => c.Id);
+        var connections = await AskingConnections(readable, ct);
         var held = connections.Keys.SelectMany(runtime.Held).ToArray();
         var found = new JsonArray();
         if (held.Length == 0) return found;
-        bool person;
-        await using (var who = source.CreateCommand("SELECT coalesce((SELECT role='app' AND enabled FROM principals WHERE id=@p),false)"))
-        {
-            who.Parameters.AddWithValue("p", principal);
-            person = await who.ExecuteScalarAsync(ct) is true;
-        }
+        var person = await IsPerson(principal, ct);
         var pairs = held.Select(h => (h.Connection, h.Thread)).Distinct().ToArray();
-        // What Rhythm knows of each asking thread: its role, its ticket (a worker's lane's, else the work item of the
-        // confirmed launch that started it, only when this reader reads it), its project, and T3's title for it.
+        var (known, behind) = await Askers(pairs, readable, ct);
+        var threads = new Dictionary<(Guid, string), AgentThread?>();
+        foreach (var pair in pairs) threads[pair] = await runtime.Agents.Thread(pair.Connection, pair.Thread, ct);
+        foreach (var q in held.Where(h => known.ContainsKey((h.Connection, h.Thread))).OrderBy(h => h.Since).ThenBy(h => h.Thread, StringComparer.Ordinal)
+            .ThenBy(h => h.Request, StringComparer.Ordinal).Take(50))
+        {
+            var (role, project, work, graphId, title) = known[(q.Connection, q.Thread)];
+            var connection = connections[q.Connection];
+            var reason = person ? runtime.AnswerReason(connection, threads[(q.Connection, q.Thread)], q) : "A person answers it on Agent Team or in T3.";
+            found.Add(new JsonObject
+            {
+                ["connection"] = q.Connection.ToString("D"), ["thread"] = q.Thread, ["request"] = q.Request, ["role"] = role,
+                ["title"] = title, ["project"] = project, ["work"] = work?.ToString("D"), ["graphId"] = graphId,
+                ["since"] = T3Runtime.Instant(q.Since), ["link"] = T3Runtime.DeepLink(connection, q.Thread),
+                ["items"] = person ? new JsonArray([.. q.Items.Take(T3Runtime.MaxItems).Select(i => (JsonNode)new JsonObject
+                {
+                    ["header"] = Shown(i.Header, 60), ["question"] = Shown(i.Text, 1000),
+                    ["options"] = new JsonArray([.. i.Options.Take(T3Runtime.MaxOptions).Select(o => (JsonNode)new JsonObject
+                        { ["label"] = Shown(o.Label, 200), ["description"] = Shown(o.Description, 300) })]),
+                    ["multiSelect"] = i.MultiSelect, ["allowsText"] = i.AllowsText,
+                })]) : new JsonArray(),
+                ["answerable"] = reason is null, ["reason"] = reason,
+                ["ticketsBehind"] = role == "lead" ? behind.GetValueOrDefault((q.Connection, q.Thread)) : null,
+            });
+        }
+        return found;
+    }
+
+    // The key cards T3 holds open in the threads Rhythm observes (docs/dev/agent-team.md#key-cards-in-a-thread), on the
+    // live connections this reader reads that run, longest waiting first: who asks, its ticket and project when known,
+    // since when, the link that opens the thread in T3, and the card's label. A card is never answered here: a key goes
+    // into T3's card and nowhere else, and Rhythm never sees one. The label goes to a person only, as a question's words do.
+    async Task<JsonArray> Cards(Guid principal, IReadOnlySet<string>? readable, CancellationToken ct)
+    {
+        var connections = await AskingConnections(readable, ct);
+        var held = connections.Keys.SelectMany(runtime.HeldCards).ToArray();
+        var found = new JsonArray();
+        if (held.Length == 0) return found;
+        var person = await IsPerson(principal, ct);
+        var (known, behind) = await Askers([.. held.Select(h => (h.Connection, h.Thread)).Distinct()], readable, ct);
+        foreach (var c in held.Where(h => known.ContainsKey((h.Connection, h.Thread))).OrderBy(h => h.Since).ThenBy(h => h.Thread, StringComparer.Ordinal)
+            .ThenBy(h => h.Card, StringComparer.Ordinal).Take(50))
+        {
+            var (role, project, work, graphId, title) = known[(c.Connection, c.Thread)];
+            found.Add(new JsonObject
+            {
+                ["connection"] = c.Connection.ToString("D"), ["thread"] = c.Thread, ["card"] = c.Card, ["role"] = role,
+                ["title"] = title, ["project"] = project, ["work"] = work?.ToString("D"), ["graphId"] = graphId,
+                ["since"] = T3Runtime.Instant(c.Since), ["link"] = T3Runtime.DeepLink(connections[c.Connection], c.Thread),
+                ["label"] = person ? c.Label : null,
+                ["ticketsBehind"] = role == "lead" ? behind.GetValueOrDefault((c.Connection, c.Thread)) : null,
+            });
+        }
+        return found;
+    }
+
+    static string? Shown(string? text, int max)
+    {
+        var t = text?.Trim();
+        return string.IsNullOrEmpty(t) ? null : t.Length <= max ? t : t[..(max - 1)] + "…";
+    }
+
+    // The T3 connections whose questions and cards this reader sees: live T3 connections that run, on a subject it reads.
+    async Task<Dictionary<Guid, Connection>> AskingConnections(IReadOnlySet<string>? readable, CancellationToken ct) =>
+        (await new ConnectorStore(source).Connections(ct)).Where(c => T3Runtime.Is(c) && c.Runs && (readable is null || readable.Contains(c.Subject)))
+            .ToDictionary(c => c.Id);
+
+    // Whether the reader is a person on the app (an enabled app login), not an AI client reading through Rhythm's tools.
+    async Task<bool> IsPerson(Guid principal, CancellationToken ct)
+    {
+        await using var who = source.CreateCommand("SELECT coalesce((SELECT role='app' AND enabled FROM principals WHERE id=@p),false)");
+        who.Parameters.AddWithValue("p", principal);
+        return await who.ExecuteScalarAsync(ct) is true;
+    }
+
+    // What Rhythm knows of each thread that asks the owner (a question or a key card): its role, its ticket (a worker's
+    // lane's, else the work item of the confirmed launch that started it, only when this reader reads it), its project,
+    // and T3's title for it; and, for a lead, how many of its tickets wait behind it.
+    async Task<(Dictionary<(Guid, string), (string Role, string? Project, Guid? Work, string? GraphId, string? Title)> Known, Dictionary<(Guid, string), int> Behind)>
+        Askers((Guid Connection, string Thread)[] pairs, IReadOnlySet<string>? readable, CancellationToken ct)
+    {
         await using var cmd = Command($"""
             SELECT x.c,x.t,
               CASE WHEN k.orchestrator=x.t THEN 'orchestrator' WHEN l.project IS NOT NULL THEN 'lead'
@@ -239,43 +370,14 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
             while (await r.ReadAsync(ct))
                 known[(r.GetGuid(0), r.GetString(1))] = (r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3), r.IsDBNull(4) ? null : r.GetGuid(4),
                     r.IsDBNull(4) ? null : Star(r.GetString(5), r.GetGuid(4)), r.IsDBNull(4) ? r.IsDBNull(7) ? null : r.GetString(7) : FirstLine(r.GetString(6)));
-        // How many of an asking lead's tickets wait behind its question: a count, never their words (docs/dev/dispatch.md,
-        // Work behind a question).
+        // How many of an asking lead's tickets wait behind its question or card: a count, never their words
+        // (docs/dev/dispatch.md, Work behind a question).
         var behind = new Dictionary<(Guid, string), int>();
         await using (var db = await source.OpenConnectionAsync(ct))
             foreach (var row in await DispatchStore.Rows(db, $"SELECT b.connection_id AS c,b.thread AS t,count(DISTINCT b.ticket)::int AS n FROM ({DispatchStore.BehindOwner}) b GROUP BY 1,2",
                 ct, DispatchStore.AskingArgs(pairs.ToHashSet())))
                 behind[((Guid)row!["c"]!, (string)row["t"]!)] = (int)row["n"]!;
-        var threads = new Dictionary<(Guid, string), AgentThread?>();
-        foreach (var pair in pairs) threads[pair] = await runtime.Agents.Thread(pair.Connection, pair.Thread, ct);
-        static string? Shown(string? text, int max)
-        {
-            var t = text?.Trim();
-            return string.IsNullOrEmpty(t) ? null : t.Length <= max ? t : t[..(max - 1)] + "…";
-        }
-        foreach (var q in held.Where(h => known.ContainsKey((h.Connection, h.Thread))).OrderBy(h => h.Since).ThenBy(h => h.Thread, StringComparer.Ordinal)
-            .ThenBy(h => h.Request, StringComparer.Ordinal).Take(50))
-        {
-            var (role, project, work, graphId, title) = known[(q.Connection, q.Thread)];
-            var connection = connections[q.Connection];
-            var reason = person ? runtime.AnswerReason(connection, threads[(q.Connection, q.Thread)], q) : "A person answers it on Agent Team or in T3.";
-            found.Add(new JsonObject
-            {
-                ["connection"] = q.Connection.ToString("D"), ["thread"] = q.Thread, ["request"] = q.Request, ["role"] = role,
-                ["title"] = title, ["project"] = project, ["work"] = work?.ToString("D"), ["graphId"] = graphId,
-                ["since"] = T3Runtime.Instant(q.Since), ["link"] = T3Runtime.DeepLink(connection, q.Thread),
-                ["items"] = person ? new JsonArray([.. q.Items.Take(T3Runtime.MaxItems).Select(i => (JsonNode)new JsonObject
-                {
-                    ["header"] = Shown(i.Header, 60), ["question"] = Shown(i.Text, 1000),
-                    ["options"] = new JsonArray([.. i.Options.Take(T3Runtime.MaxOptions).Select(o => (JsonNode)new JsonObject
-                        { ["label"] = Shown(o.Label, 200), ["description"] = Shown(o.Description, 300) })]),
-                    ["multiSelect"] = i.MultiSelect, ["allowsText"] = i.AllowsText,
-                })]) : new JsonArray(),
-                ["answerable"] = reason is null, ["reason"] = reason,
-                ["ticketsBehind"] = role == "lead" ? behind.GetValueOrDefault((q.Connection, q.Thread)) : null,
-            });
-        }
-        return found;
+        return (known, behind);
     }
 
     // Ready items that could be picked up but have no Good to go: a person gives it on the Projects board.
@@ -591,27 +693,34 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
         var items = new List<(DateTimeOffset At, JsonObject Item)>();
         static JsonObject Item(DateTimeOffset at, string kind, string? project, string? thread, string? work, string who, string tone, string text) =>
             TimelineItem(at, kind, project, thread, work, who, tone, text);
+        // A change of supervision's settings names who made it (SupervisionChanged), from the login that wrote it.
         await using (var events = Command("""
-            SELECT e.at,e.event,coalesce(e.mode,''),e.reason FROM dispatch_log e LEFT JOIN connector_connections c ON c.id=e.connection_id
+            SELECT e.at,e.event,coalesce(e.mode,''),e.reason,e.detail::text,pr.role,pr.person_id FROM dispatch_log e
+            LEFT JOIN connector_connections c ON c.id=e.connection_id LEFT JOIN principals pr ON pr.id=e.principal_id
             WHERE e.kind='event' AND (@all OR c.subject_id=ANY(@subjects)) ORDER BY e.id DESC LIMIT 40
             """, readable))
         await using (var r = await events.ExecuteReaderAsync(ct))
             while (await r.ReadAsync(ct))
             {
                 var (tone, text) = EventWords(r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetString(3));
-                items.Add((r.GetFieldValue<DateTimeOffset>(0), Item(r.GetFieldValue<DateTimeOffset>(0), "dispatch", null, null, null, "Rhythm", tone, text)));
+                var who = "Rhythm";
+                if (r.GetString(1) == "supervision_settings")
+                    (who, text) = SupervisionChanged(r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5), r.IsDBNull(6) ? null : r.GetString(6));
+                items.Add((r.GetFieldValue<DateTimeOffset>(0), Item(r.GetFieldValue<DateTimeOffset>(0), "dispatch", null, null, null, who, tone, text)));
             }
         var connections = (await new ConnectorStore(source).Connections(ct)).Where(c => readable is null || readable.Contains(c.Subject)).ToDictionary(c => c.Id);
         // Each decision in Rhythm's own words, its scope, the model it chose and its error; a lead's own words for a
         // conflict it raised or settled never (escalate, settle: as leadership), other decisions' reasons as main shows them.
+        // A result's lead is a lead's id where it is text; the checker's recorded look (op check, migration 135) keeps a count
+        // under the same key, which names no lead.
         await using (var choices = Command($"""
-            SELECT d.at,d.detail->>'project',CASE WHEN d.result ? 'lead' THEN h.thread ELSE d.actor END,d.event,
+            SELECT d.at,d.detail->>'project',CASE WHEN jsonb_typeof(d.result->'lead')='string' THEN h.thread ELSE d.actor END,d.event,
               concat_ws(' · ',d.choice->>'scope',h.model,CASE WHEN d.event NOT IN ('escalate','settle') THEN d.choice->>'reason' END,d.result->>'error'),
               h.status,d.connection_id,d.choice->>'op',d.result->>'filed',coalesce(d.result->>'approved','false')='true',
               left(split_part(d.choice->>'content',chr(10),1),100)
             FROM dispatch_log d JOIN connector_connections connection ON connection.id=d.connection_id
               AND (@all OR connection.subject_id=ANY(@subjects))
-            LEFT JOIN LATERAL ({DispatchStore.HandoffStatusSql} WHERE l.id=(d.result->>'lead')::uuid) h ON true
+            LEFT JOIN LATERAL ({DispatchStore.HandoffStatusSql} WHERE l.id=CASE WHEN jsonb_typeof(d.result->'lead')='string' THEN (d.result->>'lead')::uuid END) h ON true
             WHERE d.kind='decision'
             ORDER BY d.at DESC LIMIT 40
             """, readable))
@@ -637,7 +746,7 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
                 items.Add((at,row));
             }
         await using (var notices = Command($"""
-            SELECT q.at,q.event,q.ticket,p.slug,m.subject_id,m.content,CASE q.to_role WHEN 'lead' THEN l.thread WHEN 'orchestrator' THEN s.orchestrator END,q.to_role
+            SELECT q.at,q.event,q.ticket,p.slug,m.subject_id,m.content,CASE q.to_role WHEN 'lead' THEN l.thread WHEN 'orchestrator' THEN s.orchestrator END,q.to_role,q.summary
             FROM dispatch_log q JOIN memories m ON m.id=q.ticket LEFT JOIN memory_projects p ON p.id=m.project_id
             LEFT JOIN dispatch_leads l ON l.id=q.lead LEFT JOIN dispatch_settings s ON s.connection_id=q.connection_id
             WHERE q.kind='notice' AND {Visible} ORDER BY q.id DESC LIMIT 40
@@ -646,6 +755,7 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
             while (await r.ReadAsync(ct))
             {
                 var (tone, words) = NoticeWords(r.GetString(1), r.IsDBNull(7) ? null : r.GetString(7));
+                if (r.GetString(1) == "alignment" && !r.IsDBNull(8)) words = r.GetString(8);
                 items.Add((r.GetFieldValue<DateTimeOffset>(0), Item(r.GetFieldValue<DateTimeOffset>(0), "dispatch", r.IsDBNull(3) ? null : r.GetString(3),
                     r.IsDBNull(6) ? null : r.GetString(6), r.GetGuid(2).ToString("D"), "Rhythm", tone, $"{words} · {FirstLine(r.GetString(5), 100)}")));
             }
@@ -728,7 +838,7 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
         await using (var actions = source.CreateCommand("""
             SELECT a.created_at,a.verb,a.state,a.target,t.collection,coalesce(t.title,'a session'),a.receipt->>'model'
             FROM agent_actions a LEFT JOIN agent_threads t ON t.connection_id=a.connection_id AND t.thread_id=a.target
-            WHERE a.write_name IS NOT NULL ORDER BY a.created_at DESC LIMIT 40
+            WHERE a.write_name IS NOT NULL AND a.write_name<>'managedArchive' ORDER BY a.created_at DESC LIMIT 40
             """))
         await using (var r = await actions.ExecuteReaderAsync(ct))
             while (await r.ReadAsync(ct))
@@ -780,7 +890,7 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
         var found = new List<(DateTimeOffset At, JsonObject Item)>();
         await using var moves = Command("""
             SELECT CASE WHEN m.returned_at IS NULL THEN m.updated_at ELSE m.created_at END,m.why,m.state,coalesce(m.from_target,m.from_model),
-              coalesce(m.to_target,m.to_model),m.until,m.reason,m.thread,t.collection,m.connection_id,m.created_at
+              coalesce(m.to_target,m.to_model),m.until,m.reason,m.thread,t.collection,m.connection_id,m.created_at,m.role
             FROM model_moves m JOIN connector_connections c ON c.id=m.connection_id AND (@all OR c.subject_id=ANY(@subjects))
             LEFT JOIN agent_threads t ON t.connection_id=m.connection_id AND t.thread_id=m.thread
             WHERE m.state<>'ignored' AND (@connection::uuid IS NULL OR m.connection_id=@connection) ORDER BY 1 DESC,m.id LIMIT @read
@@ -804,7 +914,15 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
                 ("limit", "done") => ("run", $"Stopped on a usage limit on {from} · continued on {to}"),
                 ("learned", "done") => ("limit", $"Moved off {from} (out of usage) to {to}"),
                 ("back", "done") => ("run", $"Moved back to {to}"),
-                ("pin", "done") => ("run", $"Orchestrator set to {to}"),
+                ("pin", "done") => ("run", r.GetString(11) switch
+                {
+                    "worker" => $"Worker set to its required target {to}",
+                    "lead" => $"Lead set to its required target {to}",
+                    _ => $"Orchestrator set to {to}",
+                }),
+                // A worker's or a lead's move to its required target that waits for the thread to be between turns says
+                // why (ModelMoves.PendingRequired); one not looked at yet draws no line.
+                ("pin", "waiting") when reason is not null => ("wait", reason),
                 ("owner" or "outside", _) => ("idle", $"Switched by hand to {to} · stays until it next runs out"),
                 ("launch", _) => ("idle", $"Launched on {to}, not on its first target {from}"),
                 (_, "gave_up") => ("stuck", $"Gave up continuing in place: {reason ?? "see dispatch moves"}"),
@@ -825,6 +943,9 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
     {
         "mode" => (mode == "on" ? "run" : "wait", mode == "on" ? "Dispatch resumed" : mode == "paused" ? "Dispatch paused · running work continues, no new launches" : "Dispatch turned off"),
         "configured" => ("idle", "Dispatch settings changed"),
+        "supervision_settings" => ("idle", "Supervision settings changed"),
+        // An orchestrator review its thread's account move left unanswerable (migration 148): the reason says why, and what follows.
+        "supervision_retired" => ("wait", reason ?? "An orchestrator review was retired after its thread moved to another account"),
         "switched" => ("idle", "Dispatch moved to another T3"),
         "fenced" => ("stuck", "Another engine runs dispatch on this T3, so this one waits"),
         "imported" => ("idle", "Earlier dispatch records carried over"),
@@ -850,16 +971,19 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
 
     static readonly Dictionary<string, string> DecisionNames = new(StringComparer.Ordinal)
     {
-        ["appoint"] = "Appointed project lead", ["split"] = "Split project lead scope", ["route"] = "Assigned lead", ["self"] = "Lead took the work",
-        ["worker"] = "Assigned worker", ["attach"] = "Added work to existing worker", ["wake"] = "Checked project lead",
+        ["assessment"] = "Recorded supervision review", ["appoint"] = "Appointed project lead", ["split"] = "Split project lead scope", ["route"] = "Assigned lead", ["self"] = "Lead took the work",
+        ["worker"] = "Assigned worker", ["assign"] = "Assigned worker to the approved ticket", ["attach"] = "Added work to existing worker", ["wake"] = "Checked project lead",
+        ["select"] = "Checked the worker account and model", ["recover"] = "Ended a claim no live thread could use",
         ["propose"] = "Gave tickets back to the orchestrator", ["refused"] = "Decision refused", ["escalate"] = "Raised a conflict",
         ["settle"] = "Settled a conflict", ["replace"] = "Replaced the project lead", ["file"] = "Filed a ticket it found",
+        ["look"] = "Asked the checker to look at a goal", ["check"] = "The checker sent what it found", ["dispute"] = "Put a checker's finding to the owner",
     };
 
     public static string DecisionWords(string ev) => DecisionNames.TryGetValue(ev, out var words) ? words : "Routing decision";
 
     static readonly Dictionary<string, (string Tone, string Text)> NoticeNames = new(StringComparer.Ordinal)
     {
+        ["supervision"] = ("run", "Orchestrator review requested"), ["alignment"] = ("wait", "Lead follow-up requested"),
         ["arrival"] = ("wait", "Handed to its project lead"), ["moved"] = ("wait", "Handed to another lead"), ["review"] = ("wait", "Waiting in Review"),
         ["owner_answer"] = ("run", "Owner response recorded"), ["team_check"] = ("wait", "Team check due"), ["missing_outcome"] = ("wait", "Lead follow-up due"),
         ["missing_lead"] = ("stuck", "Orchestrator follow-up due"), ["request"] = ("wait", "Waiting for a lead"),
@@ -872,6 +996,7 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
         ["lead_unavailable"] = ("stuck", "The project lead is unavailable"), ["settled"] = ("run", "A conflict settled"),
         ["upgrade"] = ("idle", "Told of the dispatch rename"), ["lead_escalation"] = ("stuck", "Orchestrator follow-up due"),
         ["note"] = ("run", "The owner added a note"),
+        ["checker"] = ("run", "The checker started on a goal"), ["looked"] = ("run", "The checker's look is in"),
     };
 
     public static (string Tone, string Text) NoticeWords(string ev, string? to) => ev switch
@@ -898,6 +1023,8 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
             "status" => await Status(principal, change, readable, ct),
             "note" => await Note(principal, change, readable, ct),
             "grill" => await Grill(principal, dashboard, version, name, change, readable, ct),
+            "charter" => await Charter(principal, verb, change, ct),
+            "package" => await Package(principal, change, ct),
             _ => await Handoff(principal, change, readable, ct),
         };
     }
@@ -926,8 +1053,14 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
     {
         await using var cmd = source.CreateCommand("SELECT person_id FROM principals WHERE id=@p");
         cmd.Parameters.AddWithValue("p", principal);
+        return PersonNamed(await cmd.ExecuteScalarAsync(ct) as string);
+    }
+
+    // A login's person by name (Person), from its person_id as principals keeps it.
+    static string PersonNamed(string? person)
+    {
         var config = RhythmConfig.Current;
-        if (await cmd.ExecuteScalarAsync(ct) is string person && person.Length > 0) return config.DisplayName(person);
+        if (person is { Length: > 0 }) return config.DisplayName(person);
         return config.People.Count == 1 ? config.DisplayName(config.People[0].Id) : config.DisplayName(RhythmConfig.Household);
     }
 
@@ -982,10 +1115,13 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
 
     // An answer from Needs you: to a question T3 holds ({connection, thread, question, request} with answers, one per part,
     // or choice for a question of one part), sent back to the thread that asked (T3Runtime.AnswerFor); or to a check a
-    // person must run ({work, decision, choice, revision}).
+    // person must run ({work, decision, choice, revision}); or to a charter's suggestion or change ({suggestion, choice} or
+    // {notice, choice}, AgentTeamCharter.cs).
     async Task<JsonObject> Answer(Guid principal, Guid dashboard, int version, string name, JsonElement change, IReadOnlySet<string>? readable,
         CancellationToken ct)
     {
+        if (change.ValueKind == JsonValueKind.Object && (change.TryGetProperty("suggestion", out _) || change.TryGetProperty("notice", out _)))
+            return await Charter(principal, "answer", change, ct);
         if (change.ValueKind == JsonValueKind.Object && change.TryGetProperty("thread", out _))
         {
             DashboardWriter.Only(change, "connection", "thread", "question", "choice", "answers", "request");
@@ -1004,6 +1140,9 @@ public sealed partial class AgentTeam(NpgsqlDataSource source, T3Runtime runtime
     // the running work go on (drain); off is the operator's.
     async Task<JsonObject> Dispatch(Guid principal, JsonElement change, IReadOnlySet<string>? readable, CancellationToken ct)
     {
+        // The supervision switches are this write too, told apart by their change (AgentTeamSupervision.cs): Agent Team
+        // declares all 12 writes a page may (Dashboards.MaxWrites).
+        if (Supervising(change)) return await Supervision(principal, change, readable, ct);
         DashboardWriter.Only(change, "mode", "connection");
         var mode = DashboardWriter.Text(change, "mode", 10) is { } m && m is DispatchSettings.Paused or DispatchSettings.On ? m
             : throw new DashboardWriteRefused("mode is paused or on.");

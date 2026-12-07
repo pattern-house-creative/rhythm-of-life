@@ -151,7 +151,9 @@ public static class ScopeCommands
             + "cannot exist with them off (docs/dev/memory.md section 6.2):");
         foreach (var person in records.GroupBy(r => r.Person))
             o.WriteLine($"  {person.Key}: {string.Join(", ", person.Select(r => $"{r.Count} {r.What}"))}");
-        o.WriteLine("Each must be shared into Family by its owner, or deleted, first.");
+        if (records.Any(r => r.What == "private dashboards"))
+            o.WriteLine("Sharing a dashboard with the Household keeps its Private original. That original also prevents switching scopes off.");
+        else o.WriteLine("Each must be shared into Family by its owner, or deleted, first.");
         return true;
     }
 }

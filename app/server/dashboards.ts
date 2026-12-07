@@ -5,6 +5,8 @@ import {
   cleanDashboardData,
   cleanDashboardMap,
   cleanLayoutAnswer,
+  cleanLevelAnswer,
+  cleanMoves,
   cleanWriteAnswer,
   corners,
   dashboardIdValid,
@@ -19,9 +21,13 @@ import {
   callTool,
   EngineError,
   engineMode,
+  hasDashboardLevels,
   hasPiece3,
   hasPreviewData,
+  sharedToken,
 } from "./engine.js";
+import { readScope } from "./viewerScope.js";
+import { settings } from "./config.js";
 import type { EngineReason } from "./engine.js";
 
 // The engine reads at most 32 KiB of a request; a change, with its call
@@ -60,9 +66,11 @@ const refusals: ReadonlySet<EngineReason> = new Set([
 // (&data=1), read on request, at a launcher card's preview size with &preview=1
 // (the same shapes, fewer rows; the full read from an engine that has no
 // preview read), a map part's focused sky (&map=&cursor=), the
-// corners showing a dashboard's card (?cards=1) or the pinned stars (?pins=1).
-// POST makes one change: a page's declared write or its undo, edits on or off,
-// a corner's card, a pin or how the parts are arranged. In demo
+// corners showing a dashboard's card (?cards=1) or the pinned stars (?pins=1),
+// and, with memory scopes on, the moves to Private the person is told of
+// (?moves=1). POST makes one change: a page's declared write or its undo,
+// edits on or off, a corner's card, a pin, how the parts are arranged, or,
+// with memory scopes on, a level step (Share with Household, Make private). In demo
 // mode (the browser keeps the fictional dashboard itself) the list is empty and
 // the rest are unavailable. On an upstream failure the corners and the pins fail
 // closed (none) and the rest are unavailable, the list included. Nothing is
@@ -83,7 +91,9 @@ export async function handleDashboards(
   const pins = url.searchParams.get("pins");
   const map = url.searchParams.get("map");
   const cursor = url.searchParams.get("cursor");
+  const moves = url.searchParams.get("moves");
   const known = new Set([
+    "moves",
     "id",
     "version",
     "data",
@@ -95,6 +105,7 @@ export async function handleDashboards(
   ]);
   if (
     [...url.searchParams.keys()].some((k) => !known.has(k)) ||
+    (moves !== null && (moves !== "1" || [...url.searchParams.keys()].length !== 1)) ||
     (cards !== null && (cards !== "1" || id !== null)) ||
     (pins !== null && (pins !== "1" || id !== null || cards !== null)) ||
     (id !== null && !dashboardIdValid(id)) ||
@@ -137,6 +148,21 @@ export async function handleDashboards(
       return json({ error: "Source response unavailable or invalid" }, 502);
     }
   }
+  if (moves !== null) {
+    // Moves to Private (docs/dev/family-accounts.md section 7): only from an engine that lists
+    // them, which it does only with memory scopes on (levels: false otherwise, so the page stops
+    // asking). Fail closed: none to tell.
+    const levels =
+      allowed && (await hasDashboardLevels(request.signal, fetcher));
+    if (!levels) return json({ moves: [], levels: false });
+    try {
+      const told = cleanMoves(await read({ moves: true }));
+      if (told) return json({ moves: told, levels: true });
+    } catch (error) {
+      answerRejected("app_dashboards", error, request.signal);
+    }
+    return json({ moves: [], levels: true });
+  }
   if (pins !== null) {
     try {
       if (allowed)
@@ -174,6 +200,7 @@ export async function handleDashboards(
     }
   }
   if (!allowed) return json({ error: "Dashboards unavailable" }, 503);
+  const scope = settings().viewers ? { readScope: readScope(sharedToken()) } : {};
   try {
     const result = await read({
       id: id.toLowerCase(),
@@ -187,15 +214,20 @@ export async function handleDashboards(
     if (data) {
       const now = cleanDashboardData(result);
       if (!now || now.dashboard.id !== id.toLowerCase()) throw new Error();
-      return json(now);
+      delete now.readScope; // Only this facade can attach the current browser session's tag.
+      return json({ ...now, ...scope });
     }
     const dashboard = cleanDashboard(result);
     if (!dashboard || dashboard.id !== id.toLowerCase()) throw new Error();
-    return json({ dashboard });
+    return json({ dashboard, ...scope });
   } catch (error) {
-    // An unknown dashboard or version (the engine's 404) reads the same as an
-    // outage; never a 401/403 here, which would read as lost access.
+    // Absent and unreadable are indistinguishable. This is about this dashboard only;
+    // a session refusal is handled by the outer viewer gate.
     answerRejected("app_dashboards", error, request.signal);
+    if (error instanceof EngineError && ["not_found", "forbidden", "engine_auth"].includes(error.reason))
+      return json({ error: "Dashboard unavailable" }, 404);
+    if (error instanceof EngineError && error.reason === "unavailable")
+      return json({ error: "Dashboard source temporarily unavailable" }, 503);
     return json({ error: "Source response unavailable or invalid" }, 502);
   }
 }
@@ -318,6 +350,16 @@ async function change(request: Request, fetcher: typeof fetch) {
   )
     args = { pin: b.star, pinned: b.pinned };
   else if (
+    b?.action === "level" &&
+    dashboardIdValid(b.id) &&
+    ((b.level === "household" &&
+      keys === "action,id,level,version" &&
+      versionValid(b.version)) ||
+      (b.level === "private" && (keys === "action,id,level" || (keys === "action,expectedEnds,id,level" &&
+        typeof b.expectedEnds === "number" && Number.isSafeInteger(b.expectedEnds) && b.expectedEnds >= 0 && b.expectedEnds <= 2147483647))))
+  )
+    return level(request, fetcher, b.id.toLowerCase(), b.level, b.version as number | undefined, b.expectedEnds as number | undefined);
+  else if (
     b?.action === "layout" &&
     keys === "action,base,id,layout,note,version" &&
     dashboardIdValid(b.id) &&
@@ -383,6 +425,49 @@ async function change(request: Request, fetcher: typeof fetch) {
       error instanceof EngineError && refusals.has(error.reason)
         ? "The engine couldn't make that change right now; nothing was changed."
         : "The change may have been made: the engine's answer didn't arrive or couldn't be read. Check before trying again.",
+    );
+  }
+}
+
+// A level step (docs/dev/family-accounts.md section 7, migration 127): Share with Household of the
+// version the person saw (or, once shared, confirm the newest), or Make private. Only to an engine
+// that lists it, which it does only with memory scopes on. A step the engine refuses is told in its
+// words, fit to show ({ok: false, reason}); an answer that didn't arrive may have moved it, so the
+// person is asked to look before trying again, as a write is.
+async function level(
+  request: Request,
+  fetcher: typeof fetch,
+  id: string,
+  to: "household" | "private",
+  version: number | undefined,
+  expectedEnds: number | undefined,
+) {
+  if (engineMode() !== "live" || !(await hasDashboardLevels(request.signal, fetcher)))
+    return unchanged("Sharing levels are off on this install.");
+  try {
+    const result = await callTool(
+      "app_dashboards",
+      { id, level: to, ...(to === "household" ? { version } : { expectedEnds }) },
+      request.signal,
+      fetcher,
+    );
+    if (
+      object(result) &&
+      result.ok === false &&
+      typeof result.reason === "string" &&
+      result.reason.length >= 1 &&
+      result.reason.length <= 400
+    )
+      return unchanged(result.reason);
+    const answer = cleanLevelAnswer(result);
+    if (!answer || answer.id !== id) throw new Error();
+    return json({ ok: true, level: answer });
+  } catch (error) {
+    answerRejected("app_dashboards", error, request.signal);
+    return unchanged(
+      error instanceof EngineError && refusals.has(error.reason)
+        ? "The engine couldn't make that change right now; nothing was changed."
+        : "The change may have been made: the engine's answer didn't arrive or couldn't be read. Look at the dashboard before trying again.",
     );
   }
 }

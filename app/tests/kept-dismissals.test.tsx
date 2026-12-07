@@ -13,6 +13,7 @@ import type { KnowledgeController } from "../src/useKnowledge";
 import type { GraphEdge, GraphNode, GraphPage } from "../src/knowledge";
 import type { MapDismissal, MemoryClient } from "../src/memories";
 import { record, relation } from "./synthetic";
+import { fromView } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -218,9 +219,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const user = userEvent.setup();
     const { container, knowledge } = show(s.page, client);
     await waitFor(() => expect(client.available).toHaveBeenCalled());
-    await user.click(
-      screen.getByRole("button", { name: "Discover", exact: true }),
-    );
+    await user.click(await fromView("Discover"));
     await waitFor(() => expect(calls).toContainEqual({ op: "dismissals" }));
     expect(
       screen.queryByRole("region", { name: "Dismissed suggestions" }),
@@ -269,9 +268,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const user = userEvent.setup();
     const { container, knowledge } = show(page, client);
     await waitFor(() => expect(client.available).toHaveBeenCalled());
-    await user.click(
-      screen.getByRole("button", { name: "Discover", exact: true }),
-    );
+    await user.click(await fromView("Discover"));
     expect(drawnBetween(container, s.alike)).toBeNull();
     const region = await screen.findByRole("region", {
       name: "Dismissed suggestions",
@@ -305,9 +302,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const user = userEvent.setup();
     show(page, client);
     await waitFor(() => expect(client.available).toHaveBeenCalled());
-    await user.click(
-      screen.getByRole("button", { name: "Discover", exact: true }),
-    );
+    await user.click(await fromView("Discover"));
     const region = await screen.findByRole("region", {
       name: "Dismissed suggestions",
     });
@@ -338,9 +333,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const user = userEvent.setup();
     const { container } = show(s.page, client);
     await waitFor(() => expect(client.available).toHaveBeenCalled());
-    await user.click(
-      screen.getByRole("button", { name: "Discover", exact: true }),
-    );
+    await user.click(await fromView("Discover"));
     await user.click(
       within(card(s.bus.title)).getByRole("button", { name: "Dismiss" }),
     );
@@ -370,9 +363,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const user = userEvent.setup();
     show(s.page, client);
     await waitFor(() => expect(client.available).toHaveBeenCalled());
-    await user.click(
-      screen.getByRole("button", { name: "Discover", exact: true }),
-    );
+    await user.click(await fromView("Discover"));
     await user.click(
       within(card(s.heron.title)).getByRole("button", { name: "Dismiss" }),
     );
@@ -398,9 +389,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const user = userEvent.setup();
     show(s.page, client);
     await waitFor(() => expect(client.available).toHaveBeenCalled());
-    await user.click(
-      screen.getByRole("button", { name: "Discover", exact: true }),
-    );
+    await user.click(await fromView("Discover"));
     await waitFor(() => expect(calls).toContainEqual({ op: "dismissals" }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(
@@ -416,9 +405,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       const { container, unmount } = show(s.page, memories);
       if (memories)
         await waitFor(() => expect(memories.available).toHaveBeenCalled());
-      await user.click(
-        screen.getByRole("button", { name: "Discover", exact: true }),
-      );
+      await user.click(await fromView("Discover"));
       await user.click(
         within(card(s.bus.title)).getByRole("button", { name: "Dismiss" }),
       );

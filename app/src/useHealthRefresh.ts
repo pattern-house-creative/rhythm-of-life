@@ -29,8 +29,12 @@ const unread = (part: Part): ObservatoryData => {
 // Each source owns one flight and one timer. Hidden, they pause and what was read stays behind the privacy curtain
 // until the first read after the page is shown again answers; lost access, going offline and logout
 // clear it all. Nothing is kept anywhere but in memory.
+// `stays` is the launcher's reader (launcherPage.tsx), whose page is shown at once on a return and checked behind it:
+// hidden or offline, its reads stop and what was read stays in place with no curtain, and they start again once it is
+// shown or the signal is back. Lost access clears it there as everywhere.
 export function useHealthRefresh(
   onClear: (failed: boolean) => void = ignoreClear,
+  stays = false,
 ) {
   const [data, setData] = useState<ObservatoryData | null>(null);
   const [error, setError] = useState(false),
@@ -223,6 +227,7 @@ export function useHealthRefresh(
     // curtain lifts once the first of them answers (App.tsx), so nothing shows before access is checked again.
     const hide = () => {
       suspended = true;
+      if (stays) return pause();
       checkingReturn = true;
       mayReveal.current = false;
       delete parts.latest;
@@ -257,6 +262,7 @@ export function useHealthRefresh(
     };
     const offline = () => {
       suspended = true;
+      if (stays) return pause();
       clear(true);
     };
     action.current = {
@@ -299,7 +305,7 @@ export function useHealthRefresh(
         window.removeEventListener(e, h);
       document.documentElement.classList.remove("privacy-curtain");
     };
-  }, [onClear]);
+  }, [onClear, stays]);
   return {
     data,
     error,

@@ -18,11 +18,24 @@ Rhythm Sky is the watch face. Daily, Training and Glucose Now are separate widge
 
 ## Configure the relay
 
-The paired phone must reach the Rhythm Node app at its canonical HTTPS hostname and port, including through any required VPN. Use a route without redirects and keep your proxy and access rules. The four fixed reads use the live engine and household visibility. Viewer-session mode disables these routes.
+The paired phone must reach the Rhythm Node app at its canonical HTTPS hostname and port, including through any required VPN. Use a route without redirects and keep your proxy and access rules. The four fixed reads use the live engine and Household visibility. With sign-in off the configured digest enables a projection. Required sign-in also needs the screen enrollment below. Optional sign-in (`app.viewers: on`) keeps watch reads disabled.
 
 Generate a separate random 32-byte base64url key (43 characters without padding) for each app. Configure only the lowercase SHA-256 hex digest of those 43 UTF-8 characters in the corresponding service variable above. Set `RHYTHM_WATCH_SUBJECT` to the person whose glucose and training the watch may show. Training also requires `RHYTHM_WATCH_TRAINING_DASHBOARD`, the ID of the dashboard that holds the plan. Daily uses the current household insight and the install's time zone. Restart the app service to apply changes. Verify that each configured read accepts its own key and denies missing or sibling keys. Record outcomes only.
 
 For a sideload, open the exact PRG you will install in the SDK simulator and use **File → Edit Persistent Storage → Edit Application.Properties data**. Enter the hostname with optional port (for example, `watch.example:8443`) and that app's original watch key. Pair the generated `.SET` with the installed PRG as described above. A settings file contains the watch key: keep it out of the repository. A settings change invalidates the app's cache. To revoke one app, remove its digest and restart the service. The next denied read clears its cached value. A disconnected watch can age out cached data before it receives the denial. [Garmin app settings](https://developer.garmin.com/connect-iq/core-topics/properties-and-app-settings/) and [sideloaded settings procedure](https://forums.garmin.com/developer/connect-iq/f/discussion/5382/user-settings-on-development-app-on-actual-device/36203)
+
+### Enroll an installed watch for required sign-in
+
+Keep the installed key and the app service's existing digest, subject and training dashboard settings. Each projection uses its own shared screen named `watch-glucose`, `watch-glucose-now`, `watch-daily` or `watch-training`. The engine must have sign-in enabled to issue an invite. The app image must contain the enrollment command. From the install root, for example, enroll Daily with:
+
+```sh
+./rhythm viewer invite --screen watch-daily |
+  (cd deploy/compose && docker compose exec -T app node build/server/enrolWatch.js daily)
+```
+
+The pipe keeps the single-use invite out of command arguments. The command prints one non-secret `RHYTHM_WATCH_DAILY_ENROLLMENT=…` assignment. Set it in the **app service environment**, alongside the existing digest. Repeat for each configured projection, changing both names in the command. Recreate the app service with those assignments. The next ordinary HTTPS read uses the existing watch key. The app checks the exact screen at the engine on every request and uses that credential to read the projection. Personal sources must already be visible to the Household.
+
+Screen sessions last 30 days. To renew, repeat enrollment and apply the new assignment before expiry. Changing a key digest, the app token, or a projection's selected subject or dashboard also requires a new enrollment. To revoke immediately, run `./rhythm viewer revoke --screen watch-daily` (use the corresponding screen name). This ends that projection's sessions and unused invites. Its next request receives an access denial, which clears the watch cache.
 
 ## Refresh, offline use and battery
 
@@ -46,7 +59,7 @@ On Windows use Git, PowerShell 7.2+, a JDK and Garmin's SDK with the official `f
 pwsh -File apps/connect-iq/test-suite.ps1
 node --test apps/rhythm-sky/tools/layout.test.mjs
 npm --prefix app ci
-npm --prefix app test -- tests/watch-glucose.test.ts tests/watch-daily.test.ts tests/watch-training.test.ts
+npm --prefix app test -- tests/watch-glucose.test.ts tests/watch-daily.test.ts tests/watch-training.test.ts tests/watch-signin.test.ts
 ```
 
 The suite builds the four production manifests from the committed revision with a disposable signing identity. It runs the four Monkey C test suites under fresh simulator IDs, using synthetic data. The layout checks measure the actual bitmap assets. The relay tests compare invented source values, observation times and trends through the authenticated HTTP path. Use the physical Fenix for reflective daylight and backlight legibility, wrist wake, native metrics, button navigation and battery measurements. Note the device, source revision and signed PRG hashes with each build you install. Keep PRGs and settings files out of the repository. These apps are sideloaded; none is in the Connect IQ Store.

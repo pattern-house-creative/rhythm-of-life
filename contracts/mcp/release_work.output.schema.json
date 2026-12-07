@@ -7,6 +7,7 @@
     {
       "$ref": "memory.defs.schema.json#/$defs/workWritten"
     },
+    { "$ref": "memory.defs.schema.json#/$defs/workConfirmation" },
     {
       "$ref": "memory.defs.schema.json#/$defs/refusal"
     }

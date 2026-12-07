@@ -108,9 +108,11 @@ try {
     assert.match(companion.text, /<div id="root">/);
   }
   assert.deepEqual((await call(port, "/launcher-companion.json")).json(), {
+    returns: true,
     version: 1,
     builtins: ["glucose"],
     previewActions: true,
+    places: ["memories", "sky", "search"],
   });
   assert.equal((await call(port, "/some/view")).status, 200);
   assert.equal((await call(port, "/missing.js")).status, 404);

@@ -23,6 +23,36 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 
+# The share container (deploy/compose/share.compose.yaml, docs/dev/sharing.md): the guest page and
+# its small server, built apart from the app and never part of its image. Only with its target:
+#
+#   docker build --target share -t rhythm-share app
+#
+# It holds the share server's build, the guest page's build and yaml (its one runtime dependency,
+# which has none of its own): no household routes, no app server. Non-root, writes nothing.
+FROM ${NODE_IMAGE} AS share-build
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY . .
+RUN npm run build:share
+
+FROM ${NODE_IMAGE} AS share
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8080
+WORKDIR /share
+COPY --from=share-build /src/package.json ./
+COPY --from=runtime-deps /src/node_modules/yaml ./node_modules/yaml
+COPY --from=share-build /src/build/share ./build/share
+USER node
+EXPOSE 8080
+# /api/health answers on localhost without calling the engine.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+CMD ["node", "build/share/server/server.js"]
+
+# The app: the default target, and the last stage.
 FROM ${NODE_IMAGE}
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

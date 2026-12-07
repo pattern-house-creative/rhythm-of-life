@@ -17,9 +17,10 @@ namespace Knowledge.Mcp;
 // reads the engine's version and each model's state for its Sources view (app_status, ModelStatus). There too it lists
 // the adapters that sync or import on the engine's clock and asks one for a batch now (app_sync, SyncRequests).
 // Enabled adapters may add tools of their own (AppTool), such as Garmin's summary, listed and accepted only while they
-// are on. With app.viewers on, which this version refuses (ViewerSettings, D-046), the app's server also registers and
-// ends viewer sessions (app_viewer, ViewerSessions); with it off the tool is neither listed nor accepted, answered as one
-// this role does not have. Argument validation is strict: unknown or duplicate members, or values
+// are on. With app.viewers on or required (ViewerSettings; docs/security.md, Signing in), the app's server also registers
+// and ends sign-in sessions, a person's or a screen's (app_viewer, ViewerSessions), a Family admin's own session opens
+// the Members page (app_members, AppMembers), and a person's own session keeps their locked things (app_vault, AppVault);
+// with it off none of the three is listed nor accepted, each answered as one this role does not have. Argument validation is strict: unknown or duplicate members, or values
 // outside the ranges below, are refused before any work. Adapted from the private version's graph reader endpoint.
 public static class AppEndpoint
 {
@@ -32,7 +33,7 @@ public static class AppEndpoint
     public const string Memories = AppMemories.Name;
     // Every call fits in 32 KiB except an upload, which carries its file (base64) and may take 7 MiB.
     public const int MaxBody = 32 * 1024, UploadBody = 7 * 1024 * 1024;
-    static readonly HashSet<string> Known = [Graph, Insights, Feedback, Dashboards, Rebuild, LatestGlucose, RecentGlucose, Upload, Screens, EngineStatus, Viewer, Sync, Memories, AppStudio.Name];
+    static readonly HashSet<string> Known = [Graph, Insights, Feedback, Dashboards, Rebuild, LatestGlucose, RecentGlucose, Upload, Screens, EngineStatus, Viewer, Sync, Memories, AppStudio.Name, AppSharing.Name, AppMembers.Name, AppVault.Name];
     static readonly string[] ScreenOps = ["listen", "done", "send", "list", "rename"];
     static readonly string[] ViewerOps = ["enrol", "whoami", "end"];
     // Viewer sessions, registered as a service only while app.viewers is on (Program.cs); null otherwise, and in tests that
@@ -61,6 +62,8 @@ public static class AppEndpoint
         return await cmd.ExecuteScalarAsync(ct) is true;
     }
     public static readonly string[] Corners = ["main", "recovery", "training", "changed"];
+    // What app_dashboards' listing adds with memory.scopes on (migration 127).
+    const string LevelsText = " With memory scopes on every dashboard also carries level (private, household or guests) and owner (the person whose Private it is), and for its owner household ({version, sharedAt, waiting}) while shared with the Household and moved when it was made theirs; one read through its Household share carries readAs owner and only that version. id, level household and version (the one the person saw) shares that version with the Household, or once shared confirms the newest; id and level private is Make private: a dashboard of the caller's shared with the Household is taken back, a Household one nobody wrote is made theirs, one they wrote goes to their Private. On a movable Household dashboard, privateMove gives notice and endingGuestShares. An optional expectedEnds on Make private checks the guest share count the person confirmed. Each answers {level: {id, level, owner, householdVersion, how}}, or {ok: false, reason} when refused, the reason fit to show. moves true lists the other members' moves to Private of the last 14 days, {moves: [{kind, title, by, at}]}.";
     // The private version's names, accepted on tools/call (and listed with engine.legacyToolNames).
     public static readonly IReadOnlyDictionary<string, string> Aliases = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -77,6 +80,7 @@ public static class AppEndpoint
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
         var ct = deadline.Token;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var uploads = adapters.Uploads;
         // Every answer that is not a result is logged (RequestLog): the role, the tool or method by the engine's own
         // name, the status and code, and what threw; never the arguments.
@@ -90,8 +94,10 @@ public static class AppEndpoint
         {
             // memory.tools: on also makes app_memories, whose calls may carry a memory's whole text (AppMemories.MaxBody).
             var memories = MemoryTools.On(context.RequestServices);
-            var limit = uploads is not null ? UploadBody : memories ? AppMemories.MaxBody : MaxBody;
-            if (uploads is not null && context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size) size.MaxRequestBodySize = UploadBody;
+            // app.viewers on also makes app_vault, whose lock carries one file's ciphertext (AppVault.MaxBody).
+            var vault = Sessions(context) is not null;
+            var limit = Math.Max(uploads is not null ? UploadBody : memories ? AppMemories.MaxBody : MaxBody, vault ? AppVault.MaxBody : 0);
+            if ((uploads is not null || vault) && context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size) size.MaxRequestBodySize = limit;
             if (await JsonRpc.ReadBody(context, limit, ct) is not { } request)
             { RequestLog.Of(context)?.Failed(caller.Role, null, context.Response.StatusCode, JsonRpc.Code(context.Response.StatusCode)); return; }
             (read, label) = (request, Label(request, adapters.AppTools));
@@ -100,20 +106,26 @@ public static class AppEndpoint
                 && !Known.Contains(Aliases.GetValueOrDefault(named!, named!)) && !adapters.AppTools.ContainsKey(named!))
             { await Refuse(403, "forbidden", "Not available to this caller."); return; }
             // Viewer sessions are off (app.viewers): answered as a tool this role does not have.
-            if (named == Viewer && asking == "tools/call" && Sessions(context) is null)
+            if (named is Viewer or AppMembers.Name or AppVault.Name && asking == "tools/call" && Sessions(context) is null)
             { await Refuse(403, "forbidden", "Not available to this caller."); return; }
             // Memories are off (memory.tools): answered as a tool this role does not have.
             if (named == Memories && asking == "tools/call" && !memories)
             { await Refuse(403, "forbidden", "Not available to this caller."); return; }
+            // Sharing is off (sharing.enabled): answered as a tool this role does not have.
+            var sharing = AppSharing.On(context.RequestServices);
+            if (named == AppSharing.Name && asking == "tools/call" && sharing is null)
+            { await Refuse(403, "forbidden", "Not available to this caller."); return; }
             if (limit > MaxBody && Encoding.UTF8.GetByteCount(request.GetRawText()) > (asking != "tools/call" ? MaxBody
-                : named == Upload ? UploadBody : named == Memories ? AppMemories.MaxBody : MaxBody))
+                : named == Upload ? UploadBody : named == Memories ? AppMemories.MaxBody : named == AppVault.Name ? AppVault.MaxBody : MaxBody))
             { await Refuse(413, "too_large", "Request body over the limit."); return; }
             if (named == Upload && asking == "tools/call" && uploads is null)
             { await Refuse(403, "forbidden", "Document uploads are off in this install."); return; }
             var recall = RecallServing.Settings(context.RequestServices).Tool;
             // memory.share: on beside memory.tools also takes app_memories' share op (AppMemories, SB-P3-10); off, as before.
             var share = memories && MemoryTools.ShareOn(context.RequestServices);
-            if (!Allowed(request, adapters.AppTools, Sessions(context) is not null, recall, memories, share)) { await Refuse(400, "invalid_arguments", "Arguments are outside the tool's schema."); return; }
+            // memory.scopes: on also takes the levels' steps (Make private, Share with Household); off, as before.
+            var levels = MemoryTools.LevelsOn(context.RequestServices);
+            if (!Allowed(request, adapters.AppTools, Sessions(context) is not null, recall, memories, share, levels)) { await Refuse(400, "invalid_arguments", "Arguments are outside the tool's schema."); return; }
             var method = request.GetProperty("method").GetString();
             if (method == "notifications/initialized") { context.Response.StatusCode = 202; return; }
             object result;
@@ -122,7 +134,7 @@ public static class AppEndpoint
                 case "initialize": result = JsonRpc.Initialize("rhythm-engine-app"); break;
                 case "ping": result = new { }; break;
                 case "tools/list": result = new { tools = await Tools(health, caller.Id, ct, uploads, adapters.AppTools, Sessions(context) is not null, recall, memories,
-                    share && await ScopesOn(context.RequestServices, ct) && await PersonBound(context.RequestServices, caller.Id, ct)) }; break;
+                    share && await ScopesOn(context.RequestServices, ct) && await PersonBound(context.RequestServices, caller.Id, ct), sharing is not null, levels) }; break;
                 default:
                     var args = request.GetProperty("params").GetProperty("arguments");
                     var asked = request.GetProperty("params").GetProperty("name").GetString()!;
@@ -134,11 +146,14 @@ public static class AppEndpoint
                         Dashboards => await Dashboard(context, caller.Id, host, adapters, args, ct),
                         Screens => await Screen(context, caller.Id, host, args, ct),
                         AppStudio.Name => await AppStudio.Call(context.RequestServices, caller.Id, args, ct),
+                        AppSharing.Name => await AppSharing.Call(context.RequestServices, sharing!, caller.Id, args, ct),
                         Rebuild => await RebuildNow(context, caller.Id, ct),
                         Sync => await SyncNow(context, caller.Id, args, ct),
                         Insights or Feedback => await Insight(context, caller.Id, tool, args, ct),
                         Upload => await AddDocument(uploads!, caller.Id, args, ct, Sessions(context)),
                         Viewer => await ViewerSession(Sessions(context)!, caller.Id, args, ct),
+                        AppMembers.Name => await AppMembers.Call(context.RequestServices, caller.Id, args, ct),
+                        AppVault.Name => await AppVault.Call(context.RequestServices, caller.Id, args, ct),
                         Memories => await AppMemories.Call(context.RequestServices, caller.Id, args, ct, adapters),
                         EngineStatus => (200, JsonRpc.Result(await context.RequestServices.GetRequiredService<ModelStatus>().App(ct),
                             "The engine's version and each model's state are in structuredContent.")),
@@ -150,6 +165,8 @@ public static class AppEndpoint
                     result = answer; break;
             }
             await JsonRpc.Write(context, request, result, ct);
+            // A slow answer is logged too (RequestLog.Answered): the role, the tool and the time.
+            RequestLog.Of(context)?.Answered(caller.Role, label, (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
         // A screen command the rules refuse says why, in the same error shape.
         catch (ScreenRefused e) { await Refuse(e.Status, JsonRpc.Code(e.Status), e.Message); }
@@ -180,22 +197,26 @@ public static class AppEndpoint
 
     static string? Subject(JsonElement args) => args.TryGetProperty("subject", out var s) ? s.GetString() : null;
 
-    // app_viewer (ViewerSessions): enrol registers a new session's credential with an operator's one-time code and
-    // answers its person, or null for any code that does not work now; whoami answers the caller's person (null for the
-    // shared app token's household view); end signs a session's credential out. Who may call each is checked there.
+    // app_viewer (ViewerSessions): enrol registers a new session's credential with a one-time code and answers its person,
+    // or its screen for a screen code, both null for any code that does not work now; whoami answers the caller's person
+    // and screen (both null for the shared app token's household view) and whether it is a Family admin's own session,
+    // which alone opens the Members page; end signs a session's credential out. Who may call each is checked there.
     static async Task<(int, object?)> ViewerSession(ViewerSessions sessions, Guid principal, JsonElement args, CancellationToken ct)
     {
         switch (args.GetProperty("op").GetString())
         {
             case "enrol":
             {
-                var person = await sessions.Enrol(principal, args.GetProperty("code").GetString()!, args.GetProperty("credential").GetString()!, ct);
-                return (200, JsonRpc.Result(new JsonObject { ["person"] = person },
-                    person is null ? "The code was not accepted." : "The viewer session is registered; its person is in structuredContent."));
+                var (person, screen) = await sessions.Open(principal, args.GetProperty("code").GetString()!, args.GetProperty("credential").GetString()!, ct);
+                return (200, JsonRpc.Result(new JsonObject { ["person"] = person, ["screen"] = screen },
+                    person is null && screen is null ? "The code was not accepted." : "The session is registered; its person or screen is in structuredContent."));
             }
             case "whoami":
-                return (200, JsonRpc.Result(new JsonObject { ["person"] = await sessions.Person(principal, ct) },
-                    "The person this credential speaks for, or null for the household view, is in structuredContent."));
+            {
+                var who = await sessions.Who(principal, ct);
+                return (200, JsonRpc.Result(new JsonObject { ["person"] = who.Person, ["screen"] = who.Screen, ["admin"] = who.Admin },
+                    "The person or screen this credential speaks for, both null for the household view, is in structuredContent."));
+            }
             default:
                 return (200, JsonRpc.Result(new JsonObject { ["ended"] = await sessions.End(principal, ct) }, "The viewer session is signed out."));
         }
@@ -222,7 +243,8 @@ public static class AppEndpoint
     }
 
     public static async Task<object[]> Tools(AppHealth health, Guid principal, CancellationToken ct, IDocumentUpload? uploads = null,
-        IReadOnlyDictionary<string, AppTool>? added = null, bool viewers = false, bool recall = false, bool memories = false, bool share = false)
+        IReadOnlyDictionary<string, AppTool>? added = null, bool viewers = false, bool recall = false, bool memories = false, bool share = false,
+        bool sharing = false, bool levels = false)
     {
         var tools = new List<(string Name, object Tool)>
         {
@@ -310,16 +332,33 @@ public static class AppEndpoint
         }
         if (viewers)
             tools.Add((Viewer, new { name = Viewer,
-                description = "Viewer sessions in the app (app.viewers). op enrol (code, credential): with the app's own token only, registers credential (base64url, 43-512 characters) for one new browser session with a one-time code the operator made on the host for one person, and answers {person}, the code's person, or {person: null} for a code that is unknown, used, expired or whose person is suspended or gone. op whoami: {person}, whom the calling credential speaks for, null for the app's own token (the household view). op end: a session's credential signs itself out for good: {ended}.",
+                description = "Signing in to the app (app.viewers). op enrol (code, credential): with the app's own token only, registers credential (base64url, 43-512 characters) for one new browser session with a one-time code made for one person or one screen (on the host, or on the Members page), and answers {person, screen}: the code's person, or the screen's name for a screen code (a screen reads the Household only), both null for a code that is unknown, used, expired or whose person is suspended or gone. op whoami: {person, screen, admin}, whom the calling credential speaks for (both null for the app's own token, the household view), and whether it is a Family admin's own session, which opens the Members page. op end: a session's credential signs itself out for good: {ended}.",
                 inputSchema = new { type = "object", additionalProperties = false, required = new[] { "op" },
                     properties = new { op = new { type = "string", @enum = ViewerOps }, code = new { type = "string", minLength = 1, maxLength = 40 },
                         credential = new { type = "string", minLength = 43, maxLength = 512, pattern = "^[A-Za-z0-9_-]+$" } } },
                 annotations = new { readOnlyHint = false, destructiveHint = false, openWorldHint = false } }));
+        if (viewers) tools.Add((AppMembers.Name, AppMembers.Listing));
+        // Locked things (AppVault): with signing in on, for a person's own session; each call checks the caller again.
+        if (viewers) tools.Add((AppVault.Name, AppVault.Listing));
         // memory.tools: on lists the app's Memories (AppMemories); off, the list is exactly as before. `share`: memory.share
         // is on beside it, memory scopes are on (ScopesOn) and the caller speaks for a person (PersonBound), so its share
         // op is listed; else the listing is as before.
-        if (memories) tools.Add((Memories, AppMemories.Listing(share)));
+        if (memories) tools.Add((Memories, AppMemories.Listing(share, share && levels)));
+        // memory.scopes: on lists app_dashboards' levels' steps (DashboardArgs); off, its listing is exactly as before.
+        if (levels)
+        {
+            var at = tools.FindIndex(t => t.Name == Dashboards);
+            var listing = JsonSerializer.SerializeToNode(tools[at].Tool)!.AsObject();
+            listing["description"] = (string)listing["description"]! + LevelsText;
+            var properties = listing["inputSchema"]!["properties"]!.AsObject();
+            properties["level"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("household", "private") };
+            properties["moves"] = new JsonObject { ["type"] = "boolean", ["const"] = true };
+            properties["expectedEnds"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0 };
+            tools[at] = (Dashboards, listing);
+        }
         tools.Add((AppStudio.Name, AppStudio.Listing));
+        // sharing.enabled: on lists app_sharing (AppSharing); off, the list is exactly as before.
+        if (sharing) tools.Add((AppSharing.Name, AppSharing.Listing));
         foreach (var tool in (added ?? new Dictionary<string, AppTool>()).Values.Distinct()) tools.Add((tool.Name, tool.Listing));
         var listed = tools.Select(t => t.Tool).ToList();
         if (RhythmConfig.Current.Engine.LegacyToolNames)
@@ -422,6 +461,28 @@ public static class AppEndpoint
             if (args.TryGetProperty("allowEdits", out var allow))
                 return Answer("Edits are set.", Parsed(await store.AllowEdits(principal, Guid.Parse(args.GetProperty("id").GetString()!),
                     args.GetProperty("version").GetInt32(), allow.GetBoolean(), ct)));
+            // The levels' steps (migration 127), taken only with memory.scopes on (DashboardArgs): Share with Household of the
+            // version the person saw, Make private, and the moves to Private the person is told of.
+            if (args.TryGetProperty("level", out var level))
+            {
+                var of = Guid.Parse(args.GetProperty("id").GetString()!);
+                string moved;
+                // A step the person may not take, or one overtaken by a newer version, is told in the engine's words, fit
+                // to show, as a layout's refusal is: {ok: false, reason}.
+                try
+                {
+                    moved = level.GetString() == "household"
+                        ? await store.ShareHousehold(principal, of, args.GetProperty("version").GetInt32(), ct)
+                        : await store.MakePrivate(principal, of, ct, args.TryGetProperty("expectedEnds", out var ends) ? ends.GetInt32() : null);
+                }
+                catch (PostgresException e) when (e.SqlState is "42501" or "22023" or "55000" or "P0002")
+                {
+                    var reason = e.MessageText + ".";
+                    return (200, JsonRpc.Result(new { ok = false, reason }, reason));
+                }
+                return Answer("The dashboard's level is in structuredContent.", new { level = Parsed(moved) });
+            }
+            if (args.TryGetProperty("moves", out _)) return Answer("The moves to Private are in structuredContent.", new { moves = Parsed(await store.Moves(principal, ct)) });
             if (args.TryGetProperty("history", out _))
             {
                 Guid? of = args.TryGetProperty("id", out var h) ? Guid.Parse(h.GetString()!) : null;
@@ -438,6 +499,8 @@ public static class AppEndpoint
             }
             if (!args.TryGetProperty("id", out var given))
             {
+                // The list and each version it reads below ask which stars the reader is served: one read of them.
+                using var once = RelationshipHost.Sharing();
                 var dashboards = JsonNode.Parse(await store.List(principal, ct))!.AsArray();
                 // A version that names no star reads memories by filter, and the app places it beside the project stars its
                 // feeds name (docs/dev/screens.md 10.12), which it gets as `projects`; with none it is a star of its own.
@@ -454,9 +517,12 @@ public static class AppEndpoint
             if (args.TryGetProperty("data", out _))
             {
                 var feeds = context.RequestServices.GetRequiredService<DashboardFeeds>();
+                // The dashboard's scope check and its feeds each ask which stars the reader is served: one read of them.
+                using var once = RelationshipHost.Sharing();
                 if (await store.Feeds(principal, id, version, ct) is not { } saved) return (404, null);
-                // A launcher card asks for the preview: the same shapes, fewer rows (DashboardFeeds.Preview).
-                var read = await feeds.Read(principal, saved.Feeds, args.TryGetProperty("preview", out _), ct, id);
+                // A launcher card asks for the preview: the same shapes, fewer rows (DashboardFeeds.Preview). A dashboard the
+                // Household reads through its Household share reads that version's feeds as its owner (saved.Reader).
+                var read = await feeds.Read(saved.Reader, saved.Feeds, args.TryGetProperty("preview", out _), ct, id);
                 var shown = new JsonObject { ["id"] = id.ToString(), ["version"] = saved.Version };
                 foreach (var (name, value) in saved.Layout) shown[name] = value?.DeepClone();
                 read["dashboard"] = shown;
@@ -484,6 +550,8 @@ public static class AppEndpoint
             "The layout changed since; it is in structuredContent."));
         if (await store.Get(principal, id, version, false, ct) is not { } found) return Refused("That dashboard or version is unknown.");
         using var read = JsonDocument.Parse(found);
+        if (read.RootElement.TryGetProperty("readAs", out var readAs) && readAs.GetString() == "owner")
+            return Refused("Only its owner arranges a dashboard shared with the Household.");
         if (read.RootElement.GetProperty("latest").GetInt32() != version) return Refused("This is an earlier version; open the newest to arrange it.");
         var (current, revision) = DashboardLayout.Of(read.RootElement);
         if (revision != baseRevision) return Stale(JsonNode.Parse(current.ToJson()), revision);
@@ -500,7 +568,8 @@ public static class AppEndpoint
             return (200, JsonRpc.Result(new JsonObject { ["ok"] = true, ["layout"] = saved["layout"]?.DeepClone(), ["layoutRevision"] = saved["layoutRevision"]!.GetValue<int>() },
                 "The layout is saved; it is in structuredContent."));
         }
-        catch (PostgresException e) when (e.SqlState is "22023" or "P0002") { return Refused(e.MessageText + "."); }
+        catch (PostgresException e) when (e.SqlState is "22023" or "P0002" || e.Hint == "household_arrangement")
+        { return Refused(e.MessageText + "."); }
         catch (PostgresException e) when (e.SqlState == "23514") { return Refused("The engine refused that layout."); }
     }
 
@@ -626,9 +695,10 @@ public static class AppEndpoint
     // The request is one of this role's methods with exactly the arguments its tool takes. `viewers`: app.viewers is on,
     // and an upload may also carry its Family choice (family, a boolean). `recall`: engine.recall is on, and app_graph
     // also takes the operation recall (RecallStars). `memories`: memory.tools is on, and app_memories takes its ops (AppMemories).
-    // `share`: memory.share is on beside it, and app_memories takes its share op too.
+    // `share`: memory.share is on beside it, and app_memories takes its share op too. `levels`: memory.scopes is on, and
+    // app_dashboards takes the levels' steps (level, moves), and app_memories, with share on, its make_private op.
     public static bool Allowed(JsonElement request, IReadOnlyDictionary<string, AppTool>? added = null, bool viewers = false, bool recall = false,
-        bool memories = false, bool share = false)
+        bool memories = false, bool share = false, bool levels = false)
     {
         if (!JsonRpc.Envelope(request, out var method, out var name, out var args)) return false;
         if (method != "tools/call") return true;
@@ -647,14 +717,17 @@ public static class AppEndpoint
             Sync => args.EnumerateObject().All(x => x.Name == "adapter" && x.Value.ValueKind == JsonValueKind.String
                 && RhythmConfig.AdapterPattern().IsMatch(x.Value.GetString()!)) && args.EnumerateObject().Count() <= 1,
             Viewer => ViewerArgs(args),
-            Memories => memories && AppMemories.Allowed(args, share),
+            AppMembers.Name => viewers && AppMembers.Allowed(args),
+            AppVault.Name => viewers && AppVault.Allowed(args),
+            Memories => memories && AppMemories.Allowed(args, share, levels),
             Upload => args.EnumerateObject().Count() == (viewers && args.TryGetProperty("family", out var family)
                     && family.ValueKind is JsonValueKind.True or JsonValueKind.False ? 3 : 2)
                 && args.TryGetProperty("name", out var file) && file.ValueKind == JsonValueKind.String && file.GetString()!.Length is > 0 and <= 200
                 && args.TryGetProperty("content", out var body) && body.ValueKind == JsonValueKind.String && body.GetString()!.Length is >= 4 and <= UploadBody,
-            Dashboards => DashboardArgs(args),
+            Dashboards => DashboardArgs(args, levels),
             Screens => ScreenArgs(args),
             AppStudio.Name => AppStudio.Allowed(args),
+            AppSharing.Name => AppSharing.Allowed(args),
             LatestGlucose => args.EnumerateObject().All(x => x.Name == "subject" && SubjectArg(x.Value)),
             RecentGlucose => args.EnumerateObject().All(x => x.Name == "subject" && SubjectArg(x.Value)
                 || x.Name == "days" && x.Value.ValueKind == JsonValueKind.Number && x.Value.GetRawText() == "14"),
@@ -683,8 +756,10 @@ public static class AppEndpoint
     static bool SubjectArg(JsonElement v) => v.ValueKind == JsonValueKind.String && (RhythmConfig.Current.IsSubject(v.GetString())
         || RhythmConfig.Current.Demo.Enabled && v.GetString() == RhythmConfig.Synthetic);
 
-    // One of the dashboard tool's shapes, and nothing else alongside it.
-    static bool DashboardArgs(JsonElement args)
+    // One of the dashboard tool's shapes, and nothing else alongside it. `levels` (memory.scopes on) also takes
+    // {id, level: household, version} (Share with Household of the version seen), {id, level: private} (Make private)
+    // and {moves: true}; with it off a call naming them is outside the schema, as before.
+    static bool DashboardArgs(JsonElement args, bool levels = false)
     {
         var names = args.EnumerateObject().Select(x => x.Name).ToHashSet();
         bool Id(string n) => args.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String && Guid.TryParseExact(v.GetString(), "D", out _);
@@ -697,6 +772,15 @@ public static class AppEndpoint
                 && w.EnumerateObject().Count() == 2 && w.TryGetProperty("name", out var wn) && wn.ValueKind == JsonValueKind.String && wn.GetString()!.Length is > 0 and <= 40
                 && w.TryGetProperty("change", out var c) && c.ValueKind == JsonValueKind.Object;
         if (names.Contains("undo")) return Only("undo") && Id("undo");
+        if (names.Contains("level"))
+            return levels && Id("id") && args.GetProperty("level").ValueKind == JsonValueKind.String && args.GetProperty("level").GetString() switch
+            {
+                "household" => names.SetEquals(["id", "level", "version"]) && Version(),
+                "private" => Only("id", "level", "expectedEnds") && (!args.TryGetProperty("expectedEnds", out var ends)
+                    || ends.ValueKind == JsonValueKind.Number && ends.TryGetInt32(out var count) && count >= 0),
+                _ => false,
+            };
+        if (names.Contains("moves")) return levels && Only("moves") && True("moves");
         if (names.Contains("test"))
             return Only("id", "test") && Id("id") && args.GetProperty("test").ValueKind is JsonValueKind.True or JsonValueKind.False;
         if (names.Contains("allowEdits"))

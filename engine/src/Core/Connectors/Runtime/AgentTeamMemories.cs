@@ -50,7 +50,7 @@ public sealed partial class AgentTeam
         }
         var status = await Part("status", async () => (await Statuses(source, principal, [ticket], ct)).TryGetValue(ticket, out var s) ? StatusCard(s, revision) : null);
         var close = state != "review" ? null : await Part("close", async () => (await Closing(source, [ticket], ct)).TryGetValue(ticket, out var c)
-            ? new JsonObject { ["ok"] = c.Why is null, ["reason"] = c.Why, ["revision"] = revision, ["since"] = c.Since } : null);
+            ? CloseCard(c, revision) : null);
         var note = await Part("note", async () => (await Noting(source, principal, [ticket], ct)).TryGetValue(ticket, out var n)
             ? new JsonObject { ["ok"] = n.Refusal is null, ["reason"] = n.Refusal, ["tells"] = n.Tells, ["revision"] = revision } : null);
         var grill = !HasSessions || state is not ("backlog" or "ready") ? null

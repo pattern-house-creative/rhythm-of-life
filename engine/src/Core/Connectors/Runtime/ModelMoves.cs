@@ -11,15 +11,20 @@ namespace Knowledge.Connectors;
 //    model it ran on (until T3's notice, the thread's snooze, the failure's words, or a guess; a reset already past is
 //    usage back), and the thread waits to move.
 // 2. Switched by hand outside Rhythm: a thread whose observed model differs from what Rhythm last set is recorded as the
-//    owner's choice; it stays until the thread next runs out.
+//    owner's choice; it stays until the thread next runs out, unless its project requires a target it is not on (a
+//    worker's inherited require pin, a lead's require lead pin): then it is aligned between turns, its move waiting with
+//    why while the thread is busy, and its wakes held until it runs there (T3Runtime.CheckWorkerTarget).
 // 3. A limit learned on one thread applies to the others: an idle thread on a limited target is moved before its next turn,
 //    with no message (not one the owner switched there since the limit was seen).
 // 4. The orchestrator is aligned to the pool's orchestrator pin, once per pool save.
 // 5. Moving back: an idle thread off its first target moves up as soon as a better target has usage (a thread on the
 //    reserve first, at most BackPerPass a pass); never onto a target whose last limit was a guess no run has tested since.
-//    Steps 3 to 5 need a saved pool: with the pool built from what T3 lists, only a stopped thread is moved.
+//    Steps 3 to 5 need a saved pool: with the pool built from what T3 lists, only a stopped thread is moved. With account
+//    routing saved, steps 2 to 5 also need a role row: a worker none matches (NoRoleRow) is not moved between turns.
 // 6. One move per thread is processed: picked from the pool for the thread's role and pin, its model set with
-//    t3_thread_configure, and, after a stop, one continuation recorded before it is sent. A thread that holds a question for a
+//    t3_thread_configure, and, after a stop, one continuation recorded before it is sent. A stop's pick reads the role's row
+//    as saved now, not as the pass read it; setting the model and sending check it again, and a target the row (or a limit)
+//    no longer allows then is picked again at the next pass, with no attempt counted. A thread that holds a question for a
 //    person is never moved (T3 ends the question when the provider session is released), nor one moving to another
 //    instance while it has background tasks: a worker's lead is told at once which tasks hold it, once a move, and Rhythm
 //    never stops one itself. A newer run that stopped on a usage limit too keeps the move, which then follows that run.
@@ -40,29 +45,40 @@ public sealed partial class Dispatcher
     async Task<int> Moves(Guid principal, Connection connection, List<string> notes, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        var (pool, offer) = await Models.Pool(runtime, connection, ct);
+        var (all, offer) = await Models.Pool(runtime, connection, ct);
         var followed = (await Models.Followed(connection.Id, ct)).Select(f => new Followed(f.Thread, f.Role, f.Project)).ToArray();
         var open = (await Models.Moves(connection.Id, true, 500, ct)).Select(m => m.Thread).ToHashSet(StringComparer.Ordinal);
 
-        // A worker followed for the first time off the first target of its order: recorded as launched there, so it moves
-        // back once that target has usage again (Rhythm did not launch it; its lead delegated it).
+        // A worker followed for the first time off the first target of its order (its pin's: its tickets', else its
+        // project's worker pin): recorded as launched there, so it moves back once that target has usage again (Rhythm did
+        // not launch it; its lead delegated it).
+        var workerRules = new Dictionary<string, ModelStore.WorkerRules>();
         foreach (var f in followed.Where(f => f.Role == "worker" && !open.Contains(f.Thread)))
-            if (await runtime.Agents.Thread(connection.Id, f.Thread, ct) is { Provider: { } wi, Model: { } wm } seen && seen.GoneAt is null
-                && (await Models.Moves(connection.Id, false, 1, ct, f.Thread)).Count == 0)
-                await LaunchMove(connection, f.Thread, "worker", await PinOf(pool, connection.Id, f, ct), wi, wm, null, ct);
+        {
+            var rules = workerRules[f.Thread] = await Models.WorkerPins(connection.Id, f.Thread, ct);
+            if (await runtime.Agents.Thread(connection.Id, f.Thread, ct) is not
+                { WorkerLaunchChecked: false, GoneAt: null, FirstProvider: { } wi, FirstModel: { } wm, Provider: not null, Model: not null } seen) continue;
+            if (seen.Provider == wi && seen.Model == wm && (await Models.Moves(connection.Id, false, 1, ct, f.Thread)).Count == 0)
+            {
+                try { await LaunchMove(connection, f.Thread, "worker", all.Routing is null ? rules.Effective() : null, wi, wm, null, ct); }
+                catch (ConnectorRefused e) { notes.Add($"move {f.Thread}: {e.Message}"); continue; }
+            }
+            await Models.CheckedLaunch(connection.Id, f.Thread, ct);
+        }
 
         // 1. Stops.
         foreach (var f in followed.Where(f => !open.Contains(f.Thread)))
-            try { if (await Stop(principal, connection, pool, f, now, notes, ct)) open.Add(f.Thread); }
+            try { if (await Stop(principal, connection, all, f, now, notes, ct)) open.Add(f.Thread); }
             catch (ConnectorRefused e) { notes.Add($"move {f.Thread}: {e.Message}"); }
 
         // 2-5. Threads between turns, with nothing in flight. The idle moves (3 to 5) need a saved pool: one built from what T3
         // lists is nobody's choice, so it moves no thread that did not stop.
+        await Models.RecoverLimits(connection.Id, ct);
         var limits = await Models.Limits(connection.Id, ct);
         // A target whose last limit was a guess is not proven to have usage: idle threads are not moved back onto it until a
         // launch or a stopped thread's move has run there since.
         var untested = new List<ModelLimit>();
-        if (!pool.Auto)
+        if (!all.Auto)
             foreach (var l in (await Models.Limits(connection.Id, ct, all: true)).Where(l => l.UntilFrom == "guess" && l.Until <= now))
                 if (!await Models.Proven(connection.Id, l.Instance, l.Model, l.Until, ct)) untested.Add(l with { Until = now.AddYears(1) });
         var idleLimits = untested.Count == 0 ? limits : [.. limits, .. untested];
@@ -71,12 +87,53 @@ public sealed partial class Dispatcher
         {
             var observed = await runtime.Agents.Thread(connection.Id, f.Thread, ct);
             if (observed is null || observed.GoneAt is not null || observed.Archived) continue;
+            var (pool, scopedRole) = await Models.ForThread(all, offer, connection.Id, f.Thread, ct);
+            if (NoRoleRow(all, scopedRole)) continue;
             var history = await Models.Moves(connection.Id, false, 50, ct, f.Thread);
-            if (await Outside(connection, f, observed, history, ct)) continue;
-            if (pool.Auto) continue;
-            if (await Busy(connection, observed, now, ct) is not null) continue;
-            var pin = await PinOf(pool, connection.Id, f, ct);
+            // A required target holds for a worker that inherits its project's require pin and for a lead whose project
+            // requires its lead target: the owner's newer rule wins over a switch by hand made before or since.
+            workerRules.TryGetValue(f.Thread, out var rules);
+            Pin? leadPin = null;
+            if (f.Role == "lead")
+                try { leadPin = await PinOf(pool, connection.Id, f, ct); }
+                catch (ConnectorRefused e) { notes.Add($"move {f.Thread}: {e.Message}"); continue; }
+            var enforce = pool.Bounded || rules is { InheritsRequire: true } || leadPin is { Require: true };
+            var switched = await Outside(connection, f, observed, history, ct);
+            if (switched && !enforce) continue;
+            if (f.Role == "orchestrator" && all.LegacySettings && all.Orchestrator is null && pool.Targets.Any(t => t.Instance == observed.Provider)) continue;
+            if (pool.Auto && (!enforce || pool.Targets.Any(t => t.Instance == observed.Provider)
+                && rules is not { InheritsRequire: true } && leadPin is not { Require: true })) continue;
+            var busy = await Busy(connection, observed, now, ct);
+            if (busy is not null && (!enforce || f.Role == "orchestrator" && all.LegacySettings
+                && !pool.FixedEffort && pool.Targets.Any(t => t.Instance == observed.Provider))) continue;
+            Pin? pin;
+            try { pin = pool.Bounded && rules?.Pins.Count > 1 ? null : f.Role == "lead" ? leadPin : rules is null ? await PinOf(pool, connection.Id, f, ct) : rules.Effective(); }
+            catch (ConnectorRefused e) { notes.Add($"move {f.Thread}: {e.Message}"); continue; }
             var role = PickRole(f.Role);
+            var (order, _) = ModelPool.Order(pool, pin);
+            var rank = ModelPool.Rank(order, observed.Provider, observed.Model);
+            if (pool.FixedEffort && rank < order.Count && !AccountRouting.Configured(order[rank],offer,await runtime.ReadModelSelection(connection,f.Thread,ct)))
+                rank = order.Count;
+            if (enforce && rank == order.Count)
+            {
+                // A hand switch, a changed rule or a fallback from before the upgrade may leave a worker or a lead outside
+                // its required order. Align it between turns; a busy thread's move waits and says why. While its target is
+                // unavailable the send path holds its wakes.
+                var required = ModelPool.Pick(pool, offer, limits, role, pin, now);
+                if (required.Target is null && pool.Bounded && leadPin is not { Require: true } && rules is not { InheritsRequire: true })
+                    await Models.AddMove(connection.Id, f.Thread, f.Role, "pin",
+                        (observed.Provider, observed.Model, null), (null, null, null, null), null, ModelMove.Waiting,
+                        MoveKey("pin", connection.Id, f.Thread, pool.Revision, observed.Provider ?? "", observed.Model ?? ""), ct,
+                        reason: required.Reason);
+                if (required.Target is { } target && observed.Provider is not null && observed.Model is not null)
+                    await Models.AddMove(connection.Id, f.Thread, f.Role, "pin",
+                        (observed.Provider, observed.Model, ModelPool.TargetOf(all, observed.Provider, observed.Model)?.Name),
+                        (target.Instance, target.Model, target.Effort, target.Name), null, ModelMove.Waiting,
+                        MoveKey("pin", connection.Id, f.Thread, target.Name, observed.ObservedAt.UtcTicks.ToString()), ct,
+                        reason: busy is null ? null : PendingRequired(target.Name, busy));
+                continue;
+            }
+            if (busy is not null || switched || pool.Auto) continue;
             // A limit learned elsewhere on the target it runs on: moved before its next turn, unless the owner put it there by
             // hand since the limit was seen (it stays until it next runs out).
             if (observed.Provider is { } instance && observed.Model is { } model && ModelPool.LimitOn(limits, instance, model, now) is { } limit)
@@ -91,8 +148,6 @@ public sealed partial class Dispatcher
                 }
                 continue;
             }
-            var (order, _) = ModelPool.Order(pool, pin);
-            var rank = ModelPool.Rank(order, observed.Provider, observed.Model);
             var away = history.Where(m => m.Away).ToArray();
             if (rank == 0)
             {
@@ -108,7 +163,9 @@ public sealed partial class Dispatcher
             }
             // The orchestrator's pin, when the pool names one: aligned once per pool save, unless the owner chose its model since
             // its last stop.
-            if (f.Role == "orchestrator" && pool.Orchestrator is not null && pick.Target is not null && pick.Rank < rank && !ChosenByHand(history))
+            if ((f.Role == "orchestrator" && (all.Orchestrator is not null || pool.Bounded) || pool.Bounded
+                && (pick.Target?.Instance != observed.Provider || AccountRouting.Row(pool, f.Project, role)["mode"]?.ToString() == "prefer"))
+                && pick.Target is not null && pick.Rank < rank && !ChosenByHand(history))
             {
                 var key = await RetryKey(MoveKey("pin", connection.Id, f.Thread, pool.Revision), ct);
                 if (key is not null && await Models.AddMove(connection.Id, f.Thread, f.Role, "pin",
@@ -123,7 +180,7 @@ public sealed partial class Dispatcher
             var observed = await runtime.Agents.Thread(connection.Id, f.Thread, ct);
             var key = await RetryKey(MoveKey("back", connection.Id, f.Thread, oldest.Id.ToString("N"), pick.Target!.Name), ct);
             if (key is not null && await Models.AddMove(connection.Id, f.Thread, f.Role, "back",
-                (observed?.Provider, observed?.Model, ModelPool.TargetOf(pool, observed?.Provider, observed?.Model)?.Name),
+                (observed?.Provider, observed?.Model, ModelPool.TargetOf(all, observed?.Provider, observed?.Model)?.Name),
                 (pick.Target.Instance, pick.Target.Model, pick.Target.Effort, pick.Target.Name), null, ModelMove.Waiting, key, ct) is not null)
                 open.Add(f.Thread);
         }
@@ -139,6 +196,13 @@ public sealed partial class Dispatcher
             try
             {
                 var f = followed.FirstOrDefault(x => x.Thread == m.Thread);
+                var (pool, scopedRole) = await Models.ForThread(all, offer, connection.Id, m.Thread, ct);
+                // A move between turns queued while the thread still had its row is not made from the whole pool.
+                if (m.Why is not ("limit" or "owner") && NoRoleRow(all, scopedRole))
+                {
+                    await Models.MoveTo(m.Id, ModelMove.Superseded, ct, reason: NoRoleRowReason);
+                    continue;
+                }
                 if (await Process(principal, connection, pool, offer, limits, m, f, now, ct, idleLimits)) moved++;
             }
             catch (Exception e) when (e is Npgsql.NpgsqlException or InvalidOperationException or FormatException or System.Text.Json.JsonException or ConnectorRefused)
@@ -153,8 +217,21 @@ public sealed partial class Dispatcher
 
     static string PickRole(string role) => role switch { "orchestrator" => "orchestrator", "lead" => "lead", _ => "worker" };
 
+    // A followed thread none of its role's rows match while account routing is saved (ModelStore.ForThread gives it the
+    // whole pool and no role). Leads and the orchestrator are followed by the rows that give them their role, so only a
+    // worker can be one: followed by its lead's assignment (dispatch_bound_work holds while the lead runs, whatever the
+    // ticket's state) or by an open lane, while none of its tickets is in Ready, Active or Review under an open lead (its
+    // ticket is Done, say). It has no open work, so it is not moved between turns: its idle moves would pick from every
+    // account of the pool, which its project's Workers row rules out. A move between turns already queued for it is
+    // superseded. Its stop is read as before, and set aside before any pick once its work is handed over (StaleMove); an
+    // owner's own move goes ahead as the owner chose. A new ticket gives it a row again, and its moves follow that row.
+    internal const string NoRoleRowReason = "No role row matches it now (none of its tickets is open under an open lead): it is not moved between turns.";
+
+    static bool NoRoleRow(Pool all, string? scopedRole) => all.Routing is not null && scopedRole is null;
+
     // The pin a followed thread's work carries: the orchestrator's from the pool, a lead's from its project's rule, a
-    // worker's from its tickets.
+    // worker's from its tickets (each ticket's own pin, else its project's worker pin). A worker started on its pin's
+    // first target is never recorded as launched off it, nor moved back from it.
     async Task<Pin?> PinOf(Pool pool, Guid connection, Followed f, CancellationToken ct)
     {
         switch (f.Role)
@@ -162,9 +239,8 @@ public sealed partial class Dispatcher
             case "orchestrator": return Pin.Parse(pool.Orchestrator, bare: true);
             case "lead": return f.Project is { } project ? await Models.LeadPin(project, ct) : null;
             default:
-                var (pins, _) = await Models.WorkerPins(connection, f.Thread, ct);
-                try { return ModelPool.Bundle(pins); }
-                catch (ConnectorRefused) { return pins.FirstOrDefault(p => p is { Require: true }); }
+                var worker = await Models.WorkerPins(connection,f.Thread,ct);
+                return pool.Bounded && worker.Pins.Count > 1 ? null : worker.Effective();
         }
     }
 
@@ -263,12 +339,13 @@ public sealed partial class Dispatcher
     {
         if (observed.Provider is null || observed.Model is null) return false;
         var last = history.Where(m => m.State == ModelMove.Done && m.ToInstance is not null).MaxBy(m => m.SetAt);
-        (string? Instance, string? Model) set = last is not null ? (last.ToInstance, last.ToModel) : await Models.Launched(connection.Id, f.Thread, ct);
+        (string? Instance, string? Model) set = last is not null ? (last.ToInstance, last.ToModel)
+            : f.Role == "worker" ? (observed.FirstProvider, observed.FirstModel) : await Models.Launched(connection.Id, f.Thread, ct);
         if (set.Instance is null || set.Model is null) return false;
         if (last is not null && observed.ObservedAt <= last.SetAt) return false;
         if (set.Instance == observed.Provider && set.Model == observed.Model) return false;
         await Models.AddMove(connection.Id, f.Thread, f.Role, "outside", (set.Instance, set.Model, null), (observed.Provider, observed.Model, null, null), null,
-            ModelMove.Done, MoveKey("outside", connection.Id, f.Thread, observed.LatestRun ?? observed.ObservedAt.ToUnixTimeSeconds().ToString()), ct,
+            ModelMove.Done, MoveKey("outside", connection.Id, f.Thread, last?.Id.ToString("N") ?? "first", observed.Provider, observed.Model), ct,
             reason: "Switched by hand in T3.");
         return true;
     }
@@ -292,17 +369,32 @@ public sealed partial class Dispatcher
         if (m.Why == "limit") return await ProcessStop(principal, connection, pool, offer, limits, m, f, session, now, ct);
         if (m.Why == "owner") return await ProcessOwner(connection, pool, offer, m, now, ct);
 
-        // A move between turns (learned, back, pin): its model set, no message; never onto an untested guess.
+        // A move between turns (learned, back, pin): its model set, no message; never onto an untested guess. A move to a
+        // worker's or a lead's required target waits while the thread is busy, saying why, and goes ahead between turns.
         var pin = await PinOf(pool, connection.Id, f, ct);
-        var exclude = m.Why == "learned" ? m.FromTarget : null;
-        var pick = ModelPool.Pick(pool, offer, idleLimits ?? limits, PickRole(f.Role), pin, now, exclude);
-        if (pick.Target is not { } target)
+        var (order, _) = ModelPool.Order(pool, pin);
+        var currentRank = ModelPool.Rank(order,session.Provider,session.Model);
+        if (pool.FixedEffort && currentRank < order.Count && !AccountRouting.Configured(order[currentRank],offer,await runtime.ReadModelSelection(connection,m.Thread,ct)))
+            currentRank = order.Count;
+        var required = m.Why == "pin" && (pool.Bounded ? currentRank == order.Count : f.Role is "worker" or "lead");
+        if (required && !pool.Bounded && (pin is not { Require: true } || ModelPool.Rank(order, session.Provider, session.Model) < order.Count))
         {
-            await Models.MoveTo(m.Id, ModelMove.Superseded, ct, reason: $"No better target can run it now: {pick.Reason}.");
+            await Models.MoveTo(m.Id, ModelMove.Superseded, ct, reason: $"The {f.Role} no longer needs alignment to a required target.");
             return false;
         }
-        var (order, _) = ModelPool.Order(pool, pin);
-        if (m.Why is "back" or "pin" && pick.Rank >= ModelPool.Rank(order, session.Provider, session.Model))
+        if (m.Why == "back" && !(await Models.Moves(connection.Id, false, 50, ct, m.Thread)).Any(old => old.Away))
+        {
+            await Models.MoveTo(m.Id, ModelMove.Superseded, ct, reason: "The move that took it away no longer calls for a return.");
+            return false;
+        }
+        var exclude = m.Why == "learned" ? m.FromTarget : null;
+        var pick = ModelPool.Pick(pool, offer, required ? limits : idleLimits ?? limits, PickRole(f.Role), pin, now, exclude);
+        if (pick.Target is not { } target)
+        {
+            await Models.MoveTo(m.Id, required && pool.Bounded ? ModelMove.Waiting : ModelMove.Superseded, ct, nextAt: now + TaskWait, reason: $"No eligible target can run it now: {pick.Reason}.");
+            return false;
+        }
+        if (m.Why is "back" or "pin" && pick.Rank >= currentRank)
         {
             await Models.MoveTo(m.Id, ModelMove.Superseded, ct, reason: "It is on the best target it can run on now.");
             return false;
@@ -314,10 +406,11 @@ public sealed partial class Dispatcher
         }
         if ((BusyNow(fresh) ?? await runtime.SteerBlocked(connection, m.Thread, ct)) is { } busy)
         {
-            await Models.MoveTo(m.Id, ModelMove.Superseded, ct, reason: busy);
+            if (required) await Models.MoveTo(m.Id, ModelMove.Waiting, ct, nextAt: now + TaskWait, reason: PendingRequired(target.Name, busy));
+            else await Models.MoveTo(m.Id, ModelMove.Superseded, ct, reason: busy);
             return false;
         }
-        if (target.Instance == fresh.Instance && target.Model == fresh.Model)
+        if (target.Instance == fresh.Instance && target.Model == fresh.Model && !(pool.FixedEffort && required))
         {
             await Models.MoveTo(m.Id, ModelMove.Done, ct, to: target, reason: "It runs there already.");
             if (pick.Rank == 0) await Models.Return(connection.Id, m.Thread, ct);
@@ -332,12 +425,22 @@ public sealed partial class Dispatcher
         {
             "learned" => $"Moved off {m.FromTarget ?? m.FromModel} (out of usage) to {target.Name}.",
             "back" => $"Moved back to {target.Name}.",
-            "pin" => $"Orchestrator set to {target.Name}.",
+            "pin" when required && pool.Bounded && pin is not { Require: true } => $"Outside this role\u0027s accounts or model: moved back to {target.Instance} · {target.Model}.",
+            "pin" => f.Role switch
+            {
+                "worker" => $"Worker set to its required target {target.Name}.",
+                "lead" => $"Lead set to its required target {target.Name}.",
+                _ => $"Orchestrator set to {target.Name}.",
+            },
             _ => $"Moved to {target.Name}.",
         });
         if (pick.Rank == 0) await Models.Return(connection.Id, m.Thread, ct);
         return false;
     }
+
+    // Why a move to a required target still waits: the thread is busy (a turn, a question for a person, background work).
+    // Agent Team's timeline and dispatch moves show it as it stands.
+    internal static string PendingRequired(string target, string busy) => $"Moves to its required target {target} between turns: {busy}";
 
     // The owner's move (dispatch move): to the target they named, between turns, after any question the thread holds is answered.
     // It ends every move that took the thread off its first target, and holds until the thread next runs out.
@@ -349,6 +452,12 @@ public sealed partial class Dispatcher
             return false;
         }
         var named = pool.Targets.FirstOrDefault(t => t.Name == m.ToTarget);
+        if (pool.Bounded && (named is null || named.Instance != m.ToInstance || named.Model != m.ToModel
+            || pool.FixedEffort && named.Effort != m.ToEffort))
+        {
+            await Models.MoveTo(m.Id,ModelMove.Superseded,ct,reason:"The requested target is outside the current role.");
+            return false;
+        }
         var target = new PickedTarget(m.ToTarget ?? m.ToModel, m.ToInstance, named?.Driver, m.ToModel, m.ToEffort,
             named?.Option ?? offer.Instance(m.ToInstance)?.Model(m.ToModel)?.Option);
         if (await runtime.ReadNow(connection, m.Thread, ct) is not { } fresh)
@@ -361,7 +470,10 @@ public sealed partial class Dispatcher
             await Models.MoveTo(m.Id, ModelMove.Waiting, ct, nextAt: now + TimeSpan.FromMinutes(1), reason: $"Moves between turns: {busy}");
             return false;
         }
-        if (!(target.Instance == fresh.Instance && target.Model == fresh.Model) && !await runtime.ConfigureFor(connection, m.Thread, target.Selection(), ct))
+        var same = target.Instance == fresh.Instance && target.Model == fresh.Model
+            && (!pool.FixedEffort || AccountRouting.Configured(named!,offer,await runtime.ReadModelSelection(connection,m.Thread,ct)));
+        if (same) await runtime.CheckOwnerSelection(connection, m.Thread, target.Selection(), ct);
+        else if (!await runtime.ConfigureFor(connection, m.Thread, target.Selection(), ct, null, ownerConfiguration: true))
         {
             await Models.MoveTo(m.Id, ModelMove.GaveUp, ct, reason: "This T3 server lists no t3_thread_configure, so the thread's model can't be changed from Rhythm.");
             return false;
@@ -409,16 +521,24 @@ public sealed partial class Dispatcher
             source = m.SourceRun is { } s1 ? await store.RunOf(connection.Id, s1, ct) : null;
             limits = await Models.Limits(connection.Id, ct);
         }
+        // The role's accounts as saved now, read again right before the pick: a Lead, Workers or orchestrator row saved after
+        // this pass read the pool is the one the continuation must satisfy. Setting the model and sending the message each
+        // check it once more (T3Runtime.CheckRoleTarget).
+        (pool, offer) = await RoleNow(connection, m.Thread, ct);
         // The limit is recorded before the move is made, so the target it stopped on is passed over while it is out; when its
         // usage is back (after a wait, or a reset already past) the thread is continued there.
         var pin = await PinOf(pool, connection.Id, f, ct);
-        var pick = ModelPool.Pick(pool, offer, limits, PickRole(f.Role), pin, now);
+        var pick = ModelPool.PickForWork(pool, offer, limits, PickRole(f.Role), pin, now, out var retryEstimate);
         if (pick.Target is not { } target)
         {
             // Everything it may use is out: it waits, and Agent Team shows until when. T3 itself continues a thread still on
             // the instance whose limit resets: Rhythm then waits a little longer and reads it fresh before it acts.
             var own = pick.Until is { } back && limits.Any(l => l.Until == back && l.Instance == session.Provider);
             var next = pick.Until is { } u ? (own ? u + OwnInstanceGrace : u) : now + MoveFirstWait;
+            foreach (var l in limits)
+                if (l.RetryAt is { } retryAt && retryAt > now && retryAt < next && retryAt < l.Until
+                    && pick.Order.Any(t => t.Instance == l.Instance && (l.Model == t.Model || l.Model == "*")))
+                    next = retryAt;
             var reason = pin is { Require: true } ? $"Waits for {pin.Name}" + (pick.Until is { } w ? $" until {ModelPool.Clock(w, runtime.Zone, now)}" : $": {pick.Reason}")
                 : pick.Until is { } v ? $"Out of usage on every model it may use · waits until {ModelPool.Clock(v, runtime.Zone, now)}" : $"Waits for a model: {pick.Reason}";
             if (m.Until != pick.Until || m.Reason != reason)
@@ -464,12 +584,22 @@ public sealed partial class Dispatcher
             if (f.Role == "worker") await TellBlocked(connection, m, fresh, target, ct);
             return false;
         }
-        var same = target.Instance == fresh.Instance && target.Model == fresh.Model;
+        // Acquire only after every ordinary continuation hold was checked. The database claim
+        // covers every thread, alias and engine process using this account/model.
+        if (retryEstimate && !await Models.TryLimitedTarget(connection.Id, target, ct))
+        {
+            await Models.MoveTo(m.Id, ModelMove.Waiting, ct, nextAt: now + TaskWait);
+            return false;
+        }
+        var same = target.Instance == fresh.Instance && target.Model == fresh.Model
+            && (!pool.FixedEffort || pool.Targets.FirstOrDefault(t => t.Name == target.Name) is { } candidate
+                && AccountRouting.Configured(candidate,offer,await runtime.ReadModelSelection(connection,m.Thread,ct)));
+        var probe = retryEstimate ? new ModelRetry(target,limits.Where(l => l.RetryAt <= now).ToArray()) : null;
         if (!same)
         {
             bool configured;
-            try { configured = await runtime.ConfigureFor(connection, m.Thread, target.Selection(), ct); }
-            catch (ConnectorRefused e) { return await RetryMove(principal, connection, m, f, $"T3 would not change the thread's model: {e.Message}", ct); }
+            try { configured = await runtime.ConfigureFor(connection, m.Thread, target.Selection(), ct, probe); }
+            catch (ConnectorRefused e) { return await DeliveryRefused(principal, connection, m, f, target, probe, $"T3 would not change the thread's model: {e.Message}", now, ct); }
             if (!configured)
             {
                 await GiveUpMove(principal, connection, m, f, "This T3 server lists no t3_thread_configure, so the thread's model can't be changed from Rhythm.", ct);
@@ -479,24 +609,61 @@ public sealed partial class Dispatcher
         var request = Stable($"move/{m.Id:D}/{m.Attempts}");
         await Models.MoveTo(m.Id, ModelMove.Waiting, ct, request: request, to: target);
         var branch = f.Role == "worker" ? await WorkerBranch(connection.Id, m.Thread, ct) : null;
+        // Back where it stopped (configured there again after an earlier pick was set aside): its usage is back.
+        var usageBack = same || target.Instance == m.FromInstance && target.Model == m.FromModel;
         try
         {
-            var sent = await runtime.SteerFor(principal, connection, m.Thread, Continuation(f.Role, m.FromTarget ?? m.FromModel ?? "its model", target.Name, same, branch), request, ct);
+            var sent = await runtime.SteerFor(principal, connection, m.Thread, Continuation(f.Role, m.FromTarget ?? m.FromModel ?? "its model", target.Name, usageBack, branch, retryEstimate), request, ct, probe);
             if (sent.SentAt is null || sent.State is AgentAction.Refused or AgentAction.Failed)
                 return await RetryMove(principal, connection, m, f, sent.Reason ?? sent.Code ?? "T3 did not take the continuation.", ct);
-            await Models.MoveTo(m.Id, ModelMove.Sent, ct, attempts: m.Attempts + 1, to: target, reason: same ? $"Usage is back on {target.Name}." : $"Continued on {target.Name}.");
+            await Models.MoveTo(m.Id, ModelMove.Sent, ct, attempts: m.Attempts + 1, to: target, reason: retryEstimate
+                ? $"Trying {target.Name} after its earlier usage estimate." : usageBack ? $"Usage is back on {target.Name}." : $"Continued on {target.Name}.");
             if (pick.Rank == 0) await Models.Return(connection.Id, m.Thread, ct);
             await store.Log(principal, connection.Id, "resume", $"Continued a {m.Role} in its own thread on {target.Name}.",
                 new JsonObject { ["thread"] = m.Thread, ["target"] = target.Name, ["request"] = request.ToString("D") }, ct);
             return true;
         }
-        catch (ConnectorRefused e) { return await RetryMove(principal, connection, m, f, e.Message, ct); }
+        catch (ConnectorRefused e) { return await DeliveryRefused(principal, connection, m, f, target, probe, e.Message, now, ct); }
+    }
+
+    // The pool a followed thread's role allows as saved now: the pool and T3's offer read again (the offer from T3Runtime's
+    // cache), then narrowed to the thread's role row and its tickets (ModelStore.ForThread).
+    async Task<(Pool Pool, ModelOffer Offer)> RoleNow(Connection connection, string thread, CancellationToken ct)
+    {
+        var (all, offer) = await Models.Pool(runtime, connection, ct, write: false);
+        return ((await Models.ForThread(all, offer, connection.Id, thread, ct)).Pool, offer);
+    }
+
+    // Setting the model or sending the continuation was refused. When the picked target no longer satisfies the thread's role
+    // as saved now (its row was saved, or the target ran out, after the pick), that was no failed delivery: the move waits
+    // with no attempt counted and is picked again at the next pass under the current row, which may make it wait for usage
+    // on an account the row allows. Any other refusal is a failed attempt, tried again after a backoff.
+    async Task<bool> DeliveryRefused(Guid principal, Connection connection, ModelMove m, Followed f, PickedTarget target, ModelRetry? probe, string why,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        if (await AllowedNow(connection, f, target, probe, now, ct)) return await RetryMove(principal, connection, m, f, why, ct);
+        await Models.MoveTo(m.Id, ModelMove.Waiting, ct, nextAt: now, until: null, setUntil: true,
+            reason: $"{target.Name} is no longer one its role may use now: its accounts or usage changed after the pick, so Rhythm picks again under the current settings.");
+        return false;
+    }
+
+    // Whether the thread's role, as saved now, would pick this target again: the first target of its pool and pin with usage
+    // (a limit the retry probe holds aside excepted) is still the one picked.
+    async Task<bool> AllowedNow(Connection connection, Followed f, PickedTarget target, ModelRetry? probe, DateTimeOffset now, CancellationToken ct)
+    {
+        var (pool, offer) = await RoleNow(connection, f.Thread, ct);
+        var pin = await PinOf(pool, connection.Id, f, ct);
+        IReadOnlyList<ModelLimit> limits = await Models.Limits(connection.Id, ct);
+        if (probe is not null) limits = [.. limits.Where(l => !probe.Admits(l))];
+        return ModelPool.Pick(pool, offer, limits, PickRole(f.Role), pin, now).Target is { } again && again.Instance == target.Instance
+            && again.Model == target.Model && (!pool.FixedEffort || again.Effort == target.Effort);
     }
 
     // The words that continue a stopped thread: never a ticket's.
-    public static string Continuation(string role, string from, string to, bool same, string? branch)
+    public static string Continuation(string role, string from, string to, bool same, string? branch, bool retryEstimate = false)
     {
-        var first = same ? $"Rhythm: usage is back on {to}." : $"Rhythm: your last turn stopped on a usage limit on {from}. This thread now runs on {to}.";
+        var first = retryEstimate ? $"Rhythm: retrying {to} for this work after its earlier usage estimate."
+            : same ? $"Rhythm: usage is back on {to}." : $"Rhythm: your last turn stopped on a usage limit on {from}. This thread now runs on {to}.";
         return first + " " + role switch
         {
             "worker" => $"Continue the same work in the same lane, {(branch is null ? "in the same checkout" : $"on branch {branch}")}: recheck your ticket, its approval and your claim (claim again if it ended), then carry on from your last checkpoint. Never start a replacement.",
@@ -509,7 +676,7 @@ public sealed partial class Dispatcher
     // is); a worker followed by its claims from another branch, or in lanes of several branches, carries on in its checkout.
     async Task<string?> WorkerBranch(Guid connection, string thread, CancellationToken ct)
     {
-        var (_, branches) = await Models.WorkerPins(connection, thread, ct);
+        var branches = (await Models.WorkerPins(connection, thread, ct)).Branches;
         var checkout = (await runtime.Agents.Thread(connection, thread, ct))?.Branch;
         return branches.Count == 1 && (checkout is null || checkout == branches[0]) ? branches[0] : null;
     }
@@ -616,7 +783,8 @@ public sealed partial class Dispatcher
     internal async Task LaunchMove(Connection connection, string thread, string role, Pin? pin, string? instance, string? model, string? effort, CancellationToken ct)
     {
         if (instance is null || model is null) return;
-        var (pool, _) = await Models.Pool(runtime, connection, ct);
+        var (all, offer) = await Models.Pool(runtime, connection, ct);
+        var (pool, _) = await Models.ForThread(all, offer, connection.Id, thread, ct);
         var (order, _) = ModelPool.Order(pool, pin);
         if (order.Count == 0 || ModelPool.Rank(order, instance, model) == 0) return;
         var first = order[0];

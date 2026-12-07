@@ -10,7 +10,8 @@ namespace Knowledge.Cli;
 public static class TokenCommand
 {
     public const string TokenUsage =
-        "token create <name> [--person <id>] [--out <file>] [--role harness|ingest|reader|work-hook] [--plugin <name>] [--project <shared collection UUID> | --read-as <harness name>] [--expires-at <UTC timestamp>] | token list | token revoke <name> | token revoke --all";
+        "token create <name> [--person <id> | --shared-account] [--out <file>] [--role harness|ingest|reader|work-hook|share-door] [--plugin <name>] [--project <shared collection UUID> | --read-as <harness name>] [--expires-at <UTC timestamp>] | token list | token revoke <name> | token revoke --all | token mark <login> [--client <label>] | token unmark <login>";
+    public const string MarkUsage = "token mark <login> [--client <label>]: an AI client's login bound to one person, or a shared account's login for one adult (<token>/<person>)";
     public const string PersonUsage = "person list | person suspend <id> | person unsuspend <id> | person offboard <id>";
 
     internal static DateTimeOffset Expiry(string? value) =>
@@ -45,13 +46,24 @@ public static class TokenCommand
                     : role == "ingest" && plugin is not null ? $"plugin:{plugin}"
                     : throw new ArgumentException(TokenUsage);
                 // By default the token goes to the install's secrets folder, where `rhythm up` and the docs look for it.
-                var output = Path.GetFullPath(Option("--out") ?? deploy.Secret(role == "ingest" ? $"plugin_{plugin}_token" : $"{role}_{who}_token"));
-                await principals.Create(who, role, plugin, person, output, ct, expires, readProject, readAs);
+                // The share container's token is secrets/share-door_token, the file its compose service reads (docs/dev/sharing.md).
+                var output = Path.GetFullPath(Option("--out") ?? deploy.Secret(role == "ingest" ? $"plugin_{plugin}_token"
+                    : role == "share-door" && who == "share-door" ? "share-door_token" : $"{role}_{who}_token"));
+                // --shared-account: the household's one shared AI account, which acts per call for the adult it names (SharedAccount).
+                var shared = args.Contains("--shared-account");
+                await principals.Create(who, role, plugin, person, output, ct, expires, readProject, readAs, shared);
                 // The person reads a harness token to give it to their client; a plugin's container reads its own.
                 Owners.Apply(output, Owners.Token(deploy, output));
-                if (role == "work-hook")
+                if (role == "share-door")
+                    o.WriteLine($"Share door token written to {deploy.Shown(output)}; it is shown to no one. Only the share container reads it, and it reads "
+                        + "shared dashboards for guests with POST /share, while sharing.enabled is on, and nothing else (docs/dev/sharing.md).");
+                else if (role == "work-hook")
                     o.WriteLine($"Work hook token for {who} ({(person is null ? "household view" : $"reads as {person}")}) written to {deploy.Shown(output)}; it is shown to no one. "
                         + "It reads one project's open lane and one session's own claims with POST /work-hook, and nothing else (harness/hooks/work-hooks.md).");
+                else if (shared)
+                    o.WriteLine($"Shared-account token for {who} written to {deploy.Shown(output)}; it is shown to no one. Each call acts for the adult "
+                        + "it names (speaker), the owner when it names none: that adult's Private and the Household. A convenience, not protection "
+                        + "(docs/security.md, The shared AI account).");
                 else
                     o.WriteLine($"Token for {who} ({role}{(person is null ? role == "harness" ? ", household view" : "" : $", speaks for {person}")}) "
                         + $"written to {deploy.Shown(output)}; it is shown to no one.");
@@ -62,17 +74,43 @@ public static class TokenCommand
                     o.WriteLine($"{t.Name}\t{t.Role}\t{Who(t)}\t{t.Created:yyyy-MM-dd}\tid={t.Id}"
                         + $"\tlast-used={Stamp(t.LastUsedAt, "unknown")}\texpires={Stamp(t.ExpiresAt, "never")}"
                         + (t.ExpiresAt <= DateTimeOffset.UtcNow ? " (expired: refused)" : ""));
+                // The logins marked as speaking for their person (migration 132), only when there are any, so an install
+                // that marked none lists what it listed.
+                foreach (var m in await principals.Marks(ct))
+                    o.WriteLine($"marked\t{m.Name}\tspeaks for {m.Person}\t{(m.Client is null ? "any client label" : $"client label {m.Client} only")}\tsince={Stamp(m.At, "")}");
+                return 0;
+            // A login marked as speaking for its person in a conversation (migration 132): its change of a project's charter
+            // lands, and its grill sets a project's ship rule and permission mode (docs/security.md, A project's charter).
+            case "mark" when args.Length is 2 or 4 && !args[1].StartsWith("--", StringComparison.Ordinal):
+            {
+                if (args.Length == 4 && args[2] != "--client") throw new ArgumentException(MarkUsage);
+                var mark = await principals.SetMark(args[1], args.Length == 4 ? args[3] : null, ct);
+                o.WriteLine($"Marked {mark.Name} as speaking for {mark.Person}"
+                    + (mark.Client is null ? "" : $", for calls whose client label is {mark.Client}")
+                    + ". Its change of a project's charter now lands, with a notice under Needs you and Undo, and its grill may set a project's ship rule and permission mode. "
+                    + "Every AI client using this login is believed: a client's label is its own word (docs/security.md, A project's charter). ./rhythm token unmark "
+                    + $"{mark.Name} takes it off.");
+                return 0;
+            }
+            case "mark": throw new ArgumentException(MarkUsage);
+            case "unmark" when args.Length == 2:
+                o.WriteLine(await principals.Unmark(args[1], ct) == 1
+                    ? $"Unmarked {args[1]}: its change of a project's charter is a suggestion again."
+                    : $"{args[1]} was not marked.");
                 return 0;
             case "revoke" when args.Length == 2 && args[1] == "--all":
             {
                 // Capture and work-hook tokens are named only on an install that has some, so one that never made either says what it said.
                 var capture = await principals.AnyCapture(ct);
                 var hook = await principals.AnyWorkHook(ct);
+                var door = await principals.AnyShareDoor(ct);
                 var revoked = await principals.RevokeAll(ct);
-                string[] kinds = ["harness", "reader", "plugin", .. capture ? ["capture"] : Array.Empty<string>(), .. hook ? ["work-hook"] : Array.Empty<string>()];
+                string[] kinds = ["harness", "reader", "plugin", .. capture ? ["capture"] : Array.Empty<string>(), .. hook ? ["work-hook"] : Array.Empty<string>(),
+                    .. door ? ["share-door"] : Array.Empty<string>()];
                 o.WriteLine($"Revoked {revoked} token(s): every {string.Join(", ", kinds[..^1])} and {kinds[^1]} token and every viewer credential. Nothing turns them on again.");
                 o.WriteLine("Make new ones with ./rhythm token create <name> (delete the old token files first: a file is never overwritten)"
-                    + (capture ? "; capture tokens with ./rhythm capture connect <name>, which keeps that connection's mirrors." : "."));
+                    + (capture ? "; capture tokens with ./rhythm capture connect <name>, which keeps that connection's mirrors." : ".")
+                    + (door ? " Guests read no share until the share container has a new token (./rhythm token create share-door --role share-door, then restart it)." : ""));
                 o.WriteLine($"The app's own token ({deploy.Shown(deploy.Secret("app_token"))}) is not one of them: the engine takes it from its file. "
                     + "If it leaked too, replace that file with a new random token of 32 to 512 characters, then ./rhythm up.");
                 return 0;
@@ -99,6 +137,7 @@ public static class TokenCommand
         (null, "ingest") => $"plugin {t.Plugin}",
         (null, "capture") => "writes into Family",
         (null, "work-hook") => "reads work briefs",
+        (null, "share-door") => "reads shared dashboards for guests",
         (null, "reader") when t.ReadAs is { } original => $"reads as {original}",
         (null, "reader") => t.ReadProject is { } project ? $"reads collection {project:D}" : "read source removed",
         _ => "household view",

@@ -81,6 +81,10 @@ export interface ScreenView {
   query?: string;
   other?: string;
   full?: { dashboard: string; home: boolean; overHome?: boolean };
+  // Dashboards' panes, left to right, when the dashboard is the one in the pane last used there.
+  panes?: string[];
+  // A phone's open ones, in the order they were opened ("One place per thing on a phone"): for Undo alone, never sent.
+  open?: string[];
 }
 export interface ScreenActions {
   showing: () => Showing;

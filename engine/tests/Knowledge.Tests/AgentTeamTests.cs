@@ -18,7 +18,8 @@ public sealed class AgentTeamProtocolTests
     {
         DashboardDraft Draft(DashboardFeed[] feeds, DashboardWrite[] writes) => new("Agents", "", "<p>Agents</p>", feeds, "First version.", writes);
         var team = new DashboardFeed("team", "team", null!);
-        Assert.Null(Draft([team], [.. AgentTeam.Verbs.Select(v => new DashboardWrite(v, "team", Verb: v)), new("model", "session", Verb: "model")]).Problem());
+        // Every team verb but Package these (Projects' own), and a session write: the twelve a page may declare.
+        Assert.Null(Draft([team], [.. AgentTeam.Verbs.Where(v => v != "package").Select(v => new DashboardWrite(v, "team", Verb: v)), new("model", "session", Verb: "model")]).Problem());
         Assert.Null(DashboardDraft.Unanchored([team], []));
         Assert.Contains("verb is one of answer, dispatch, handoff", Draft([team], [new("x", "team", Verb: "steer")]).Problem());
         Assert.Contains("a team write takes only verb", Draft([team], [new("x", "team", Log: "a-log", Verb: "answer")]).Problem());
@@ -127,12 +128,12 @@ public sealed partial class AgentTeamDatabaseTests(DatabaseFixture fixture) : IC
         return (await s.Host.Store.Connection(c.Id, default))!;
     }
 
-    // An Agents dashboard: every team write but Projects' own (close, status, note, grill), within the twelve a page may
-    // declare, and the session writes its tests send.
+    // An Agents dashboard: every team write but Projects' own (close, status, note, grill, package), within the twelve a page
+    // may declare, and the session writes its tests send.
     async Task<(Guid Id, int Version)> Dashboard(Stack s, bool edits = true)
     {
         var draft = new DashboardDraft("Agents", "", "<p>Agents</p>", [new("team", "team", null!), new("sessions", "sessions", null!)], "First version.",
-            [.. AgentTeam.Verbs.Where(v => v is not ("close" or "status" or "note" or "grill")).Select(v => new DashboardWrite(v, "team", Verb: v)), new("model", "session", Verb: "model"), new("steer", "session", Verb: "steer"), new("interrupt", "session", Verb: "interrupt")]);
+            [.. AgentTeam.Verbs.Where(v => v is not ("close" or "status" or "note" or "grill" or "package")).Select(v => new DashboardWrite(v, "team", Verb: v)), new("model", "session", Verb: "model"), new("steer", "session", Verb: "steer"), new("interrupt", "session", Verb: "interrupt")]);
         Assert.Null(draft.Problem());
         var (id, version) = await s.Dashboards.Save(s.House, null, null, draft, [], "First version.", default);
         if (edits) await s.Dashboards.AllowEdits(s.App, id, version, true, default);
@@ -173,6 +174,13 @@ public sealed partial class AgentTeamDatabaseTests(DatabaseFixture fixture) : IC
           FROM (SELECT (SELECT id FROM memory_projects WHERE slug='agent-demo' LIMIT 1) AS id) p
         ON CONFLICT(connection_id) DO UPDATE SET mode=excluded.mode,project_rules=excluded.project_rules
         """, ("c", c.Id), ("m", mode), ("t", FakeT3.Manual), ("ship", ship));
+
+    async Task SelectDemoAccount(Stack s, Connection connection)
+    {
+        var models = new ModelStore(fixture.Source);
+        await models.Pool(s.Runtime, connection, default);
+        await models.SavePool(s.App, connection.Id, [new("acct-a", "acct-a", "drivera", "model-one")], [], null, default);
+    }
 
     // The owner appoints the lead thread by hand for a ticket (dispatch appoint): its lead's id.
     async Task<Guid> Appoint(Connection c, Guid ticket, string reference = "DEMO appointment in its own chat") =>
@@ -238,6 +246,9 @@ public sealed partial class AgentTeamDatabaseTests(DatabaseFixture fixture) : IC
         var d = await Dashboard(s);
         var ticket = await Work(s,"Demo call service deployed and checked. An owner must sign in and exercise a real call.","active");
         await Dispatching(c,DispatchSettings.On);
+        await SelectDemoAccount(s, c);
+        t3.Threads[FakeT3.Lead].Model = "model-one";
+        await s.Runtime.ObserveAll(default);
         var memories = new MemoryStore(fixture.Source);
         var claim = await memories.ClaimWork(s.House,ticket.Id,null,"DEMO appointed lead",ticket.Revision,MemoryLogins.Mcp,default);
         await Appoint(c,ticket.Id);
@@ -434,7 +445,7 @@ public sealed partial class AgentTeamDatabaseTests(DatabaseFixture fixture) : IC
         // The old verb is a verb like any other the team write doesn't take: refused with the verbs it does.
         var old = await new AgentTeam(fixture.Source, s.Runtime).Act(s.App, d.Id, d.Version, "pickup", "pickup", JsonSerializer.SerializeToElement(new { mode = "paused" }), null, default)
             .ContinueWith(x => x.Exception?.InnerException?.Message);
-        Assert.Equal("A team write's verb is answer, dispatch, handoff, pool, limit, rules, close, status, note, grill.", old);
+        Assert.Equal("A team write's verb is answer, dispatch, handoff, pool, limit, rules, close, status, note, grill, charter, package.", old);
         // Off is the operator's: a page can't turn it on.
         await Scoped.Execute(fixture.Source, "UPDATE dispatch_settings SET mode='off'");
         Assert.Contains("Dispatch is off", await Refused(s, d, "dispatch", new { mode = "on" }));
@@ -530,6 +541,9 @@ public sealed partial class AgentTeamDatabaseTests(DatabaseFixture fixture) : IC
         // Another session in the same lane (not one dispatch started) stays with the claim's holder.
         var work = await Work(s, "a worker's own claim", "ready");
         await Dispatching(c);
+        await SelectDemoAccount(s, c);
+        t3.Threads[FakeT3.Child].Model = "model-one";
+        await s.Runtime.ObserveAll(default);
         await Appoint(c, work.Id);
         var grant = (Guid)(await Scoped.Scalar(fixture.Source, "SELECT grant_id FROM work_approvals WHERE ticket=@i AND withdrawn_at IS NULL", ("i", work.Id)))!;
         await new MemoryStore(fixture.Source).ClaimWork(s.House, work.Id, null, $"T3 dispatch/{grant:D}/demo-worker - acct-a",
@@ -784,11 +798,11 @@ public sealed partial class AgentTeamDatabaseTests(DatabaseFixture fixture) : IC
         var tools = new HarnessTools(new Retrieval(fixture.Db), new HarnessLogin(s.House));
         DashboardFeed[] feeds = [new("team", "team", null!), new("sessions", "sessions", null!),
             new("work", "memories", null!, Limit: 200, Where: JsonSerializer.Deserialize<MemoryWhere>("""{"work":true,"state":["ready","active","review"]}""", DashboardDraft.Json))];
-        // Projects declares Close, status, note and Grill on its own dashboard. Exercise the session verbs and the other team
+        // Projects declares Close, status, note, Grill, its charter and Package these on its own dashboard. Exercise the session verbs and the other team
         // verbs on this one, within the twelve declarations a single page can save (Archive and Start fresh, which Agent Team
         // declares too, have tests of their own: ArchiveTests.cs).
         DashboardWrite[] writes = [.. T3Runtime.Verbs.Where(v => v is not ("archive" or "fresh")).Select(v => new DashboardWrite(v, "session", Verb: v)),
-            .. AgentTeam.Verbs.Where(v => v is not ("close" or "status" or "note" or "grill")).Select(v => new DashboardWrite(v, "team", Verb: v))];
+            .. AgentTeam.Verbs.Where(v => v is not ("close" or "status" or "note" or "grill" or "charter" or "package")).Select(v => new DashboardWrite(v, "team", Verb: v))];
 
         Guid id;
         using (var saved = JsonDocument.Parse(await tools.SaveDashboard(services, "First version.", title: "DEMO Agents", html: "<p>DEMO</p>", feeds: feeds, writes: writes)))

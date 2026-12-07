@@ -26,5 +26,7 @@
     <Content Include="../../../demo/import/**/*" Link="samples/import/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The synthetic Second Brain parity corpus and its golden queries (Parity/). -->
     <None Update="Parity/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The map's statements as they read before the star_record migration (StarRecordTests). -->
+    <None Update="StarsBefore/*.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

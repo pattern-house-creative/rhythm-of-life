@@ -92,6 +92,8 @@ public sealed partial class DispatchTests
         several["multiSelect"] = true;
         t3.Ask(l1.Thread, "req-demo-three", FakeT3.Item("DEMO which test account?", ("Sandbox A (Recommended)", "The one the last release used", "sandbox-a"),
             ("Sandbox B", "Has the new card types", null)), several, FakeT3.Item("DEMO anything else before it ships?"));
+        // The other lead waits on a key card it opened in its thread (T3's request_secret): Needs you lists it with Open in T3.
+        t3.OpenCard(l2.Thread, "DEMO deploy token", "DEMO the release needs it", "Token");
         await Work(s, "Add a sitemap.");
         var prerequisite = await Work(s, "Sand the boards.", state: "backlog");
         var waits = await Work(s, "Paint the boards.", state: "backlog");
@@ -183,7 +185,22 @@ public sealed partial class DispatchTests
         var target = new PickedTarget("spare", "acct-c", "drivera", "model-one", "high", "effort", (await Kept()).Pool.Revision);
         await store.PassOver(x.C.Id, target, default);
         var (feeds, writer) = await Pages(s);
-        var team = await feeds.Read(s.App, StarterWorkspace.Draft("agents").Feeds, false, default, x.Agents.Id);
+        // Agent Team's views as the starter records them (docs/dev/agent-team.md, The View row): the Sky over this page, the
+        // Tower and the Planets pages of their own. The Tower reads every feed the Sky and the Planets do and the milestones,
+        // so the fixture is its feeds.
+        var tower = await Starter(s, "tower");
+        var planets = await Starter(s, "planets");
+        await MemoryRows.Run(fixture.Source, "INSERT INTO install_settings(key,value) VALUES(@a,'1'),(@t,'1'),(@p,'1') ON CONFLICT DO NOTHING",
+            ("a", $"starter.agents.{StarterWorkspace.AgentsVersion}.{x.Agents.Id:D}"), ("t", $"starter.tower.{StarterWorkspace.AgentsVersion}.{tower.Id:D}"),
+            ("p", $"starter.planets.{StarterWorkspace.AgentsVersion}.{planets.Id:D}"));
+        // A charter's change by a marked login and a suggestion waiting (migration 132): Needs you shows both, with their words.
+        var (charter, suggestion) = await CharterScene(Demo);
+        var team = await feeds.Read(s.App, StarterWorkspace.Draft("tower").Feeds, false, default, x.Agents.Id);
+        var charters = team["feeds"]!["team"]!["charters"]!;
+        Assert.Equal((suggestion.ToString("D"), true), ((string?)charters["suggestions"]![0]!["id"], (bool)charters["suggestions"]![0]!["current"]!));
+        Assert.Equal((charter.ToString("D"), true), ((string?)charters["notices"]![0]!["memory"], (bool)charters["notices"]![0]!["canUndo"]!));
+        Assert.Equal([("sky", x.Agents.Id.ToString("D"), "Agents · Sky"), ("tower", tower.Id.ToString("D"), "Agents · Tower"), ("planets", planets.Id.ToString("D"), "Agents · Planets")],
+            team["feeds"]!["team"]!["views"]!.AsArray().Select(v => ((string)v!["view"]!, (string)v["id"]!, (string)v["title"]!)).ToArray());
         // The scenario holds what the page draws.
         var t = team["feeds"]!["team"]!;
         var claimed = team["feeds"]!["sessions"]!["sessions"]!.AsArray().Single(e => (string?)e!["thread"] == FakeT3.Lead)!["work"]!.AsArray();
@@ -196,6 +213,8 @@ public sealed partial class DispatchTests
         var question = t["questions"]!.AsArray().Single(q => (string?)q!["thread"] == x.Lead.Thread)!;
         Assert.Equal(3, question["items"]!.AsArray().Count);
         Assert.True((bool)question["answerable"]!);
+        var card = t["cards"]!.AsArray().Single()!;
+        Assert.Equal((x.Second.Thread, "lead", "DEMO deploy token"), ((string?)card["thread"], (string?)card["role"], (string?)card["label"]));
         Assert.True((bool)t["models"]!["editable"]!["ok"]!);
         Assert.Contains("effort high", (string?)t["models"]!["targets"]![2]!["passedOver"]!["why"]);
         Assert.Equal(2, t["outsideLanes"]!.AsArray().Count);
@@ -266,6 +285,9 @@ public sealed partial class DispatchTests
 
     [PostgresFact] public async Task Projects_FeedsAreTheFixture_AndEveryControlsChangeGoesThroughItsWrite()
     {
+        // Projects 17 reads up to 1000 tickets, so its work feed also shows tickets earlier tests of this class left; the
+        // checks on every card are of this scenario's own tickets, those made from here on.
+        var started = (DateTime)(await MemoryRows.Scalar(fixture.Source, "SELECT clock_timestamp()"))!;
         var x = await PageScenario();
         var s = x.S;
         // Version 3's Close, on three cards in Review: a milestone whose every piece is Done or Cancelled, one with a piece
@@ -290,7 +312,12 @@ public sealed partial class DispatchTests
             FileChoice("bug", "DEMO: The tap drips after it is shut, seen at 06:30.", x.Lead.Id), default, Filing(s)))["filed"]!;
         await ShipFor(Demo, false);
         await s.Runtime.ObserveAll(default);
+        // A charter with its versions and a suggestion waiting (migration 132), for the Charter view.
+        var (charter, suggestion) = await CharterScene(Demo);
         var portfolio = await feeds.Read(s.App, StarterWorkspace.Draft("projects").Feeds, false, default, x.Projects.Id);
+        var page = portfolio["feeds"]!["portfolio"]!["projects"]!.AsArray().Single(p => (string?)p!["slug"] == Demo)!["charter"]!;
+        // Its versions: written, confirmed, put in the charter box, then the marked chat's words.
+        Assert.Equal((charter.ToString("D"), suggestion.ToString("D"), 4), ((string?)page["memory"], (string?)page["suggestion"]!["id"], page["versions"]!.AsArray().Count));
         var go = portfolio["feeds"]!["portfolio"]!["goodToGo"]!;
         Assert.True((bool)go["ok"]!);
         var cards = portfolio["feeds"]!["work"]!["memories"]!.AsArray().ToDictionary(m => (string)m!["id"]!, m => m!["work"]!["close"]);
@@ -304,7 +331,10 @@ public sealed partial class DispatchTests
         // The sitemap ticket is the one grilled above.
         var offline = IdOf("DEMO: Cache pages offline.");
         Assert.Equal(("claim", "approval", "", "lead,check"), (EndsOf(offline), EndsOf(x.Approved), EndsOf(sitemap), EndsOf(x.Checks[0])));
-        Assert.All(memories, m => Assert.True((bool)m["work"]!["status"]!["ok"]!));
+        var made = ((string[])(await MemoryRows.Scalar(fixture.Source, "SELECT coalesce(array_agg(id::text),'{}') FROM memories WHERE created_at>=@t", ("t", started)))!).ToHashSet();
+        var own = memories.Where(m => made.Contains((string)m["id"]!)).ToArray();
+        Assert.True(own.Length >= 10, $"the feed shows {own.Length} of this scenario's tickets");
+        Assert.All(own, m => Assert.True((bool)m["work"]!["status"]!["ok"]!, (string?)m["work"]!["status"]!["reason"]));
         // A note (migration 113) on every work item, saying whom it tells: a handed ticket's lead, nobody outside T3, and
         // the lead an approved ticket waits for.
         var notes = portfolio["feeds"]!["work"]!["memories"]!.AsArray().ToDictionary(m => (string)m!["id"]!, m => m!["work"]!["note"]!);

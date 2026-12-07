@@ -14,6 +14,8 @@ import {
   home,
   inSandbox,
   journey,
+  onPhone,
+  openPages,
   plugin,
 } from "./sandbox";
 
@@ -33,6 +35,14 @@ async function pick(
   stars[0].focus();
   await user.keyboard("{Enter}");
   return details();
+}
+// What opens the chosen star. A phone's button says Open for every star, with a wider screen's words as its title.
+async function opens(star: HTMLElement, words: string) {
+  if (!onPhone())
+    return within(star).findByRole("button", { name: new RegExp(words) });
+  const open = await within(star).findByRole("button", { name: "Open" });
+  expect(open).toHaveAttribute("title", words);
+  return open;
 }
 
 journey(
@@ -133,9 +143,7 @@ journey(
             name: "DEMO · Bike commute log",
           }),
         ).toBeInTheDocument();
-        await user.click(
-          within(note).getByRole("button", { name: /Read note/ }),
-        );
+        await user.click(await opens(note, "Read note"));
         const reader = await screen.findByRole("region", {
           name: "Source reader",
         });
@@ -148,9 +156,7 @@ journey(
 
         // Alex's readings from the sample CSV file, which the engine's own adapter read.
         const data = await pick(user, region, "Alex · Activity");
-        await user.click(
-          await within(data).findByRole("button", { name: /Show readings/ }),
-        );
+        await user.click(await opens(data, "Show readings"));
         const readings = await screen.findByRole("region", {
           name: "Source reader",
         });
@@ -163,9 +169,7 @@ journey(
         at(size);
         const { user, region } = await explorer();
         const doc = await pick(user, region, /^Explore .*Boiler manual/);
-        await user.click(
-          await within(doc).findByRole("button", { name: /Open document/ }),
-        );
+        await user.click(await opens(doc, "Open document"));
         const reader = await screen.findByRole("region", {
           name: "Source reader",
         });
@@ -191,12 +195,18 @@ journey(
         const title = "DEMO · Week at a glance";
         expect(dashboards.dashboards.map((d: any) => d.title)).toContain(title);
         const board = await pick(user, region, title);
-        await user.click(
-          await within(board).findByRole("button", { name: /Open dashboard/ }),
-        );
-        const reader = await screen.findByRole("region", {
-          name: "Source reader",
-        });
+        const id = dashboards.dashboards.find((d: any) => d.title === title).id;
+        await user.click(await opens(board, "Open dashboard"));
+        // A phone opens it as a place of its own, named in the bar, and a wider screen in the reader.
+        const place = () =>
+          document.querySelector<HTMLElement>(`[data-open-place="${id}"]`);
+        const reader =
+          size === "phone"
+            ? await waitFor(() => {
+                expect(place()).not.toBeNull();
+                return place()!;
+              })
+            : await screen.findByRole("region", { name: "Source reader" });
         // The page runs in a sandboxed frame with no origin (tests/dashboard-flow.test.tsx).
         await waitFor(() =>
           expect(reader.querySelector("iframe")).not.toBeNull(),
@@ -205,11 +215,21 @@ journey(
           reader.querySelector("iframe")!.getAttribute("sandbox"),
         ).not.toContain("allow-same-origin");
         // The feeds the page draws, as the frame's own request for them reads them.
-        const id = dashboards.dashboards.find((d: any) => d.title === title).id;
         const data = await appJson(
           `/api/dashboards?id=${encodeURIComponent(id)}&data=1`,
         );
         expect(JSON.stringify(data)).toMatch(/steps/);
+        if (size === "phone") {
+          const bar = await openPages(user);
+          expect(
+            within(bar).getByRole("button", { name: /List of pages$/ }),
+          ).toHaveTextContent(title);
+          await user.click(
+            within(bar).getByRole("button", { name: `Close ${title}` }),
+          );
+          await waitFor(() => expect(place()).toBeNull());
+          return;
+        }
         await user.click(
           within(reader).getByRole("button", { name: "Close the reader" }),
         );

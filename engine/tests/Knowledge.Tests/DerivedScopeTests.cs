@@ -182,7 +182,9 @@ public sealed class DerivedScopeTests(ScopeCorpusFixture fixture, ITestOutputHel
         // A Family dashboard Alex composes, with a card of her own dashboard: Sam reads the Family dashboard, and its card
         // part as unavailable, with no id.
         var layout = new DashboardLayout([new("page", "page", 0, 0, 8, 12), new("mine", "card", 8, 0, 4, 4, Dashboard: made)]);
-        var (shared, _) = await Dashboards.Save(alex, null, null, Draft("DEMO · Family, with a card", Of(home)), Named(Of(home)), "First.", default, layout);
+        // Marked the Household's from the start: a person's new dashboard otherwise lands in their Private (migration 127).
+        var (shared, _) = await Dashboards.Save(alex, null, null, Draft("DEMO · Family, with a card", Of(home)), Named(Of(home)), "First.", default, layout,
+            household: true);
         Assert.Equal("household", await Subject("dashboards", shared));
         JsonNode Card(string json) => JsonNode.Parse(json)!["layout"]!["parts"]!.AsArray().Single(p => (string)p!["id"]! == "mine")!;
         Assert.Equal(made, (Guid)Card((await Dashboards.Get(alex, shared, null, false, default))!)["dashboard"]!);
@@ -734,7 +736,7 @@ public sealed class DerivedScopeTests(ScopeCorpusFixture fixture, ITestOutputHel
         Assert.Equal("22023", await Scoped.Refused(() => Dashboards.Save(alex, before, 1, null, [], "Back.", default)));
         Assert.Equal("household", await Subject("dashboards", before));
         // A Family dashboard Alex made: Sam, an admin, changes it but does not take it private; Alex herself does.
-        var (alexs, _) = await Dashboards.Save(alex, null, null, Draft("DEMO · Garden by Alex", feeds), Named(feeds), "First.", default);
+        var (alexs, _) = await Dashboards.Save(alex, null, null, Draft("DEMO · Garden by Alex", feeds), Named(feeds), "First.", default, household: true);
         await Scoped.Execute(Source, "UPDATE memberships SET role='admin' WHERE person_id='sam'");
         try
         {
@@ -749,7 +751,8 @@ public sealed class DerivedScopeTests(ScopeCorpusFixture fixture, ITestOutputHel
         // the database is Family's (DashboardStore.SaveLayout passes the focus stars' subjects), and the household view's
         // screen onto one more.
         var map = new DashboardLayout([new("map", "map", 0, 0, 8, 12, new MapFocus(Near: new(home))), new("page", "page", 8, 0, 4, 8)]);
-        var (mapped, version) = await Dashboards.Save(alex, null, null, Draft("DEMO · Map by Alex", feeds), Named(feeds), "First.", default, map);
+        var (mapped, version) = await Dashboards.Save(alex, null, null, Draft("DEMO · Map by Alex", feeds), Named(feeds), "First.", default, map,
+            household: true);
         DashboardLayout Focus(string star) => new([new("map", "map", 0, 0, 8, 12, new MapFocus(Near: new(star))), new("page", "page", 8, 0, 4, 8)]);
         Assert.Equal("22023", await Scoped.Refused(() => Dashboards.SaveLayout(samViewer, mapped, version, 0, Focus(samsOwn), "Mine.", default)));
         Assert.Equal("22023", await Scoped.Refused(() => Dashboards.SaveLayout(alexViewer, mapped, version, 0, Focus(alexsOwn), "Hers.", default)));
@@ -802,5 +805,102 @@ public sealed class DerivedScopeTests(ScopeCorpusFixture fixture, ITestOutputHel
             Assert.Equal(24L, (long)(await Scoped.Scalar(Source, "SELECT count(*) FROM sky_pins WHERE graph_id LIKE 'derived-hidden-%'"))!);
         }
         finally { await Scoped.Execute(Source, "DELETE FROM sky_pins WHERE graph_id LIKE 'derived-hidden-%' OR (graph_id=@s AND pinned_by=@p)", ("s", home), ("p", samViewer)); }
+    }
+
+    // Every read of a dashboard asks which stars its reader is served (DerivedScopes.Stars), and its feeds ask again. That
+    // read takes the stars alone: exactly the stars of the reader's whole map, at the same revisions, and no link.
+    [PostgresFact] public async Task A_read_of_the_stars_alone_serves_each_reader_the_stars_of_its_whole_map()
+    {
+        var host = fixture.Load.Host;
+        static string[] Stars(SnapshotView view) => [.. view.Records.Select(r => r.Key.GraphId + " " + r.Revision + " " + r.Title).Order(StringComparer.Ordinal)];
+        var linked = 0;
+        foreach (var reader in Readers.Select(r => fixture.Readers[r]))
+        {
+            var whole = (await host.Readable(reader, default)).View;
+            var alone = (await host.Readable(reader, default, links: false)).View;
+            Assert.NotEmpty(whole.Records);
+            Assert.Equal(Stars(whole), Stars(alone));
+            Assert.Empty(alone.Links);
+            Assert.Empty(alone.LinkAdded);
+            linked += whole.Links.Count;
+            // What a derived record's check is handed: the stars the map shows this reader, as the whole map names them.
+            Assert.Equal((await host.ShownView(reader, default)).Records.Select(r => r.Key.GraphId).Distinct().Order(StringComparer.Ordinal),
+                (await host.Shown(reader, default)).Keys.Order(StringComparer.Ordinal));
+        }
+        // The whole map does hold links here, so reading none is a difference.
+        Assert.True(linked > 0);
+        // The readers are not all served the same stars, so the same answer for each is not one answer for all.
+        Assert.NotEqual(Stars((await host.Readable(fixture.Readers["alex"], default, links: false)).View),
+            Stars((await host.Readable(fixture.Readers["sam"], default, links: false)).View));
+    }
+
+    // One request reads a reader's stars once (RelationshipHost.Sharing): a dashboard's data read asked twice, a moment
+    // apart, and each was a read of the whole map. Only that request, only that reader, only the stars-alone read.
+    [PostgresFact] public async Task One_request_reads_a_readers_stars_once_and_keeps_nothing_after_it()
+    {
+        var host = fixture.Load.Host;
+        var (alex, sam) = (fixture.Readers["alex"], fixture.Readers["sam"]);
+        async Task<SnapshotView> Alone(Guid reader) => (await host.Readable(reader, default, links: false)).View;
+        Assert.NotSame(await Alone(alex), await Alone(alex));
+        using (RelationshipHost.Sharing())
+        {
+            var first = await Alone(alex);
+            Assert.Same(first, await Alone(alex));
+            // Asked at once, as a dashboard's feeds are read at once: still one read.
+            var both = await Task.WhenAll(Alone(sam), Alone(sam));
+            Assert.Same(both[0], both[1]);
+            Assert.NotSame(first, both[0]);
+            Assert.NotEqual(first.Records.Select(r => r.Key.GraphId).Order(StringComparer.Ordinal), both[0].Records.Select(r => r.Key.GraphId).Order(StringComparer.Ordinal));
+            // A read that takes the links is always its own.
+            Assert.NotSame((await host.Readable(alex, default)).View, (await host.Readable(alex, default)).View);
+            // A request inside another shares the outer one's read.
+            using (RelationshipHost.Sharing()) Assert.Same(first, await Alone(alex));
+            Assert.Same(first, await Alone(alex));
+            // A dashboard's own check is answered from it too: the same stars.
+            Assert.Equal(first.Records.Select(r => r.Key.GraphId).Distinct().Order(StringComparer.Ordinal), (await host.Shown(alex, default)).Keys.Order(StringComparer.Ordinal));
+        }
+        Assert.NotSame(await Alone(alex), await Alone(alex));
+    }
+
+    // The statement that reads a reader's map takes each row's stored record once: the row's own column is named once in it,
+    // where it is read, and the whole record (vectors and all) is asked only whether there is one. A field read straight
+    // from the row again (as nine were) fetches the stored record once more for every star. Every read but a rebuild's with
+    // vectors reads the record the row keeps without them (relationship_record, the star_record migration); only that
+    // rebuild reads the whole one.
+    [Fact] public void The_maps_statement_reads_each_rows_record_once()
+    {
+        static int Named(string sql, string column) => System.Text.RegularExpressions.Regex.Matches(sql, @"(?<![A-Za-z0-9_])r[.]" + column + @"(?![A-Za-z0-9_])").Count;
+        foreach (var sql in new[] { RelationshipEngine.LoadSql(false, serving: true), RelationshipEngine.LoadSql(false, serving: true, replaced: true, work: true),
+            RelationshipEngine.LoadSql(false, serving: true, checkCatalogDocuments: true), RelationshipEngine.LoadSql(false) })
+        {
+            Assert.Equal((1, 1), (Named(sql, "relationship_snapshot"), Named(sql, "relationship_record")));
+            Assert.Contains("r.relationship_snapshot IS NOT NULL", sql);
+            Assert.Contains("(SELECT r.relationship_record - '{}'::text[] AS snap OFFSET 0) v", sql);
+            Assert.DoesNotContain("Embedding", sql);
+        }
+        var rebuild = RelationshipEngine.LoadSql(true);
+        Assert.Equal((2, 0), (Named(rebuild, "relationship_snapshot"), Named(rebuild, "relationship_record")));
+        Assert.Contains("(SELECT r.relationship_snapshot AS snap OFFSET 0) v", rebuild);
+    }
+
+    // A reader's read works out each native star's memory once (`i.mid`) and hands it to every check that asks for it
+    // (MemoryStars.Served, ReplacedBy, Work and the moved join), which each worked it out again, five times a memory star.
+    // StarRecordTests shows the same stars and values as before.
+    [Fact] public void The_maps_statement_works_out_each_stars_memory_once()
+    {
+        static int Count(string sql, string part) => System.Text.RegularExpressions.Regex.Matches(sql, System.Text.RegularExpressions.Regex.Escape(part)).Count;
+        foreach (var sql in new[] { RelationshipEngine.LoadSql(false, serving: true), RelationshipEngine.LoadSql(false, serving: true, replaced: true, work: true),
+            RelationshipEngine.LoadSql(false, serving: true, replaced: true, work: true, checkCatalogDocuments: true) })
+        {
+            Assert.Equal((1, 0), (Count(sql, MemoryStars.MemoryId("r")), Count(sql, MemoryStars.MemoryId("s"))));
+            Assert.Contains($"(SELECT {MemoryStars.MemoryId("r")} AS mid OFFSET 0) i", sql);
+            Assert.Contains("moved.id=s.mid", sql);
+        }
+        var full = RelationshipEngine.LoadSql(false, serving: true, replaced: true, work: true);
+        Assert.Contains("WHERE m.id=s.mid AND m.valid_until<=now()", full);
+        Assert.Contains("WHERE w.memory_id=s.mid", full);
+        Assert.Equal(2, Count(full, "WHERE d.id=i.mid AND"));
+        foreach (var rebuild in new[] { RelationshipEngine.LoadSql(false), RelationshipEngine.LoadSql(true) })
+            Assert.DoesNotContain(" AS mid OFFSET 0) i", rebuild);
     }
 }

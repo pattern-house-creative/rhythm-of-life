@@ -1,93 +1,37 @@
-# The model pool: which model each thread runs on
-
-Dispatch ([dispatch.md](dispatch.md)) launches leads, names each ticket's worker target in its arrival, and follows the
-workers of its lanes (the threads its leads started, [Who is followed](#who-is-followed)) and the orchestrator in T3. Which model each of those threads runs on comes from the **model pool**: the owner's own ordered list of targets,
-one list per T3. Work goes to the first target on the list that can run now. When a target runs out of usage, the threads
-on it move to the next one and carry on in their own threads; when its usage returns, they move back. A second account of
-the same provider can be kept as the **reserve**, touched only when everything else is out. Nothing about which models
-or accounts an install has is written in the code: an install without a pool saved runs on one built from what T3 lists.
-
-Code: `engine/src/Core/Connectors/Runtime/ModelPool.cs` (the pool, pins and picking, pure), `ModelStore.cs` (its records),
-`ModelMoves.cs` (limits and moves, each minute), migration `105_model_pool.sql`. Every name below is made up.
+# Account pools and model selection
 
 ## The pool
 
-Saved in `dispatch_settings.model_pool`, one per T3 that dispatches (`dispatch configure --connection`); a T3 with no
-settings has none.
+Each T3 connection has named account pools and one designated Default pool. A pool member is an exact T3 provider instance with a usual model, optional effort and reserve flag. Order accounts within each tier. Reserve accounts become eligible when the ordinary accounts cannot take the work. A newly connected or similarly named account becomes eligible only after the operator selects it. A fresh connection starts with an empty Default pool.
+
+The Models tab manages pools and the Orchestrator row. Projects and Agent Team expose independent Lead and Workers rows for each project. A row can use Default, another named pool or a single account. Account and model names come from the connected T3 catalog. Search Models for an offered model omitted from the initial list. A disconnected account stays selected and its work waits or falls back within the same row.
+
+This example uses fictional IDs. Use the values listed on your own connection.
 
 ```json
 {
-  "targets": [
-    {"name": "alpha", "instance": "acct-a", "model": "model-one", "effort": "high"},
-    {"name": "beta",  "instance": "acct-b", "model": "model-two", "effort": "high"},
-    {"name": "spare", "instance": "acct-c", "model": "model-one", "effort": "high", "reserve": true},
-    {"name": "lite",  "instance": "acct-a", "model": "model-three", "pinOnly": true}
-  ],
-  "orchestrator": "lite"
+  "defaultPool": "Default",
+  "pools": {
+    "Default": [{"instance": "a1", "model": "m1"}, {"instance": "a2", "model": "m2", "reserve": true}],
+    "Reviews": [{"instance": "a3", "model": "m3"}]
+  },
+  "orchestrator": {"source": "default", "mode": "auto"}
 }
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `targets` | 1 to 16 targets, in the order they are tried. |
-| `name` | `a-z`, `0-9` and `-`, starting with a letter, at most 40; unique. Also the agent part of a worker's claim label. |
-| `instance` | A provider instance as `orchestrator_capabilities` lists it (`providerInstanceId`). |
-| `model` | A model id that instance lists. |
-| `effort` | Optional. One of the values of the model's effort option; absent, the model runs at its own default. |
-| `option` | Optional: the id of the effort option. Absent: the model's option whose id ends in `effort`, as T3 lists it. |
-| `reserve` | Used only when every other target the rule allows is out of usage. Every role may use it. |
-| `pinOnly` | Used only when a pin names it (the orchestrator's included); never reached by falling down the list. |
-| `orchestrator` | The orchestrator's pin: a target or family name with an optional `@effort`. |
-| `reserveInstances` | With no targets saved: the instances the built pool keeps for last. |
-
-`dispatch pool set` checks a pool against what T3 lists and saves it. It writes each target's `driver` (T3's
-`driverKind`) itself, so a family is known without asking T3. A target T3 does not list now, on an instance T3 lists
-as unusable, or on a model it does not list is saved with a warning and skipped until T3 lists it; an effort the model
-does not offer, an explicit option missing from its model, a boolean option used for an effort, or an orchestrator pin that names nothing in the pool, refuses the save.
-
-**No pool saved.** The pool is built from T3's listing: one target per instance with no constraint, in T3's order, on
-the instance's first listed model, with no effort; its name is the instance id made into a name. `dispatch pool reserve
-<instance>..` marks the instances kept for last. The built targets are written back (marked `auto`), so the claim check
-below can read them. A pool built this way is nobody's choice, so it moves only a thread that stopped on a usage limit
-(to the next target, continued in place, as earlier versions resumed one): the orchestrator is never aligned, no idle
-thread leaves a limited target and nothing is moved back. Save a pool to get those.
-
-**Families.** A target's family is the leading lowercase letters and digits of its driver (`fooAgent` is `foo`): two
-instances of one driver are one family. The rule is textual and knows no provider.
-
 ## Picking
 
-Every launch, move and check calls one rule. A role's work tries the pool in this order:
-
-| Pin | Order |
+| Mode | What happens |
 | --- | --- |
-| none | the targets that are neither reserve nor pin-only, then the reserves |
-| prefer a target `T` | `T`, then the others, then the reserves |
-| prefer a family `F` | `F`'s base targets, the other base targets, `F`'s reserves, the other reserves |
-| require a target `T` | `T` alone |
-| require a family `F` | `F`'s base targets, then `F`'s reserves |
-| a name that is neither | prefer: as no pin, and the reason says so; require: nothing (it waits) |
+| Fixed | The specified model and optional explicit effort must be available on an allowed account. Otherwise the work waits. |
+| Prefer | The specified model takes priority within its account tier. Another eligible target can take work while it is unavailable. The preferred model becomes eligible for return when capacity recovers. |
+| Auto | The orchestrator can choose a lead model and the project lead can choose a worker model from the role's accounts. The usual model on the first eligible account provides a deterministic starting choice. |
 
-A pin's `@effort` replaces the effort of the target or family it names; a fallback keeps its own (so a fallback model
-that lacks that effort still runs). The first candidate that can run now is picked. One is skipped when
-T3 does not list its instance, lists it with a constraint (or, for a worker, as unable to run a delegated task), does
-not list its model (after a search by name), does not offer its effort, or when a live usage limit stands on its
-instance and model or on the whole instance. When none can run, the work waits, with the time the first allowed target
-comes back. When the connection has no capabilities listing, a pick sends no option and uses the model's default.
+A Fixed or Prefer row with no effort set for its selected model uses the pool member’s configured effort, if present, or the provider default. Auto choices carry a reason and use `xhigh` where offered unless the chooser specifies another supported effort. The resolved selection records the account, model, effort and reason. Before there is an orchestrator thread, `rhythm dispatch routing orchestrator` resolves its deterministic startup target using the configured accounts and current limits.
 
-| Who | Pin |
-| --- | --- |
-| The orchestrator | the pool's `orchestrator`, a prefer pin |
-| A lead | its project's lead pin (`dispatch rules <project> --lead <pin>`) |
-| A worker | its ticket's pin tag: the arrival names the target its worker runs on; a require pin is checked at the claim against the target the claim's label names ([dispatch.md](dispatch.md#the-claim-guard)) |
-| Continue in T3 (a hand-off session) | none |
+A chooser passes `selection` with `instance`, `model`, optional `effort` and a one-line `reason` on `dispatch_handoff` ops `appoint` or `split` for a lead, or `select` for an unclaimed worker ticket. For a worker, include project, lead, grant and the ticket ID in `tickets`. The response includes the T3 delegate target and its claim-label name. The lead assigns the actual thread with `assign`. A ticket pin can narrow the row. An incompatible pin or an empty account source gives a wait with the reason. Grill and goal-checker launches use their project's Lead row and retain their own launch permissions.
 
-No decision names a model: the orchestrator's `appoint` and `split` leads run on what Rhythm picks, and each ticket's
-arrival (and the lead's brief) names the worker target Rhythm picks for it now, as the exact `delegate_task` target
-(`{providerInstanceId, model, options}`); tickets with the same target share one line. With no target its pin allows
-having usage, the arrival waits and says until when. The target is advice the lead follows, not a reservation: a worker
-started later on a target that ran out since stops on its first turn and is moved like any other thread. A worker names
-its target in its claim label (`T3 dispatch/<grant>/<worker> - <target>`).
+Migration 141 reads each connection's stored targets, order, reserve flags, orchestrator pin and project pins. It keeps former target names for claims and ticket pins. An exact required target becomes a Fixed row on its account. A family or ambiguous preference keeps its historical eligible targets until the operator replaces it. A previously auto-built pool retains its saved membership and move-on-stop behavior. The operator can import an initial legacy target list with `dispatch pool set`. After editing a role policy use the routing commands to change it.
 
 ## Pins
 
@@ -122,6 +66,20 @@ there) has started since. The limit
 is kept for the T3, the instance and the model the run used (`model_limits`); when two models of one instance stop on the
 same window with resets within two minutes, the window is the instance's and the whole instance (`*`) is limited. The
 owner marks one by hand with `dispatch limit <target> --until <time>` and ends one with `dispatch limit clear <target>`.
+
+On each active dispatch pass, a completed T3 turn can end an automatic limit early. Its request must
+postdate the observation and its provider instance and executed model must match. A completed turn
+on any model of that instance also disproves an automatic instance-wide limit. This includes turns
+the owner started in a mapped project. The dispatcher rechecks work waiting on a usage reset in
+the same pass. An owner-set limit stays until its stated time or the owner clears it.
+
+When a lead needs to launch or a stopped thread has work to continue and all its eligible targets
+are unavailable, it may try a target with a T3 snooze, guessed or carried-over reset after six hours.
+The same interval applies after each try or fresh limit observation. The reservation lives in the
+database and covers matching model and instance-wide limits across threads and engine restarts.
+Other work still sees the limit until a turn succeeds or the reset arrives. A further usage refusal
+records the limit again. Provider-reported reset times and owner marks are excluded from early tries.
+The Models tab, `dispatch pool` and `dispatch limits` show when Rhythm observed a live limit.
 
 A lead launch T3 refuses because its model is out of usage limits that model (a guessed reset) and the next pick passes
 over it. When T3 rejects the options of a selected model at launch, Rhythm marks that target in the pool revision that supplied it and records one notice. Every automatic pick skips the target until the pool is saved again. Other targets on the same model stay available. The Models tab and `dispatch status` show which target to fix. Change the effort, remove and re-add the target to use the advertised effort option, or edit its option with `dispatch pool set`.
@@ -181,12 +139,22 @@ it, and every 15 minutes after that.
 
 Each pass while dispatch is **on** (paused, no thread's model is changed), for the threads Rhythm follows
 ([Who is followed](#who-is-followed)), `model_moves` records each change of model, from, to
-and why. With no pool saved, only the first kind below happens:
+and why. An upgraded auto-built pool keeps its earlier move-on-stop behavior.
 
 - **A stop.** A thread whose turn stopped on a usage limit is moved to the first target its role and pin allow that has
   usage (`t3_thread_configure`) and continued in its own thread with one message, recorded before it is sent: a worker is
   told to carry on in the same lane, on its lane's branch when its checkout is on it (else in the same checkout), and to
   recheck its ticket, approval and claim; never a replacement. Its lead is told (a `limited` notice to the lead of each ticket its lane carries). With nothing usable it waits, and Agent Team shows until when.
+- **The role's row when it is sent.** A stop's continuation keeps to the thread's role row (Lead, Workers, the
+  orchestrator's) as saved when it is picked and when it is sent, not as the pass read it when it began: the row is read
+  again right before the pick, and setting the model and sending the message each check it once more. A row saved after
+  the pick (or a limit learned meanwhile) that no longer allows the picked target sets that pick aside: nothing is sent,
+  no attempt is counted, and the next pass picks again under the saved row. A lead whose row allows only an account that
+  is out waits for it, though the wider pool holds another, and is continued there once usage is back ("usage is back
+  on …", also when it was set elsewhere meanwhile). A row saved once the message has gone (the continued turn already
+  runs on the account it was sent to) leaves that turn where it runs: Rhythm never stops a turn. Between turns the thread
+  is aligned to the saved row, waiting for usage there when its accounts are out, and its wakes wait until it runs there.
+  A role that allows more (a worker or a lead on a pool's Auto) falls back to the next account as before.
 - **A limit learned elsewhere.** An idle thread on a target another thread found limited is moved before its next turn,
   with no message; not one the owner switched there by hand after the limit was seen.
 - **Moving back.** An idle thread off the first target of its order moves up as soon as a better target has usage (a
@@ -194,15 +162,23 @@ and why. With no pool saved, only the first kind below happens:
   cancels the move until the next pass. Work launched on a fallback returns the same way. Back on its first target, the
   moves that took the thread away are marked returned; each keeps the time it was made, on Agent Team's timeline and when
   Rhythm compares a thread's model with the one it last set, so its own move back is never read as a switch by hand.
-- **The orchestrator** is pinned to its own target with fallback and return: when the saved pool names an orchestrator
-  pin, aligned to it between turns once per pool save; down the list on a stop (the reserve included); back when its pin
-  has usage. With no pin it takes the list like any role and is never aligned.
-- **Switched by hand.** A switch from Agent Team, `dispatch move <thread> <target>`, or one made in T3 itself stays until
-  the thread next runs out: it ends the moves that took the thread off its first target, and nothing moves it back.
+- **No role row, no move between turns.** With account routing saved, a followed worker none of its role's rows matches
+  (none of its tickets is in Ready, Active or Review under an open lead: its ticket is Done while its lead's assignment,
+  `dispatch_bound_work`, still follows it, say) is not moved between turns. A limit learned elsewhere, moving back and
+  alignment would otherwise pick from every account of the pool, which its project's Workers row rules out
+  (`ModelStore.ForThread` gives such a thread the whole pool and no role). A move between turns already queued for it is
+  superseded, saying so. Its own stop is still read and its limit recorded; its continuation is set aside before any
+  pick (*Still the one to continue*, below). A new ticket gives it its row again, and its moves follow that row. Leads
+  and the orchestrator are followed by the rows that give them their role, so this is only ever a worker.
+- **The orchestrator** follows its own global row. Its startup target can be resolved before its session exists. Once running, the same account and model limits apply to its wakes, stops and returns.
+- **A worker's first observed target.** Rhythm keeps the first complete account and model it observes across restarts.
+  A worker first seen on a fallback gets a launch record and returns when a better target is available. A worker first
+  seen on its preferred target and later switched in T3 gets an `outside` record even when Rhythm has never moved it.
+- **Switched by hand.** A hand switch within the allowed accounts and model policy holds until the next usage stop. The operator can select a target whose usage is already exhausted. A wake or new turn there waits for capacity. A switch outside that policy schedules alignment on the same thread. A subsequent policy edit also applies to running leads and workers, including a thread previously switched by hand. The move waits for the current turn, questions and background tasks. Agent Team shows the pending reason and the completed move. A worker carrying several tickets must satisfy their combined restrictions.
 - A thread observed at **Full access under a sign-in below it** ([agent-sessions.md](agent-sessions.md#the-sign-ins-level))
   is never moved: T3 would refuse its model and its message. A stop's move waits, looked at again every five minutes and
   counted as no attempt, until a sign-in again at Full access; a move between turns is dropped (superseded) and made
-  again by a later pass once it can be.
+  again by a later pass once it can be, except a move to a required target, which waits and says why.
 - A thread that **holds a question** for a person is never moved (T3 ends the question when the provider session is
   released): every move waits until it is answered, and Agent Team's Switch model says "Answer its question first."
 - **Background tasks.** A stopped thread with background tasks is not moved to another instance until they finish, for
@@ -257,12 +233,14 @@ memory scopes on, only a Family admin may. Marking and clearing a limit needs on
 ## The operator's commands
 
 ```
-./rhythm dispatch pool                       # the pool in force, each target's family, whether T3 lists it, its limit
-./rhythm dispatch pool auto                  # the pool built from what T3 lists, as JSON ready to edit
-./rhythm dispatch pool set < pool.json
-./rhythm dispatch pool reserve <instance>..
-./rhythm dispatch pool orchestrator <pin>|none
-./rhythm dispatch rules <project> --lead <pin>|none
+./rhythm dispatch routing catalog [model-name]
+./rhythm dispatch routing                    # global account pools and orchestrator policy
+./rhythm dispatch routing set < routing.json
+./rhythm dispatch routing orchestrator       # startup target and reason, or why it waits
+./rhythm dispatch routing orchestrator set < role.json
+./rhythm dispatch routing <project> lead
+./rhythm dispatch routing <project> worker set < role.json
+./rhythm dispatch pool set < pool.json       # initial legacy target import
 ./rhythm dispatch limits
 ./rhythm dispatch limit <target>|<instance>:<model> --until <time with offset>
 ./rhythm dispatch limit clear <target>|<instance>:<model>
@@ -270,7 +248,7 @@ memory scopes on, only a Family admin may. Marking and clearing a limit needs on
 ./rhythm dispatch move <thread> <target>
 ```
 
-The terminal does not reach T3 itself: what T3 lists is read from the engine, which keeps T3's latest
+A catalog search asks the connected T3 for additional models. Other terminal reads use the engine's latest
 `orchestrator_capabilities` answer for each T3 that dispatches (`dispatch_settings.model_offer`, refreshed as it observes
 T3). `pool` and `pool set` say when it was read. `dispatch move` is recorded and made by the engine between turns. Each
 command takes `--connection <id>` when more than one T3 dispatches.

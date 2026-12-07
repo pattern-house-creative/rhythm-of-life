@@ -65,11 +65,13 @@ export async function readPinned(
 // `kept` is a star asked for by id (one a screen was told to show) that stays on the map, past
 // refreshes that bring back only the overview, until it is let go. `lit` are stars brought onto
 // the map together (a focused map part's, through its Explore), kept the same way while they
-// are still there.
+// are still there. `stays` is the launcher's reader, whose page is shown at once on a return and stays without
+// signal (useHealthRefresh.ts): hidden or offline, the reads only stop, and every return reads the map again behind it.
 export function useKnowledge(
   session: GraphSession | null,
   kept: string | null = null,
   lit: readonly string[] = noStars,
+  stays = false,
 ) {
   const [page, setPage] = useState<GraphPage>(emptyGraph);
   const [pins, setPins] = useState<string[]>([]);
@@ -247,7 +249,16 @@ export function useKnowledge(
     const resume = () => {
       if (readAgainOnReturn(settled.current, Date.now())) reconnect();
     };
-    const visibility = () => (document.hidden ? pause() : resume());
+    const visibility = () => {
+      if (!document.hidden) return resume();
+      // A collection can move without changing dashboards or account access. References,
+      // group labels and edges in this snapshot must be read with its native stars.
+      if (stays) {
+        pause();
+        settled.current = { at: -Infinity, failed: false };
+      } else if (pageRef.current.nodes.some((n) => n.resource.identity.provider === "memory")) clear();
+      else pause();
+    };
     const accessLost = () => {
       denied.current = true;
       clear();
@@ -257,7 +268,7 @@ export function useKnowledge(
     const events = {
       pagehide: pause,
       pageshow: resume,
-      offline: clear,
+      offline: stays ? pause : clear,
       online: reconnect,
       "observatory-access-lost": accessLost,
     };
@@ -275,7 +286,7 @@ export function useKnowledge(
       for (const [event, handler] of Object.entries(events))
         window.removeEventListener(event, handler);
     };
-  }, [session, refresh]);
+  }, [session, refresh, stays]);
   // `keep` ranks like pins while the merged map is bounded, for a star asked for by id.
   const accept = (next: GraphPage, keep: string[] = []) => {
     if (document.hidden || !navigator.onLine || denied.current) return;

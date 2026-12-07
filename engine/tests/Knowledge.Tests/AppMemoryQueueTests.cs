@@ -110,9 +110,10 @@ public sealed class AppMemoryQueueTests
         var engine = Path.Combine([AppContext.BaseDirectory, "..", "..", "..", "..", ".."]);
         // What only an AI client's tools answer, which no op of the app's reaches: a citation's (MemoryCitations), and a share's with its setting off.
         // And the work layer's (102): evidence refuses an AI client's change of state, and pinned a branch a claim names.
-        string[] toolsOnly = ["source_unavailable", "unknown_document", "off", "work_summary_required", "evidence", "pinned"];
+        // The dashboard arrangement refusal belongs to the dashboard layout endpoint.
+        string[] otherOperations = ["household_arrangement", "source_unavailable", "unknown_document", "off", "work_summary_required", "evidence", "pinned"];
         var hints = Directory.GetFiles(Path.Combine(engine, "migrations"), "*.sql")
-            .SelectMany(f => Regex.Matches(File.ReadAllText(f), "HINT='([a-z_]+:?)'").Select(m => m.Groups[1].Value)).Except(toolsOnly).ToHashSet();
+            .SelectMany(f => Regex.Matches(File.ReadAllText(f), "HINT='([a-z_]+:?)'").Select(m => m.Groups[1].Value)).Except(otherOperations).ToHashSet();
         Assert.Contains("needs_person", hints);
         Assert.Contains("pruned:", hints);
         static MemoryRefused Refused(string state, string? hint = null) => MemoryStore.Refusal(new PostgresException("DEMO", "ERROR", "ERROR", state, hint: hint))!;
@@ -125,7 +126,7 @@ public sealed class AppMemoryQueueTests
         }
         foreach (var state in new[] { "P0001", "P0002", "42501", "22023", "54000", "40001", "23505" }) Assert.Contains(Refused(state).Code, enums);
         var named = Directory.GetFiles(Path.Combine(engine, "src", "Core"), "*.cs", SearchOption.AllDirectories)
-            .SelectMany(f => Regex.Matches(File.ReadAllText(f), "new MemoryRefused\\(\"([a-z_]+)\"").Select(m => m.Groups[1].Value)).Except(toolsOnly).ToHashSet();
+            .SelectMany(f => Regex.Matches(File.ReadAllText(f), "new MemoryRefused\\(\"([a-z_]+)\"").Select(m => m.Groups[1].Value)).Except(otherOperations).ToHashSet();
         Assert.Contains("too_many_candidates", named);
         foreach (var code in named) Assert.Contains(code, enums);
     }

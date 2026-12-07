@@ -85,6 +85,8 @@ One page per adapter: what it does, what to set up first, its settings and limit
 - [dev/second-brain-parity/](dev/second-brain-parity/README.md): the design notes of the memory and search work: measurements, rules and verdicts.
 - [dev/memory.md](dev/memory.md): memory scopes, identity and ownership: who may read and change what once memories can
   be private, the `memory.scopes` switch, what each read path filters, and who owns each record.
+- [dev/family-accounts.md](dev/family-accounts.md): the family accounts audit: what exists for per-person sign-in,
+  Private and Household spaces and a locked vault, the threat model, the design choices and the checks for each access level.
 - [../contracts/README.md](../contracts/README.md): the app, MCP, adapter and plugin contracts, with JSON Schemas and
   fictional fixtures.
 - [../app/server/README.md](../app/server/README.md): the app's server facade.

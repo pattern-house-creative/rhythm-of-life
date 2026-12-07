@@ -100,7 +100,7 @@ public static partial class InitCommand
         var oldSettings = existingSettings ? File.ReadAllText(deploy.Settings) : null;
         var enableStarter = starter && (!previousStarter || a["--starter"] is not null || !existingSettings);
         // Choosing starter content must preserve an existing install's privacy and independently enabled tools.
-        foreach (var nameOfFlag in new[] { "scopes", "share", "capture", "secondBrainImport", "capsuleWrites", "tools", "work", "capsules" })
+        foreach (var nameOfFlag in new[] { "scopes", "share", "capture", "secondBrainImport", "capsuleWrites", "tools", "work", "capsules", "grill" })
         {
             var key = "memory." + nameOfFlag;
             var value = enableStarter && nameOfFlag is ("tools" or "work" or "capsules") ? "on"

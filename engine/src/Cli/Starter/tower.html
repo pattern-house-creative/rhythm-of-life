@@ -1,0 +1,1406 @@
+<style>
+  /* Agent Team · Tower (docs/dev/agent-team.md), a view of the shared core (team-core.html): its style, its picture's markup
+     and its script, which defines VIEW. A night scene whatever the page's palette. Every class and id of it starts with tw;
+     its robots are the core's kit. */
+  .tw-root { --ink: #eef4f3; --soft: #9fb4ba; --run: #75d8b9; --wait: #e0b56a; --stuck: #e08a97; --idle: #8fa9b7; --limit: #9ccfe0; --worker: #8fc7bd; --tw-gold: #ffe9b0;
+    color: var(--ink); font-family: var(--rhythm-font); font-size: 12.5px; line-height: 1.3; }
+  .tw-root * { box-sizing: border-box; }
+  .tw-root svg { display: block; overflow: visible; }
+  .team .tw-root button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; min-height: 0; border-radius: 0; cursor: pointer; text-align: left; }
+  .tw-root [hidden] { display: none !important; }
+  .tw-scene { position: relative; z-index: 0; max-width: 1200px; margin: 0 auto; padding: 12px 16px 14px; border-radius: 16px; overflow: hidden;
+    background: radial-gradient(ellipse at 22% 4%, #1d4a5e, transparent 40%), radial-gradient(ellipse at 88% 8%, #3a2f66, transparent 38%),
+      radial-gradient(ellipse at 96% 98%, #2b2a50, transparent 60%), linear-gradient(170deg, #061019, #101c33 60%, #0d2233); }
+  @media (max-width: 560px) { .tw-scene { width: 100vw; margin-left: calc(50% - 50vw); border-radius: 0; padding: 10px 6px 12px; } }
+  /* Its far stars: a pattern drawn once (farStars()) under everything, still, so no canvas and no layer of its own. */
+  .tw-far { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+  .tw-scene > canvas { position: fixed; left: 0; top: 0; pointer-events: none; }
+  .tw-front { z-index: 3; }
+  /* Now and then a shooting star crosses the scene's sky: an element the compositor moves (shootStar()). */
+  .tw-shoot { position: absolute; left: 0; top: 0; width: 62px; height: 1.6px; border-radius: 1px; pointer-events: none; z-index: 1; opacity: 0;
+    background: linear-gradient(90deg, rgba(255, 250, 240, .95), rgba(255, 250, 240, 0)); transform-origin: 0 50%; }
+  .tw-in { position: relative; }
+  .tw-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 0 2px; }
+  .tw-ht { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-width: 0; padding-top: 3px; }
+  .tw-head h3 { margin: 0; font-family: var(--rhythm-display); font-size: 15px; font-weight: 700; color: var(--ink); }
+  .tw-counts { font-size: 12px; color: var(--soft); display: flex; flex-wrap: wrap; gap: 2px 10px; }
+  .tw-counts b { font-weight: 700; }
+  .tw-asof { font-size: 12px; color: var(--soft); opacity: .8; }
+  /* The "?": a 26-pixel ring in a 44-pixel target, as on the Sky tab; its key beside it, never over the page as a dialog. */
+  .team .tw-root .tw-keyb button { width: 44px; height: 44px; margin: -10px -10px -12px 0; display: grid; place-items: center; text-align: center; }
+  .tw-keyb button span { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--soft);
+    background: rgba(12, 24, 32, .6); box-shadow: inset 0 0 0 1px rgba(156, 198, 214, .3); }
+  .tw-keyb button[aria-expanded="true"] span { color: var(--ink); box-shadow: inset 0 0 0 1.5px #a4daca; }
+  .tw-keyb button:focus-visible { outline: none; } .tw-keyb button:focus-visible span { outline: 2px solid #a4daca; outline-offset: 2px; }
+  .tw-key { position: absolute; right: 0; top: 34px; z-index: 6; width: min(380px, 100%); display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; padding: 10px 12px;
+    border-radius: 12px; background: rgba(8, 18, 28, .97); box-shadow: inset 0 0 0 1px rgba(156, 207, 224, .28), 0 10px 30px rgba(0, 0, 0, .5); }
+  .tw-key div { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.25; color: var(--soft); }
+  .tw-key p { grid-column: 1 / -1; margin: 0; }
+  .tw-key svg { flex: none; width: 30px; height: 30px; }
+  .tw-key .tw-kteam { grid-column: 1 / -1; color: var(--ink); border-top: 1px solid rgba(156, 198, 214, .16); padding-top: 6px; margin-top: 2px; }
+  .tw-key * { animation: none !important; }
+  .tw-notes p { margin: 6px 0 0; padding: 5px 9px; border-radius: 8px; font-size: 12px; color: #f3d9a8; background: rgba(224, 181, 106, .1); box-shadow: inset 0 0 0 1px rgba(224, 181, 106, .28); }
+  .tw-notes p.tw-quiet { color: var(--soft); background: none; box-shadow: none; padding: 0; }
+  .tw-run { color: var(--run); } .tw-wait { color: var(--wait); } .tw-stuck { color: var(--stuck); } .tw-idle { color: var(--idle); } .tw-limit { color: var(--limit); } .tw-worker { color: var(--worker); }
+  .tw-root em { font-style: normal; font-weight: 600; }
+  .tw-sky { width: 100%; height: auto; margin-top: 2px; }
+  .tw-cl { fill: none; stroke: rgba(255, 233, 176, .4); stroke-width: 1.1; }
+  .tw-cl.tw-todo { stroke: rgba(255, 233, 176, .2); stroke-dasharray: 2 4; }
+  .tw-dstar { fill: var(--tw-gold); filter: drop-shadow(0 0 4px rgba(255, 227, 163, .9)); }
+  .tw-hole { fill: none; stroke: rgba(255, 233, 176, .45); stroke-width: 1.2; stroke-dasharray: 2.5 2.5; }
+  .tw-slot { opacity: 0; }
+  .tw-skyt { font-size: 12px; fill: var(--soft); } .tw-skyt .tw-n { fill: var(--ink); font-weight: 600; } .tw-skyt .tw-gold { fill: var(--tw-gold); font-weight: 700; }
+  .tw-fire .tw-barrel { animation: tw-recoil .45s ease-out; }
+  @keyframes tw-recoil { 0% { transform: translate(5px, 6px); } 100% { transform: translate(0, 0); } }
+  .tw-beam { animation: tw-sweep 5.5s ease-in-out infinite alternate; }
+  @keyframes tw-sweep { from { transform: rotate(-150deg); } to { transform: rotate(-22deg); } }
+  .tw-puff { transform-box: fill-box; transform-origin: center; animation: tw-puff 3s ease-out infinite; } .tw-pf2 { animation-delay: -1s; } .tw-pf3 { animation-delay: -2s; }
+  @keyframes tw-puff { 0% { opacity: .5; transform: translate(0, 0) scale(.5); } 100% { opacity: 0; transform: translate(8px, -24px) scale(1.8); } }
+  /* The tower: a tube down the left carries tickets to the leads, a lift up the right finished stars to the roof. */
+  .tw-wrap { max-width: 800px; margin: 0 auto; }
+  .tw-tower { position: relative; padding: 6px 12px 8px; box-shadow: inset 0 0 0 1px rgba(156, 198, 214, .16); background: linear-gradient(180deg, #172b38, #0f1b25); }
+  @media (max-width: 560px) { .tw-tower { padding: 4px 10px 6px; } }
+  .tw-ghosts { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+  .tw-drop { stroke: #9ccfe0; stroke-width: 1.4; stroke-linecap: round; } .tw-dr2 { transform: translateY(5px); opacity: .7; } .tw-dr3 { transform: translateY(10px); opacity: .4; }
+  .tw-tube { position: absolute; width: 6px; border-radius: 3px; background: rgba(156, 198, 214, .06); box-shadow: inset 0 0 0 1px rgba(156, 198, 214, .26); }
+  .tw-tube.tw-l { left: 2px; top: 64px; bottom: 22px; } .tw-tube.tw-r { right: 2px; top: -22px; bottom: 22px; }
+  .tw-tube::after { content: ""; position: absolute; inset: 2px; border-radius: 1px; background-size: 100% 14px; opacity: .6; }
+  .tw-tube.tw-l::after { background-image: repeating-linear-gradient(180deg, rgba(156, 207, 224, .85) 0 3px, transparent 3px 14px); }
+  .tw-tube.tw-r::after { background-image: repeating-linear-gradient(180deg, rgba(255, 233, 176, .7) 0 3px, transparent 3px 14px); }
+  .tw-base { width: 100%; height: 18px; }
+  .tw-proj { margin-top: 8px; } .tw-proj:first-child { margin-top: 2px; }
+  .tw-bay + .tw-bay { margin-top: 6px; }
+  .tw-room { width: 100%; height: auto; }
+  /* A floor's sign: one quiet band, the project's name and its counts; the level chosen outlined in mint. */
+  .team .tw-root .tw-sign { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 10px; width: 100%; min-height: 44px; padding: 2px 8px;
+    margin-bottom: 3px; border-radius: 8px; background: rgba(8, 18, 28, .34); }
+  .team .tw-root .tw-folded .tw-sign { background: rgba(8, 18, 28, .2); }
+  .team .tw-root .tw-sel > .tw-sign { box-shadow: inset 0 0 0 1.5px #a4daca; }
+  .tw-sign:focus-visible, .tw-bot:focus-visible { outline: 2px solid #a4daca; outline-offset: 2px; }
+  .tw-sign .tw-sc { font-size: 12px; color: var(--soft); margin-left: auto; text-align: right; }
+  .tw-neon { font-size: 13.5px; font-weight: 650; color: #b9cbd2; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  .tw-lit .tw-neon { color: #f1fff9; }
+  .tw-neon svg { flex: none; }
+  /* Words under the robots: the name and its state on one line, the ticket on at most two. */
+  .tw-labels { display: grid; padding: 3px 0 1px; }
+  .tw-labels + .tw-room { margin-top: 5px; }
+  .tw-lab { padding: 0 3px; min-width: 0; overflow-wrap: anywhere; }
+  .tw-lab .tw-nm { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; font-size: 12px; line-height: 1.25; }
+  .tw-lab .tw-nm b { font-weight: 650; }
+  .tw-lab .tw-ti { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11.5px; line-height: 1.25; color: var(--soft); margin-top: 1px; }
+  .tw-freeb { opacity: .5; }
+  /* A lead's office, as tall as its team's rows, in the team's colour, its banner hanging down; the rows beside it. */
+  .tw-crew { display: grid; border-radius: 8px; background: var(--tm2); }
+  .tw-office { display: flex; flex-direction: column; min-width: 0; border-radius: 8px 0 0 8px; background: linear-gradient(180deg, var(--tm1), var(--tm2)); }
+  .tw-crewrows { min-width: 0; }
+  /* The banner: its rod and its swallow tail drawn as backgrounds (no clip-path, no positioning, so it paints in order and
+     never lays itself over a moving part). */
+  .tw-banner { flex: 1; display: flex; justify-content: center; padding: 6px 0 10px; min-height: 40px; background: linear-gradient(#9fb4ba, #9fb4ba) center 4px / 42px 3px no-repeat; }
+  .tw-banner > span { width: 34px; padding: 8px 0 18px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: #121820; line-height: 1;
+    background: linear-gradient(to bottom right, var(--tm) 50%, transparent 50%) left bottom / 50% 10px no-repeat,
+      linear-gradient(to bottom left, var(--tm) 50%, transparent 50%) right bottom / 50% 10px no-repeat, linear-gradient(var(--tm), var(--tm)) top / 100% calc(100% - 10px) no-repeat; }
+  .tw-banner b { font-size: 15px; font-weight: 800; } .tw-banner small { font-size: 11.5px; font-weight: 700; }
+  /* A tapped robot's card: small, beside it, never over the page. */
+  .tw-card { position: absolute; z-index: 5; width: 252px; max-width: 100%; padding: 9px 11px; border-radius: 12px; background: rgba(8, 18, 28, .97);
+    box-shadow: inset 0 0 0 1px rgba(156, 207, 224, .3), 0 10px 30px rgba(0, 0, 0, .5); font-size: 12.5px; line-height: 1.35; overflow-wrap: anywhere; }
+  .tw-card b { font-size: 14px; } .tw-card .tw-who { color: var(--soft); } .tw-card .tw-what { margin: 3px 0 2px; font-weight: 600; }
+  .tw-card p { margin: 4px 0 0; color: var(--soft); }
+  .tw-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .team .tw-root .tw-acts button { min-height: 44px; padding: 5px 12px; border-radius: 999px; font-weight: 650; font-size: 12.5px; box-shadow: inset 0 0 0 1px rgba(156, 207, 224, .4); }
+  .team .tw-root .tw-acts button:first-child { background: #a4daca; color: #0b1015; box-shadow: none; }
+  /* A robot can be picked up: only a robot stops the page's scrolling (touch-action needs the block), and one that is up has its
+     room drawn over the others. */
+  .tw-root g[data-key] { display: block; cursor: grab; touch-action: pinch-zoom; -webkit-user-select: none; user-select: none; }
+  .tw-root g.tw-held { cursor: grabbing; }
+  .tw-bot:focus:not(:focus-visible) { outline: none; }
+  .tw-up { position: relative; z-index: 4; }
+  @media (prefers-reduced-motion: no-preference) { .tw-held > ellipse:not(.tw-ring) { transform: translateY(8px); } }
+  /* On a phone all but the alarms hold still while one is held: each moving arm makes every frame dearer. */
+  @media (pointer: coarse) { .tw-hold :not(.tw-alarm) { animation-play-state: paused !important; } }
+  .tw-catch .tw-wavearm { animation-duration: .8s; }
+  .tw-forge { filter: drop-shadow(0 0 5px rgba(255, 215, 140, 1)); opacity: .9; }
+  .tw-alarm { animation: tw-blink 1s ease-in-out infinite; }
+  @keyframes tw-blink { 0%, 100% { opacity: 1; } 50% { opacity: .2; } }
+  .tw-ballx { animation: tw-ballx 1.5s linear infinite alternate; }
+  @keyframes tw-ballx { from { transform: translateX(0); } to { transform: translateX(var(--d)); } }
+  .tw-bally { animation: tw-bally 1.5s infinite; }
+  @keyframes tw-bally { 0% { transform: translateY(0); animation-timing-function: cubic-bezier(0, .5, .5, 1); } 50% { transform: translateY(-20px); animation-timing-function: cubic-bezier(.5, 0, 1, .5); } 100% { transform: translateY(0); } }
+  .tw-ghost { opacity: .4; }
+  @media (prefers-reduced-motion: reduce) { .tw-root *, .tw-root *::before, .tw-root *::after { animation: none !important; transition: none !important; } }
+  .tw-root.tw-off * { animation: none !important; }
+</style>
+    <div class="tw-root" id="twRoot">
+      <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+        <linearGradient id="twSteel" x2="0" y2="1"><stop offset="0" stop-color="#6c8593"/><stop offset="1" stop-color="#2f424e"/></linearGradient>
+        <linearGradient id="twConeW" x2="0" y2="1"><stop offset="0" stop-color="#ffe9b0" stop-opacity=".34"/><stop offset="1" stop-color="#ffe9b0" stop-opacity="0"/></linearGradient>
+        <linearGradient id="twConeA" x2="0" y2="1"><stop offset="0" stop-color="#e0b56a" stop-opacity=".55"/><stop offset="1" stop-color="#e0b56a" stop-opacity=".05"/></linearGradient>
+        <linearGradient id="twConeR" x2="0" y2="1"><stop offset="0" stop-color="#e08a97" stop-opacity=".5"/><stop offset="1" stop-color="#e08a97" stop-opacity="0"/></linearGradient>
+        <linearGradient id="twWallL" x2="0" y2="1"><stop offset="0" stop-color="#21414f"/><stop offset="1" stop-color="#132a36"/></linearGradient>
+        <linearGradient id="twWallD" x2="0" y2="1"><stop offset="0" stop-color="#0e1d2a"/><stop offset="1" stop-color="#09141d"/></linearGradient>
+        <linearGradient id="twSlab" x2="0" y2="1"><stop offset="0" stop-color="#32505f"/><stop offset="1" stop-color="#14242e"/></linearGradient>
+        <linearGradient id="twBeam"><stop offset="0" stop-color="#e0b56a" stop-opacity=".5"/><stop offset="1" stop-color="#e0b56a" stop-opacity="0"/></linearGradient>
+      </defs></svg>
+      <div class="tw-scene" id="twScene" role="region" aria-label="Star Tower: your agents as a tower of robots, the orchestrator on top, each project a set of floors">
+        <svg class="tw-far" id="twFarSky" aria-hidden="true" focusable="false"></svg>
+        <div class="tw-in" id="twIn">
+          <div class="tw-head"><div class="tw-ht"><h3>Star Tower</h3><div class="tw-counts" id="twCounts"></div><span class="tw-asof" id="twAsOf"></span></div>
+            <div class="tw-keyb"><button type="button" id="twKeyButton" aria-expanded="false" aria-controls="twKey" aria-label="Tower help"><span>?</span></button></div></div>
+          <div class="tw-key" id="twKey" role="group" aria-label="Tower help" hidden></div>
+          <div class="tw-notes" id="twNotes"></div>
+          <svg class="tw-sky" id="twSky" viewBox="0 0 340 118" role="img" aria-label="The milestones"></svg>
+          <div class="tw-wrap" id="twWrap">
+            <div class="tw-tower" id="twTower">
+              <div class="tw-tube tw-l" id="twTubeL"></div><div class="tw-tube tw-r" id="twTubeR"></div>
+              <div id="twFloors"></div>
+              <svg class="tw-ghosts" id="twGhosts" aria-hidden="true"></svg>
+            </div>
+            <svg class="tw-base" viewBox="0 0 340 22" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0,0H340V4a3,3 0 0 1 -3,3H3a3,3 0 0 1 -3,-3z" fill="#1f3646"/><path d="M0,.5H340" stroke="rgba(232,243,246,.25)" stroke-width="1"/>
+              <path d="M12,7H328L306,13L272,15L240,20L204,16L170,21L136,16L100,19L66,14L34,12z" fill="#1b3042"/>
+            </svg>
+          </div>
+          <div class="tw-card" id="twCard" role="group" hidden></div>
+        </div>
+        <div class="tw-shoot" id="twShoot" aria-hidden="true"></div>
+        <canvas class="tw-front" id="twFront" aria-hidden="true"></canvas>
+      </div>
+    </div>
+<script>
+    // ---- the Tower: the core's model as a living tower of robots ----
+
+    // What it shows and what moves: docs/dev/agent-team.md, Tower. Ambient motion means nothing happened; an event (a star
+    // fired, a robot arriving or leaving) plays once, and only when a delivery differs from the one before. It rests while
+    // another tab, the card or a hidden document is shown (no frame, timer or painting), and holds still with less motion.
+    const tower = (() => {
+      const byId = (id) => document.getElementById(id);
+      if (!byId("twRoot")) return { draw() {}, rest() {}, asOf() {}, at() {}, back() {} };
+      const rnd = (a, b) => a + Math.random() * (b - a);
+      const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+      // What the tower keeps: the model drawn last (cur), the words (sig) and number (base) of the delivery it came from, how many
+      // deliveries there were (ver), the markup drawn.
+      const T = { on: false, cur: null, sig: null, ver: 0, base: -1, drawn: null, skyHtml: null, cardHtml: null, off: false, pending: {}, skyW: 340, roofW: 340, G: null,
+        skyN: 2, geo: {}, cx: null, open: null, empties: {}, seen: true };
+      const timers = new Set();
+      // What played, for anyone to read without a clock, how much it has scheduled (nothing while it rests), and how many
+      // times it built its model from a delivery.
+      S.tower = { played: [], busy: () => timers.size + movers.length + (loop.on ? 1 : 0) + (glide.on ? 1 : 0), built: 0,
+        at: () => Object.fromEntries(Object.entries(B).map(([k, b]) => [k, { x: b.x, y: b.oy, home: b.home, to: b.to ?? null }])), tilt: () => ({ ...TILT }) };
+      // A timer of the tower's own: set only while the tower is shown, all cleared when it rests.
+      const later = (fn, ms) => {
+        if (!T.on) return 0;
+        const id = setTimeout(() => { timers.delete(id); if (T.on) fn(); }, ms);
+        timers.add(id);
+        return id;
+      };
+      const sleep = (ms) => new Promise((r) => later(r, ms));
+
+      const { hash, C, P, STAR, SHEET, K, esc } = kit, mk = kit.robot;
+      // Team colours: only hues no colour of state is near (no orange, green, salmon or sky blue).
+      const TEAMS = ["#b79cff", "#c9e56b", "#f29ad2", "#8b9cff"];
+
+      // ---- drawing pieces ----
+      const ANVIL = '<path d="M56,58h30v5h-8l-2,5h4v4h-18v-4h4l-2-5h-8z" fill="url(#twSteel)"/><path d="M56.5,58.6h29" stroke="rgba(232,243,246,.6)" stroke-width="1"/>';
+      // Sizes: a robot at a bench is K of its drawing, a lead on its stage LK, the stage SK; a row is H units tall with its floor
+      // at FY. A fallen robot lies FALL units right of its place.
+      const LK = .68, SK = .72, H = 72, FY = 64, FALL = 12;
+      const LOCK = '<svg width="13" height="14" viewBox="0 0 13 14" aria-hidden="true"><rect x="1.5" y="6" width="10" height="7.5" rx="2" fill="currentColor"/><path d="M3.8,6V4.4a2.7,2.7 0 0 1 5.4,0V6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+      // The row's geometry, in its units, from the floors' width in CSS pixels: narrow (a phone) or wide.
+      function geom() {
+        const px = floorsEl.clientWidth || 350;
+        return px < 560 ? { wide: false, W: 350, st: 74, pitch: 92, cols: 3 } : { wide: true, W: 620, st: 92, pitch: 132, cols: 4 };
+      }
+
+      const lamp = (c) => `<rect x="63" y="0" width="14" height="3.6" rx="1.6" fill="#33495a"/><ellipse cx="70" cy="4.6" rx="4.6" ry="1.9" fill="${c}"/>`;
+      const lampOff = lamp("#22323f"), lampOn = '<polygon points="66,5 74,5 97,72 38,72" fill="url(#twConeW)"/>' + lamp("#ffe9b0");
+      // A room: walls and floor, the ticket port on the left and the lift door on the right; o.cut squares one side (a room that
+      // joins another), o.floor colours the floor's edge (a team's), o.tint washes the walls in a colour.
+      function room(lit, W, h = H, o = {}) {
+        const fy = h - 8, l = o.cut === "l" ? 0 : 6, r = o.cut === "r" ? 0 : 6;
+        const arc = (n, dx, dy) => (n ? `a${n},${n} 0 0 1 ${dx * n},${dy * n}` : "");
+        const wall = `M${l},0H${W - r}${arc(r, 1, 1)}V${h - r}${arc(r, -1, 1)}H${l}${arc(l, -1, -1)}V${l}${arc(l, 1, -1)}z`;
+        const slab = `M0,${fy}H${W}V${h - r}${arc(r, -1, 1)}H${l}${arc(l, -1, -1)}z`;
+        return `<path d="${wall}" fill="url(#twWall${lit ? "L" : "D"})"/>${o.tint ? `<path d="${wall}" fill="${o.tint}" opacity="${o.tintA || .12}"/>` : ""}`
+          + `<path d="${slab}" fill="url(#twSlab)"/>`
+          + `<path d="M0,${fy}H${W}" stroke="${o.floor || (lit ? "rgba(117,216,185,.75)" : "rgba(156,198,214,.35)")}" stroke-width="${o.floor ? 2.6 : 1.2}"/>`
+          + (o.port === false ? "" : `<rect x="-6" y="${fy - 18}" width="8" height="8" rx="2" fill="#22394a" stroke="rgba(156,207,224,.55)" stroke-width="1"/>`)
+          + (o.door === false ? "" : `<rect x="${W - 3}" y="${fy - 28}" width="9" height="28" rx="2" fill="#0c1a26" stroke="rgba(255,233,176,.45)" stroke-width="1"/>`);
+      }
+      // A lead's stage, its flag (a star on it for the project lead) at x0 in the row; extra is drawn on the stage (the pod).
+      const stageAt = (x0) => ({ x: x0 + 52 * SK, y: FY - 4 });
+      const stage = (x0, team, chief, extra = "") => `<g transform="translate(${x0},${(FY - 76 * SK).toFixed(2)}) scale(${SK})">`
+        + '<path d="M6,76V72a2,2 0 0 1 2,-2H76a2,2 0 0 1 2,2V76z" fill="#3d5a6d"/><path d="M8,70.6H76" stroke="rgba(232,243,246,.55)" stroke-width="1"/>'
+        + `<path d="${[12, 22, 32, 42, 52, 62].map((x) => `M${x},76l3-4h4l-3,4z`).join("")}" fill="rgba(243,183,104,.7)"/>`
+        + `<path d="M19,70V32" stroke="#9fb4ba" stroke-width="1.6" stroke-linecap="round"/><g><path d="M19,33h${chief ? 21 : 16}l-4,5.5l4,5.5H19z" fill="${team}"/>`
+        + `${chief ? `<polygon points="${STAR}" transform="translate(28,38.5) scale(.5)" fill="#fff6dd"/>` : ""}</g>${extra}</g>`;
+      // A bench at x (its robot's place): the lamp on its cord from the ceiling, the anvil, the plan of its ticket, the star.
+      const bench = (x, on, star, plan, ghost, free) => `<g${ghost ? ' class="tw-ghost"' : free ? ' class="tw-freeb"' : ""} transform="translate(${x},${FY}) scale(${K}) translate(-30,-72)">`
+        + `<path d="M70,${(72 - FY / K).toFixed(1)}V1" stroke="#33495a" stroke-width="1.3"/>`
+        + `${on ? lampOn + '<ellipse cx="68" cy="73.5" rx="27" ry="3.4" fill="#ffe9b0" opacity=".17"/>' : lampOff}${plan ? SHEET(79, 20, 15, 13) : ""}${ANVIL}<g class="tw-bstar" data-at="${x}">${star || ""}</g></g>`;
+      // The star on a worker's anvil grows with the time its session has run (a mapping of time, never of progress).
+      function starOn(age, mode) {
+        if (age == null) return "";
+        const k = .5 + .72 * age, y = 57.4 - 6.47 * k;
+        return mode ? `<g transform="translate(71,${y}) scale(${k})"><polygon points="${STAR}" fill="${mode === "wait" ? "#e0b56a" : "#6f8794"}" opacity="${mode === "wait" ? 1 : .75}"/></g>`
+          : `<ellipse class="tw-forge" cx="71" cy="58.2" rx="${10 * k}" ry="2.4" fill="#ffb45e"/><g transform="translate(71,${y}) scale(${k})"><polygon class="tw-forge" points="${STAR}" fill="${age > .5 ? "#ffe9b0" : "#ffb86b"}"/></g>`;
+      }
+      // To the minute, so two draws within one minute draw the same star.
+      const ageOf = (r) => (r.start ? Math.max(.08, Math.min(1, Math.round((Date.now() - r.start) / 60000) / 120)) : .3);
+      const spot = (x) => `<polygon class="tw-breathe" points="${x - 6},0 ${x + 6},0 ${x + 24},${FY} ${x - 24},${FY}" fill="url(#twConeA)"/>`;
+      const redLight = (x) => `<polygon points="${x - 6},0 ${x + 6},0 ${x + 30},${FY} ${x - 30},${FY}" fill="url(#twConeR)" opacity=".75"/><rect x="${x - 5}" y="0" width="10" height="4" rx="1.5" fill="#e08a97" class="tw-alarm"/>`;
+      const rain = (x) => `<g transform="translate(${x},15) scale(.68)"><ellipse cx="-8" cy="2" rx="8.5" ry="5.5" fill="#62788a"/><ellipse cx="9" cy="2" rx="8.5" ry="5.5" fill="#62788a"/><ellipse cx="0" cy="-1" rx="12" ry="7" fill="#71889a"/>`
+        + '<path class="tw-drop" d="M-8,9v4.5"/><path class="tw-drop tw-dr2" d="M0,10v4.5"/><path class="tw-drop tw-dr3" d="M8,9v4.5"/><path class="tw-blink" d="M3,7l-4,7h4l-3,7" fill="none" stroke="#ffe9b0" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></g>';
+      // In the stage's own units (drawn inside stage()).
+      const pod = '<rect x="29" y="3" width="46" height="67" rx="16" fill="rgba(156,207,224,.08)" stroke="rgba(156,207,224,.75)" stroke-width="1.4"/><rect x="5" y="34" width="7" height="36" rx="2.5" fill="#0c1c2b" stroke="#9ccfe0" stroke-width="1.2"/><rect class="tw-charge" x="6.6" y="35.6" width="3.8" height="32.8" rx="1.4" fill="#9ccfe0"/>';
+      const plug = (x) => `<g transform="translate(${x},${FY}) scale(${K}) translate(0,-76)"><rect x="-36" y="44" width="7" height="11" rx="1.6" fill="#0c1c2b" stroke="#9ccfe0" stroke-width="1"/><path d="M-29,50c8,0 10,14 18,12" fill="none" stroke="#9ccfe0" stroke-width="1.3" stroke-linecap="round" opacity=".85"/></g>`;
+      const roomba = (x, fy) => `<g transform="translate(${x},${fy}) scale(.7) translate(0,-76.4)"><ellipse cx="0" cy="76.4" rx="9" ry="1.6" fill="rgba(0,0,0,.4)"/><path d="M-9,73.6a9,5.4 0 0 1 18,0v1.8h-18z" fill="#7d95a1"/><rect x="-9.6" y="73.4" width="19.2" height="2.6" rx="1.3" fill="#3f5462"/><circle class="tw-blink" cx="4" cy="70.6" r="1.4" fill="#75d8b9"/></g>`;
+
+      // ---- from the sky's model to the tower ----
+      const LEADY = (a) => a.role === "Lead";
+      function build(as, ps) {
+        const n = counts(as), t = team(), sf = sessionsFeed(), sun = sunSession(as);
+        const all = new Map((sf?.sessions || []).map((x) => [x.thread, x]));
+        const works = new Map(records(feeds.work).map((m) => [m.id, m]));
+        const stamp = (a) => Date.parse(a.s?.createdAt || a.o?.claimedAt || a.lane?.openedAt || "") || 0;
+        const byAge = (x, y) => stamp(x) - stamp(y) || (x.id < y.id ? -1 : 1);
+        const sModels = sf?.models || [], targets = models()?.targets || [];
+        const backAt = (a) => {
+          if (a.led?.waitingUntil) return a.led.waitingUntil;
+          if (a.s?.limit?.until && new Date(a.s.limit.until) > new Date()) return a.s.limit.until;
+          const m = a.s && sModels.find((x) => (x.model === a.s.model || x.modelId === a.s.model) && x.limitedUntil && new Date(x.limitedUntil) > new Date());
+          if (m) return m.limitedUntil;
+          const g = a.s && targets.find((x) => x.model === a.s.model && x.limit && new Date(x.limit.until) > new Date());
+          return g ? g.limit.until : null;
+        };
+        // What a waiting robot waits on: a question, else a key card, each with its time.
+        const question = (a) => (t?.questions || []).find((q) => q.thread === a.id) || (t?.cards || []).find((c) => c.thread === a.id);
+        const list = [], byKey = new Map();
+        function robot(a, bay) {
+          const x = a.s || {}, l = a.led;
+          const roleWords = a.sun ? "orchestrator" : a.projectLead ? "project lead" : LEADY(a) ? "lead" : a.role === "Worker" ? "worker"
+            : a.outside ? (a.lane ? "branch" : a.role) : a.personal ? "personal" : a.manual ? "started by you" : "session";
+          let words = word[a.state], time = "";
+          if (a.outside) {
+            words = a.lane?.ranOut.length ? "a claim ran out" : "working";
+            time = a.lane ? (a.lane.ranOut.length ? `at ${clock(a.lane.ranOut[0].at)}` : plural(a.lane.tickets.length, "ticket")) : a.o?.expiresAt ? `claim until ${clock(a.o.expiresAt)}` : "";
+          } else if (a.state === "run") time = turnTime(x) ? `working ${turnTime(x)}` : "";
+          else if (a.state === "stuck") time = x.updatedAt ? `quiet ${since(x.updatedAt)}` : "";
+          else if (a.state === "wait") { const q = question(a); time = q?.since ? since(q.since) : l?.asksOwnerSince ? since(l.asksOwnerSince) : ""; }
+          else if (a.state === "limit") { const b = backAt(a); time = b ? `back ${clock(b)}` : ""; }
+          const held = l && (l.held || l.waitingUntil || l.asksOwner) ? leadState(l) : null;
+          if (held && (l.waitingUntil || l.asksOwner) && (a.state === "limit" || a.state === "wait")) time = "";
+          const w = x.work?.[0];
+          const r = { key: a.id, a, name: a === sun ? "Sol" : nameOf(a), ant: kit.antenna(a.id), provider: x.provider || null,
+            state: a.state, role: roleWords, sky: a.projectLead ? "Project lead" : a.role, words, time, held, heldTone: l?.held ? "stuck" : l?.waitingUntil ? "limit" : "wait",
+            title: a.ticket, lead: LEADY(a), outline: !!a.outside, bad: !!a.lane?.ranOut.length, workId: a.work?.id || null, workState: w?.state || works.get(a.work?.id)?.work?.state || null,
+            graphId: w?.graphId || works.get(a.work?.id)?.graphId || a.o?.graphId || (a.lane?.tickets.length === 1 ? a.lane.tickets[0].graphId : null) || l?.ticket?.graphId || null,
+            link: typeof x.link === "string" ? x.link : null, model: x.observedModel || x.model || null, start: Date.parse(x.runStartedAt || "") || 0, age: x.createdAt || null,
+            bay: bay ? bay.id : null, team: bay?.team || null, underLead: bay?.kind === "lead", project: a.p };
+          list.push(r); byKey.set(r.key, r);
+          return r;
+        }
+        // Team colours: one per lead bay, kept from its lead's thread, the next free one when two would match.
+        const teamUsed = new Set();
+        const teamOf = (seed) => { let i = hash(seed) % TEAMS.length; for (let k = 0; k < TEAMS.length && teamUsed.has(TEAMS[i]); k++) i = (i + 1) % TEAMS.length; teamUsed.add(TEAMS[i]); return TEAMS[i]; };
+        const tally = (xs) => {
+          const c = {};
+          for (const r of xs) c[r.state] = (c[r.state] || 0) + 1;
+          return ["run", "wait", "stuck", "limit", "worker", "idle"].filter((s) => c[s]).map((s) => ({ s, n: c[s] }));
+        };
+        const floors = [];
+        for (const p of ps) {
+          if (p.kind === "sun") continue;
+          const mine = as.filter((a) => a.p === p.key);
+          const f = { key: p.key, name: p.kind ? p.label : p.name, kind: p.kind || "project", bays: [], tally: tally(mine), count: mine.length,
+            info: (t?.projects || []).find((x) => x.slug === p.key) || null, outsideWords: p.kind === "outside" ? outsideWords(as) : null };
+          floors.push(f);
+          if (p.kind === "outside") {
+            if (mine.length) { const bay = { id: "outside", kind: "outside", team: null, groups: [] }; bay.groups = mine.map((a) => [robot(a, bay)]); f.bays.push(bay); }
+            continue;
+          }
+          // A bay per lead: the project lead first, then each lead that answers to it, then the rest; a lead with no session
+          // seen keeps its stage and its held words.
+          const led = p.kind ? null : (t?.leadership || []).find((x) => x.project === p.key);
+          const L = [...(led?.leads || [])], pl = L.find((l) => l.projectLead);
+          const ordered = pl ? [pl, ...L.filter((l) => l !== pl && l.reportsTo === pl.id), ...L.filter((l) => l !== pl && l.reportsTo !== pl.id)] : L;
+          const leadRows = ordered.map((l) => ({ l, a: mine.find((a) => a.id === l.thread) || null }));
+          for (const a of mine.filter(LEADY)) if (!leadRows.some((x) => x.a === a)) leadRows.push({ l: a.led || null, a });
+          // A project whose every session is idle: the break room.
+          if (mine.length && mine.every((a) => a.state === "idle") && leadRows.every((x) => x.a)) { f.break = mine.sort(byAge).map((a) => robot(a, null)); continue; }
+          const usedBy = new Set(leadRows.filter((x) => x.a).map((x) => x.a.id));
+          const anchors = new Map(), bays = [];
+          for (const x of leadRows) {
+            const seed = x.l?.thread || x.a.id;
+            const bay = { id: "lead:" + seed, kind: "lead", team: teamOf(seed), chief: x.a ? !!x.a.projectLead : !!x.l?.projectLead, info: x.l, leadAgent: x.a, workers: [] };
+            bays.push(bay); anchors.set(seed, bay); if (x.a) anchors.set(x.a.id, bay);
+          }
+          // Its workers: the sessions whose parent chain reaches a lead, or whose ticket a lead holds; a session started by
+          // hand with the sessions it started; any other.
+          const hand = { id: "hand:" + p.key, kind: "hand", team: null, groups: [] }, other = { id: "other:" + p.key, kind: "other", team: null, groups: [] };
+          const manual = mine.filter((a) => a.manual && !usedBy.has(a.id)).sort(byAge);
+          const handOf = new Map();
+          for (const m of manual) { const g = { starter: m, helpers: [] }; handOf.set(m.id, g); anchors.set(m.id, g); }
+          const anchorOf = (a) => {
+            let th = a.s?.parent;
+            for (let i = 0; th && i < 24; i++) { if (anchors.has(th)) return anchors.get(th); th = all.get(th)?.parent; }
+            const tl = a.s?.dispatch?.ticket?.lead || works.get(a.work?.id)?.work?.dispatch?.lead;
+            return tl && anchors.has(tl) ? anchors.get(tl) : null;
+          };
+          const others = [];
+          for (const a of mine.filter((a) => !usedBy.has(a.id) && !(a.manual && handOf.has(a.id))).sort(byAge)) {
+            const to = anchorOf(a);
+            if (to?.kind === "lead") to.workers.push(a);
+            else if (to?.starter) to.helpers.push(a);
+            else others.push(a);
+          }
+          for (const bay of bays) {
+            if (bay.leadAgent) bay.lead = robot(bay.leadAgent, bay);
+            bay.workerRobots = bay.workers.map((a) => robot(a, bay));
+            f.bays.push(bay);
+          }
+          if (manual.length) { hand.groups = manual.map((m) => [robot(m, hand), ...handOf.get(m.id).helpers.map((a) => robot(a, hand))]); f.bays.push(hand); }
+          if (others.length) { other.groups = others.map((a) => [robot(a, other)]); f.bays.push(other); }
+        }
+        const k = t?.dispatch || null;
+        const ctrl = { sun: sun ? robot(sun, null) : null, words: t ? sunWords(sun) : "", k };
+        // The sky: open milestones (a feature whose pieces are counted), one with a piece worked now first, then the newest.
+        const worked = new Set(as.filter((a) => a.work && !a.outside && ["run", "worker"].includes(a.state)).map((a) => a.work.id));
+        const sky = records(feeds.milestones).filter((m) => (m.work?.dependencies?.total || 0) > 0).map((m) => {
+          const d = m.work.dependencies, total = Math.max(0, d.total - (d.cancelled || 0)), by = m.work.blockedBy || [];
+          return { id: m.id, name: firstLine(m).replace(/^\s*milestone\s*(?::|—|–|-)\s*/i, "") || "Milestone", total, done: Math.min(d.done || 0, total), pieces: by.map((b) => b.id),
+            now: by.some((b) => b.state === "active" || worked.has(b.id)), at: Date.parse(m.updatedAt || "") || 0 };
+        }).filter((m) => m.total > 0).sort((a, b) => (b.now - a.now) || (b.at - a.at));
+        return { n, stuck: as.filter((a) => !a.outside && a.state === "stuck").length, seen: !!sf, teamOk: !!t, list, byKey, floors, ctrl, sky,
+          done: t ? t.doneThisWeek ?? 0 : null, needs: n.needs, working: n.running, paused: k?.mode === "paused", msOk: feeds.milestones?.status === "ok" };
+      }
+
+      // ---- drawing the tower ----
+      // A robot's words under it; the rest is on its card and in its label for a screen reader.
+      const brief = (t) => String(t || "").replace(/(\d+) min$/, "$1m");
+      function status(r) {
+        if (r.outline) return `<em class="tw-${r.bad ? "stuck" : "idle"}">${esc(r.words)}</em>`;
+        if (r.held && r.lead) return `<em class="tw-${r.heldTone}"><time class="tw-t">${esc(r.held)}</time></em>`;
+        const w = { wait: "needs you", stuck: "stuck", worker: "on its worker", idle: "idle" }[r.state];
+        if (w) return `<em class="tw-${r.state}">${w}</em>`;
+        return `<em class="tw-${r.state}"><time class="tw-t">${esc(r.state === "run" ? brief(r.time) || "working" : r.time || "usage limit")}</time></em>`;
+      }
+      function lab(r, col) {
+        if (!r) return "";
+        return `<div class="tw-lab" style="grid-column:${col}"><span class="tw-nm"><b>${esc(r.name)}</b>${status(r)}</span><span class="tw-ti">${esc(r.title)}</span></div>`;
+      }
+      const label = (r) => `${r.name}, ${r.role}: ${r.title}, ${r.words}${r.time ? ", " + r.time : ""}`;
+      const who = (r) => ({ key: r.key, ds: r.state, role: r.sky, label: label(r), state: r.state, provider: r.provider, team: r.team, ant: r.ant });
+      const FREE = { free: true };
+      const labels = (cols, cells) => `<div class="tw-labels" style="grid-template-columns:${cols}">${cells.join("")}</div>`;
+      // The benches of one row: cells are robots, FREE (an empty bench, dim) or null (no bench), from x0 at a pitch.
+      function benchRow(cells, x0, pitch, col0) {
+        let backs = "", fronts = "";
+        const labs = [];
+        cells.forEach((r, i) => {
+          const x = x0 + i * pitch + pitch / 2 - 8;
+          if (!r) return;
+          if (r === FREE) { backs += bench(x, false, "", false, false, true); return; }
+          const s = r.state;
+          if (!r.outline && s === "wait") backs += spot(x);
+          if (!r.outline && s === "stuck") backs += redLight(x) + rain(x);
+          if (!r.outline && s === "limit") backs += plug(x);
+          backs += bench(x, !r.outline && ["run", "worker", "wait"].includes(s), "", !!r.workId && !r.outline, r.outline);
+          const pose = r.outline ? (r.bad ? "down" : "hammer") : s === "run" ? "hammer" : s === "wait" ? "wave" : "down";
+          const fallen = !r.outline && s === "stuck";
+          fronts += mk({ ...who(r), state: r.outline ? (r.bad ? "stuck" : "idle") : s, lead: r.lead, outline: r.outline, x: fallen ? x + FALL : x, y: FY, pose, fallen,
+            cls: [fallen ? "tw-spin" : "", r.outline ? "tw-outline" + (r.bad ? " tw-bad" : "") : ""].filter(Boolean).join(" "), battery: !r.outline && s === "limit" });
+          labs.push(lab(r, col0 + i));
+        });
+        return { backs, fronts, labs, lit: cells.some((r) => r && r !== FREE && r.state !== "idle" && !r.outline) };
+      }
+      // The lead's place: its stage with its robot, or the stage and words of a lead with no session seen.
+      function leadPlace(bay, x0) {
+        const a = bay.lead, l = bay.info, at = stageAt(x0);
+        let backs = "", fronts = "", lab0 = "", lit = false;
+        if (a) {
+          const s = a.state, fallen = s === "stuck";
+          if (s === "wait") backs += spot(at.x);
+          if (s === "stuck") backs += redLight(at.x) + rain(at.x);
+          backs += stage(x0, bay.team, bay.chief, s === "limit" ? pod : "");
+          const pose = s === "run" || s === "worker" ? "clip" : s === "wait" ? "wave" : "down";
+          fronts += mk({ ...who(a), lead: true, k: LK,
+            x: fallen ? at.x + FALL : at.x, y: fallen ? FY : at.y, pose, fallen, cls: fallen ? "tw-spin" : "" });
+          lab0 = lab(a, 1);
+          lit = s !== "idle";
+        } else if (l) {
+          const e = { key: "lead-empty:" + l.thread, title: l.ticket?.title || l.title || "A lead", role: l.projectLead ? "project lead" : "lead",
+            state: l.held ? "stuck" : l.asksOwner ? "wait" : "idle", words: leadState(l), graphId: l.ticket?.graphId || null,
+            label: `${l.projectLead ? "Project lead" : "Lead"} with no session: ${l.ticket?.title || l.title || ""}` };
+          T.empties[e.key] = e;
+          if (e.state === "stuck") backs += redLight(at.x);
+          if (e.state === "wait") backs += spot(at.x);
+          backs += stage(x0, bay.team, bay.chief);
+          fronts += `<rect x="${(at.x - 28).toFixed(1)}" y="6" width="56" height="58" fill="transparent" data-key="${esc(e.key)}" class="tw-bot tw-empty" tabindex="0" role="button" aria-label="${esc(e.label)}"/>`
+            + `<text x="${(at.x - 6).toFixed(1)}" y="26" text-anchor="middle" font-size="11" fill="rgba(232,243,246,.55)">${T.seen ? "no session" : "not seen"}</text>`;
+          lab0 = `<div class="tw-lab" style="grid-column:1"><span class="tw-nm"><em class="tw-${e.state}"><time class="tw-t">${esc(e.words)}</time></em></span><span class="tw-ti">${esc(e.title)}</span></div>`;
+          lit = e.state !== "idle";
+        }
+        return { backs, fronts, lab0, lit, at };
+      }
+      // The rows a lead's team takes: the lead and as many workers as a row holds (one empty bench after them when there is
+      // room and the sessions are known), then the rest a row at a time.
+      function teamRows(bay, cols) {
+        const ws = bay.workerRobots, rows = [ws.slice(0, cols)];
+        for (let i = cols; i < ws.length; i += cols) rows.push(ws.slice(i, i + cols));
+        if (rows[0].length < cols && T.seen) rows[0].push(FREE);
+        return rows.map((r) => [...r, ...Array(cols - r.length).fill(null)]);
+      }
+      const teamName = (bay) => `${bay.lead ? bay.lead.name : "The lead"}'s team`;
+      function bayHtml(bay) {
+        const G = T.G, cols = `${G.st}fr repeat(${G.cols}, ${G.pitch}fr)`;
+        if (bay.kind !== "lead") {
+          // Groups (a hand-started session and the sessions it started) stay together on a row when they fit.
+          const rows = [];
+          let row = [];
+          for (const g of bay.groups) {
+            if (row.length && g.length <= G.cols && row.length + g.length > G.cols) { rows.push(row); row = []; }
+            for (const r of g) { row.push(r); if (row.length === G.cols) { rows.push(row); row = []; } }
+          }
+          if (row.length) rows.push(row);
+          let html = "";
+          for (const rr of rows) {
+            const b = benchRow([...rr, ...Array(G.cols - rr.length).fill(null)], G.st, G.pitch, 2);
+            html += `<svg class="tw-room" viewBox="0 0 ${G.W} ${H}">${room(b.lit, G.W)}${b.backs}${b.fronts}</svg>${labels(cols, b.labs)}`;
+          }
+          return `<div class="tw-bay">${html}</div>`;
+        }
+        // The lead's office, as tall as all its team's rows, with its banner; the rows open onto it.
+        const team = bay.team, rows = teamRows(bay, G.cols), crew = bay.workerRobots.length, W2 = G.W - G.st, lp = leadPlace(bay, (G.st - 56) / 2 + 2);
+        const office = `<svg class="tw-room" viewBox="0 0 ${G.st} ${H}">${room(lp.lit, G.st, H, { cut: "r", door: false, tint: team, tintA: .16, floor: team })}${lp.backs}${lp.fronts}</svg>`
+          + labels("1fr", [lp.lab0])
+          + (rows.length > 1 ? `<div class="tw-banner" aria-hidden="true"><span>${bay.chief ? `<svg width="12" height="12" viewBox="-8 -8 16 16"><polygon points="${STAR}" fill="#fff6dd"/></svg>` : ""}<b>${crew}</b><small>crew</small></span></div>` : "");
+        let right = "";
+        for (const cells of rows) {
+          const b = benchRow(cells, 0, G.pitch, 1);
+          right += `<svg class="tw-room" viewBox="0 0 ${W2} ${H}">${room(b.lit || lp.lit, W2, H, { cut: "l", port: false, floor: team, tint: team, tintA: .06 })}${b.backs}${b.fronts}</svg>`
+            + labels(`repeat(${G.cols}, 1fr)`, b.labs);
+        }
+        return `<div class="tw-bay tw-crew" role="group" aria-label="${esc(`${teamName(bay)}: ${plural(crew, "worker")}`)}" style="--tm:${team};--tm1:${team}2e;--tm2:${team}12;grid-template-columns:${G.st}fr ${W2}fr">`
+          + `<div class="tw-office">${office}</div><div class="tw-crewrows">${right}</div></div>`;
+      }
+      function breakHtml(rs) {
+        const W = T.G.W, h = 62, shown = rs.slice(0, 4), xs = [[.5], [.32, .68], [.22, .5, .78], [.16, .38, .62, .84]][shown.length - 1].map((f) => f * W);
+        let html = room(false, W, h);
+        shown.forEach((r, i) => {
+          html += mk({ ...who(r), state: "idle", x: xs[i], y: h - 8, k: .5, pose: "wave", cls: "tw-catch",
+            left: i % 2 === 1 || (shown.length === 3 && i === 2) });
+        });
+        for (let i = 0; i + 1 < shown.length; i += 2) {
+          const a = xs[i] + 11, d = xs[i + 1] - 11 - a;
+          html += `<g transform="translate(${a},18)"><g class="tw-ballx" style="--d:${d}px"><circle class="tw-bally" r="3.4" fill="#ffe9b0"/></g></g>`;
+        }
+        if (rs.length > 4) html += `<text x="${W - 12}" y="24" text-anchor="end" font-size="12" font-weight="700" fill="#cfe0e6">+${rs.length - 4}</text>`;
+        const names = rs.map((r) => r.name);
+        const words = names.length > 4 ? `${names.slice(0, 4).join(", ")} and ${names.length - 4} more` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+        return `<svg class="tw-room" viewBox="0 0 ${W} ${h}">${html}</svg>${labels("1fr", [`<div class="tw-lab"><span class="tw-nm"><b>${esc(words)}</b><em class="tw-idle">on a break</em></span></div>`])}`;
+      }
+      function signWords(f) {
+        if (f.kind === "outside") return `<em class="tw-idle">read-only</em> · ${esc(f.outsideWords)}`;
+        if (f.break) return `<em class="tw-idle">${f.break.length} on a break</em>`;
+        if (!f.count) {
+          if (!T.seen) return '<em class="tw-idle">sessions not known</em>';
+          if (f.bays.length) return '<em class="tw-idle">no session</em>';
+          const ready = f.info?.pipeline?.ready?.count;
+          return f.kind === "personal" ? "none running" : ready ? `nobody in · ${ready} Ready` : "nobody in";
+        }
+        const w = { run: "working", wait: "need you", stuck: "stuck", limit: "out of usage", worker: "watching", idle: "idle" };
+        return f.tally.map(({ s, n }) => `<em class="tw-${s}">${n} ${s === "wait" && n === 1 ? "needs you" : w[s]}</em>`).join(" · ");
+      }
+      // A floor: its sign (which chooses its level below), then its bays. A floor with nobody on it folds to its sign; a quiet
+      // room stays only while its sessions cannot be read.
+      function floorHtml(f) {
+        const lit = f.count && f.tally.some((x) => x.s !== "idle") && f.kind !== "outside";
+        const body = f.break ? breakHtml(f.break) : f.bays.length ? f.bays.map(bayHtml).join("") : T.seen || f.kind === "outside" ? ""
+          : `<svg class="tw-room" viewBox="0 0 ${T.G.W} 54">${room(false, T.G.W, 54)}${roomba(T.G.W * .4, 46)}</svg>${labels("1fr", ['<div class="tw-lab"><span class="tw-ti">Its sessions cannot be read right now.</span></div>'])}`;
+        return `<div class="tw-proj${lit ? " tw-lit" : ""}${body ? "" : " tw-folded"}"><button type="button" class="tw-sign" data-sign="${esc(f.key)}">`
+          + `<span class="tw-neon">${f.kind === "personal" ? LOCK : ""}${esc(f.name)}</span><span class="tw-sc">${signWords(f)}</span></button>${body}</div>`;
+      }
+      function ctrlHtml(next) {
+        const G = T.G, W = G.W, c = next.ctrl, sun = c.sun, st = sun ? sun.state : "idle", k = c.k;
+        const board = next.floors.filter((f) => f.kind === "project" && f.count).slice(0, 4);
+        const bx = G.st + 14, bw = Math.min(W - bx - 22, G.wide ? 280 : 196), per = Math.max(3, Math.floor((bw - 44) / 10)), sx = G.st / 2 + 6;
+        let g = room(!!sun && st !== "idle", W) + `<rect x="${bx}" y="9" width="${bw}" height="44" rx="5" fill="#071320" stroke="rgba(156,207,224,.45)" stroke-width="1"/>`;
+        g += board.map((f, i) => `<rect x="${bx + 6}" y="${14 + i * 9.4}" width="${bw - 40}" height="5.4" rx="2.7" fill="rgba(156,198,214,.12)"/>` + next.list.filter((r) => r.project === f.key).slice(0, per).map((r, j) =>
+          `<circle${r.state === "wait" || r.state === "stuck" ? ' class="tw-blink"' : ""} cx="${bx + 11 + j * 10}" cy="${16.7 + i * 9.4}" r="2.1" fill="${C[r.state] || C.idle}"/>`).join("")).join("");
+        if (k) g += `<polygon points="${STAR}" transform="translate(${bx + bw - 17},24) scale(.7)" fill="#ffe9b0"/><text x="${bx + bw - 17}" y="44" text-anchor="middle" font-size="11" font-weight="700" fill="#ffe9b0">${k.leads ?? 0}</text>`;
+        if (sun) {
+          if (st === "wait") g += spot(sx);
+          if (st === "stuck") g += redLight(sx);
+          g += `<g class="tw-bot" data-key="${esc(sun.key)}" data-role="Orchestrator" tabindex="0" role="button" aria-label="${esc(label(sun))}" data-state="${st}" data-pose="down" data-x="${sx}" data-y="${FY}" style="transform:translate(${sx}px,${FY}px)">`
+            + `<ellipse class="tw-ring" cx="0" cy="-3" rx="18" ry="3.4"/><rect x="-28" y="-60" width="56" height="62" fill="transparent"/><g class="tw-flip"><g class="tw-bob">${kit.sol({ state: st })}</g></g>`
+            + (st === "wait" ? `<g transform="translate(0,-50) scale(.75)"><circle r="9" fill="${C.wait}"/><text y="4.6" text-anchor="middle" font-size="13" font-weight="800" fill="#1b1408">?</text><circle class="tw-ping" r="9" fill="none" stroke="${C.wait}" stroke-width="2.4"/></g>` : "")
+            + '<g class="tw-bub" transform="translate(18,-44) scale(.8)"><rect x="-11" y="-17" width="22" height="17" rx="6" fill="#f4fbff"/><path d="M-6,-3l-4,6l8,-4z" fill="#f4fbff"/><text y="-4.2" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1f9f7e"></text></g></g>';
+        } else g += `<ellipse cx="${sx}" cy="${FY - 8}" rx="18" ry="4" fill="none" stroke="rgba(156,207,224,.45)" stroke-width="1.3" stroke-dasharray="3 3"/>`;
+        const dispatch = !k ? "" : k.mode === "paused" ? "dispatch paused" : k.mode === "off" ? "dispatch off" : "dispatch on";
+        const facts = k ? [plural(k.leads ?? 0, "lead") + " open", `${k.waiting ?? 0} approval${k.waiting === 1 ? " waits" : "s wait"}`] : [];
+        const head = sun ? `<span class="tw-nm"><b>Sol</b><em class="tw-${st}">${esc(c.words)}</em></span><span class="tw-ti">${esc(facts.join(" · "))}</span>`
+          : `<span class="tw-nm"><em class="tw-idle">${esc(c.words || "not known: the team feed cannot be read")}</em></span>`;
+        return `<div class="tw-proj${sun && st !== "idle" ? " tw-lit" : ""}"><button type="button" class="tw-sign" data-sign="${SUN}"><span class="tw-neon">Orchestrator</span>`
+          + `<span class="tw-sc">${sun ? `<em class="tw-${st}">${esc(c.words)}</em>` : ""}${dispatch ? (sun ? " · " : "") + (k.mode === "paused" ? `<em class="tw-wait">${dispatch}</em>` : dispatch) : ""}</span></button>`
+          + `<svg class="tw-room" viewBox="0 0 ${W} ${H}" id="twCtrl">${g}</svg>${labels(`${G.st}fr ${W - G.st}fr`, [`<div class="tw-lab" style="grid-column:1 / 3">${head}</div>`])}</div>`;
+      }
+      // Its sky: the constellations, then the roof with its cannon, chimney and beacon, drawn at a fixed scale (T.skyW units across
+      // the scene, the roof T.roofW across the tower), so a wide tower gets a long roof, not a tall sky.
+      function drawSky(next) {
+        const Wv = T.skyW, R = T.roofW, x0 = (Wv - R) / 2, n = Wv >= 460 ? 3 : 2;
+        T.skyN = n; T.geo = {};
+        // Its words stay about 12.5px on any width.
+        const u = (skyEl.getBoundingClientRect().width || Wv) / Wv, fs = 12.5 / u, cw = fs * .55, wide = n === 3;
+        const shown = next.sky.slice(0, n), needs = next.needs > 0;
+        const text = (at, words) => `<text ${at} class="tw-skyt" style="font-size:${fs.toFixed(2)}px">${words}</text>`, gold = (w) => `<tspan class="tw-gold">${w}</tspan>`;
+        let h = `<ellipse cx="${Wv * .2}" cy="16" rx="36" ry="7" fill="#9fb4ba" opacity=".1"/><ellipse cx="${Wv * .63}" cy="66" rx="46" ry="8" fill="#9fb4ba" opacity=".09"/>`
+          + `<circle cx="${Wv - 18}" cy="18" r="8" fill="#f4eed8" style="filter:drop-shadow(0 0 7px rgba(244,238,216,.65))"/><circle cx="${Wv - 21}" cy="15" r="1.8" fill="#dcd4b8"/><circle cx="${Wv - 15}" cy="21" r="1.3" fill="#dcd4b8"/>`;
+        if (needs) h += `<g class="tw-beam" style="transform-origin:${x0 + 40}px 84px"><polygon points="${x0 + 40},84 ${x0 + 200},58 ${x0 + 200},112" fill="url(#twBeam)"/></g>`;
+        const band0 = 8, band1 = Wv - 34, bw = (band1 - band0) / Math.max(1, shown.length), regW = shown.length === 1 ? Math.min(bw, 340) : bw;
+        shown.forEach((m, i) => {
+          const rx0 = shown.length === 1 ? band0 + (bw - regW) / 2 : band0 + bw * i, w = Math.min(regW, 300), cx = rx0 + regW / 2, lx = cx - w / 2;
+          const pend = Math.min(m.done, T.pending[m.id] || 0), lit = m.done - pend;
+          const k0 = m.total > 9 ? .62 : m.total > 6 ? .78 : .9;
+          const pts = Array.from({ length: m.total }, (_, j) => {
+            const jit = (hash(m.id + ":" + j) % 17) - 8;
+            return { x: lx + w * (j + .5) / m.total, y: (wide ? (j % 2 ? 40 : 24) : (j % 2 ? 44 : 27)) + jit * (wide ? .55 : .7), k: k0 + ((hash(m.id + "k" + j) % 10) / 40) };
+          });
+          T.geo[m.id] = pts;
+          for (let j = 0; j + 1 < pts.length; j++) h += `<path class="tw-cl${j + 1 < lit ? "" : " tw-todo"}" d="M${pts[j].x.toFixed(1)},${pts[j].y.toFixed(1)}L${pts[j + 1].x.toFixed(1)},${pts[j + 1].y.toFixed(1)}"/>`;
+          pts.forEach((p, j) => {
+            const at = `transform="translate(${p.x.toFixed(1)},${p.y.toFixed(1)}) scale(${p.k.toFixed(2)})"`;
+            if (j < lit) h += `<polygon class="tw-dstar${j % 2 ? " tw-tw" : ""}" style="animation-delay:-${(j * .55).toFixed(2)}s" points="${STAR}" ${at}/>`;
+            else h += `<polygon class="tw-hole" points="${STAR}" ${at}/>` + (j < m.done ? `<polygon class="tw-dstar tw-slot" points="${STAR}" ${at}/>` : "");
+          });
+          const tail = lit >= m.total ? "done ✓" : `${lit} of ${m.total}`;
+          const name = (n) => `<tspan class="tw-n">${esc(short(m.name, Math.max(8, n)))}</tspan>`, at = (y) => `x="${cx.toFixed(1)}" y="${y}" text-anchor="middle"`;
+          if (wide) h += text(at(62), `${name(Math.floor((regW - 8) / cw) - tail.length - 3)} · ${gold(tail)}`);
+          else h += text(at(68), name(Math.floor((regW - 6) / cw))) + text(at((68 + fs * 1.08).toFixed(1)), gold(tail));
+        });
+        if (next.done !== null) h += text(`x="8" y="${(fs * .9).toFixed(1)}"`, `${gold("★ " + next.done)} ${next.done === 1 ? "star" : "stars"} this week`);
+        h += `<rect x="${x0 + 115}" y="92" width="11" height="15" rx="2" fill="#2c4250" stroke="rgba(232,243,246,.3)" stroke-width="1"/>`
+          + `<path d="M${x0 + 40},106V89" stroke="#6c8593" stroke-width="2.4"/>`
+          + (needs ? `<circle class="tw-blink" cx="${x0 + 40}" cy="86" r="3.8" fill="#e0b56a" style="filter:drop-shadow(0 0 7px #e0b56a)"/>`
+            : `<circle class="tw-breathe" cx="${x0 + 40}" cy="86" r="3.4" fill="#75d8b9" opacity=".8" style="filter:drop-shadow(0 0 5px rgba(117,216,185,.7))"/>`)
+          + `<path d="${Array.from({ length: Math.floor(R / 20) }, (_, i) => `M${x0 + i * 20 + 5},106v-4h9v4z`).join("")}" fill="#2a4353"/>`
+          + `<rect x="${x0}" y="105.5" width="${R}" height="12.5" fill="#2d4a5c"/><path d="M${x0},106H${x0 + R}" stroke="rgba(232,243,246,.45)" stroke-width="1.1"/><path d="M${x0},112H${x0 + R}" stroke="rgba(0,0,0,.25)" stroke-width="1"/>`
+          + `<g id="twCannon" transform="translate(${T.cx ?? x0 + R - 6},0)"><g class="tw-barrel"><rect x="-4.6" y="66" width="9.2" height="25" rx="3" fill="url(#twSteel)" stroke="rgba(232,243,246,.45)" stroke-width="1" transform="rotate(-38 0 90)"/></g>`
+          + '<path d="M-9,104v-7.5a9,7.5 0 0 1 18,0v7.5z" fill="#3f5462" stroke="rgba(232,243,246,.4)" stroke-width="1"/><circle cx="0" cy="93" r="2.8" fill="#ffe9b0"/></g>'
+          + (next.working > 0 ? `<g fill="#9fb4ba">${["", " tw-pf2", " tw-pf3"].map((c) => `<circle class="tw-puff${c}" cx="${x0 + 120.5}" cy="88" r="3.4"/>`).join("")}</g>` : "");
+        const said = shown.map((m) => `${m.name} ${m.done >= m.total ? "done" : `${m.done} of ${m.total}`}`);
+        const words = [next.sky.length ? `${plural(next.sky.length, "milestone")}: ${said.join(", ")}${next.sky.length > n ? `, and ${next.sky.length - n} more` : ""}`
+          : next.msOk ? "No milestones open" : "The milestones cannot be read right now", next.done !== null ? `${plural(next.done, "star")} this week` : ""].filter(Boolean).join("; ");
+        if (skyEl.getAttribute("aria-label") !== words) skyEl.setAttribute("aria-label", words);
+        // Drawn again only when it differs: the same markup again would restart its drift and its beacon.
+        const box = `0 0 ${Wv.toFixed(2)} 118`;
+        if (h === T.skyHtml && skyEl.getAttribute("viewBox") === box) return;
+        T.skyHtml = h;
+        skyEl.setAttribute("viewBox", box);
+        skyEl.innerHTML = h;
+      }
+      // Behind the "?".
+      function drawKey() {
+        const tm = TEAMS[0];
+        const group = [`<svg viewBox="0 0 30 30" aria-hidden="true"><path d="M8,3H22" stroke="#9fb4ba" stroke-width="1.6"/><path d="M10,4H20V27L15,23L10,27z" fill="${tm}"/><text x="15" y="16" text-anchor="middle" font-size="8" font-weight="800" fill="#121820">5</text></svg>`, "an office and its banner: a lead and its crew"];
+        byId("twKey").innerHTML = `<p>Tap a robot for its card. Drag one to pick it up: let go and it heads home.</p>` + [
+          [{ state: "run", pose: "hammer", team: TEAMS[0] }, "hammering: working"],
+          [{ state: "run", pose: "clip", lead: true, team: TEAMS[0] }, "clipboard: a lead at work"],
+          [{ state: "worker", pose: "clip", lead: true, team: TEAMS[1] }, "clipboard, still: waiting on its worker"],
+          [{ state: "wait", pose: "wave", team: TEAMS[1] }, "waving with ?: needs you"],
+          [{ state: "stuck", pose: "down", fallen: true, cls: "tw-spin" }, "on its back: stuck"],
+          [{ state: "limit", pose: "down", battery: true }, "plugged in: usage limit"],
+          [{ state: "idle", pose: "down", team: TEAMS[2] }, "eyes grey, lamp off: idle"],
+          [{ state: "run", pose: "down" }, "no scarf: started by you"],
+          [{ state: "idle", pose: "down", outline: true, cls: "tw-outline" }, "outline: outside T3, read-only"],
+        ].map(([o, w]) => `<div><svg viewBox="${o.fallen ? "-34 -38 64 48" : "-26 -66 54 70"}" aria-hidden="true">${mk({ ...o, provider: "claudeAgent", x: o.fallen ? 22 : 0, y: 0, k: .82 })}</svg>${esc(w)}</div>`).join("")
+          + `<div class="tw-kteam">${group[0]}${esc(group[1])}</div>`;
+      }
+      function notes(next) {
+        const out = [], why = (k) => { const r = String(feeds[k]?.reason || "").trim().replace(/[.\s]+$/, ""); return r ? `: ${r}` : ""; };
+        for (const [k, w] of [["sessions", "The agent sessions"], ["team", "The team's leads, questions and checks"], ["work", "The tickets"]])
+          if (feeds[k]?.status !== "ok") out.push(`<p>${esc(`${w} cannot be read right now${why(k)}.`)}</p>`);
+        if (!next.msOk) out.push(`<p class="tw-quiet">${esc(`The milestones cannot be read right now${why("milestones")}, so the sky has no constellations.`)}</p>`);
+        return out.join("");
+      }
+
+      // ---- the elements, and one whole picture ----
+      const root = byId("twRoot"), shootEl = byId("twShoot"), scene = byId("twScene"), inner = byId("twIn"), front = byId("twFront"), skyEl = byId("twSky"), wrap = byId("twWrap"),
+        towerEl = byId("twTower"), floorsEl = byId("twFloors"), ghostsEl = byId("twGhosts"), tubeL = byId("twTubeL"), tubeR = byId("twTubeR"), card = byId("twCard");
+      // A canvas may give no context in a frame: the tower then draws without its sparks and moving stars, and all else works.
+      // Asked for when the tower is first shown, so a visit that never opens the tab gives none.
+      const context = (c) => { try { return c.getContext ? c.getContext("2d") : null; } catch { return null; } };
+      let fx;
+      let B = {};   // the robots drawn now, by key
+      const drawnAs = (kind, key) => [...floorsEl.querySelectorAll(`[data-${kind}]`)].find((x) => x.dataset[kind] === key) || null;
+      const robotAt = (key) => drawnAs("key", key), signAt = (key) => drawnAs("sign", key);
+      // Markup set only when it differs from what this put there last.
+      const had = new Map();
+      const put = (el, html) => { if (had.get(el) !== html) { had.set(el, html); el.innerHTML = html; } };
+      // The clock's words (a time, a duration, a lead's held words) and each robot's label: a redraw over the same floors
+      // changes only these.
+      const TIMES = /<time class="tw-t">([^<]*)<\/time>/g, LABELS = / aria-label="([^"]*)"/g;
+      const unesc = (s) => s.replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[e]);
+      function render(next, first) {
+        const n = next.n, focus = focused(), was = B;
+        put(byId("twCounts"), `<span><b class="tw-run">${n.running}</b> working</span><span><b class="tw-wait">${n.needs}</b> need you</span><span><b class="tw-stuck">${next.stuck}</b> stuck</span>`
+          + (n.limit ? `<span><b class="tw-limit">${n.limit}</b> out of usage</span>` : "") + (next.paused ? '<span class="tw-wait">dispatch paused</span>' : ""));
+        byId("twAsOf").textContent = asOf ? `as of ${clock(asOf)}` : "";
+        put(byId("twNotes"), notes(next));
+        // The row width is read once, then again only when the scene is sized (size()), so a refresh forces no layout of its own.
+        T.empties = {}; T.seen = next.seen; T.G ||= geom();
+        const html = ctrlHtml(next) + next.floors.map(floorHtml).join("");
+        const key = html.replace(TIMES, '<time class="tw-t"></time>').replace(LABELS, ' aria-label=""');
+        const same = key === T.drawn, times = same ? floorsEl.querySelectorAll("time.tw-t") : null, labels = same ? floorsEl.querySelectorAll("[aria-label]") : null;
+        const words = same ? [...html.matchAll(TIMES)].map((m) => unesc(m[1])) : null, says = same ? [...html.matchAll(LABELS)].map((m) => unesc(m[1])) : null;
+        if (same && words.length === times.length && says.length === labels.length) {
+          // The same floors: every robot keeps its place and its motion; only the clock's words and the labels change.
+          words.forEach((w, i) => { if (times[i].textContent !== w) times[i].textContent = w; });
+          says.forEach((w, i) => { if (labels[i].getAttribute("aria-label") !== w) labels[i].setAttribute("aria-label", w); });
+          for (const b of Object.values(B)) b.r = next.byKey.get(b.el.dataset.key) || b.r;
+          if (first) size(true);
+        } else {
+          T.drawn = key;
+          floorsEl.innerHTML = html;
+          bind(next);
+          ghostsEl.innerHTML = "";
+          size(true);
+        }
+        stars();
+        drawSky(next);
+        if (B !== was) { regrab(); lean(true); }
+        mark();
+        if (T.open) { const el = robotAt(T.open.key); if (el) show(T.open.key, el, false); else shut(); }
+        refocus(focus);
+      }
+      // The robots and signs just drawn: what a tap or a key does on each, and what the frame loop and the moves need of them.
+      function bind(next) {
+        B = {};
+        for (const el of floorsEl.querySelectorAll("[data-key]")) {
+          // The click a browser sends as a robot is let go is no tap.
+          el.addEventListener("click", () => { if (Date.now() - GRAB.end > 300) show(el.dataset.key, el, true); });
+          el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); show(el.dataset.key, el, false, true); } });
+          if (el.classList.contains("tw-empty")) continue;
+          const r = next.byKey.get(el.dataset.key);
+          B[el.dataset.key] = { el, r, flip: el.querySelector(".tw-flip"), bub: el.querySelector(".tw-bub"), swing: el.querySelector(".tw-swing"), svg: el.closest("svg"),
+            x: +el.dataset.x, y: +el.dataset.y, home: +el.dataset.x, oy: 0, k: 1, last: 0, bay: r?.bay || null, star: "", face0: el.querySelector(".tw-flip")?.style.transform || "" };
+        }
+        // A floor's sign chooses its level below and brings that view into sight.
+        for (const el of floorsEl.querySelectorAll("[data-sign]")) el.addEventListener("click", () => { shut(); choose(1, el.dataset.sign); });
+        for (const b of Object.values(B)) b.benchStar = b.r && !b.r.outline ? [...b.svg.querySelectorAll(".tw-bstar")].find((g) => Math.abs(+g.dataset.at - (b.home - (b.r.state === "stuck" ? FALL : 0))) < .5) || null : null;
+      }
+      // The star on each worker's anvil, for the time its session has run, set only when it changes.
+      function stars() {
+        for (const b of Object.values(B)) {
+          if (!b.benchStar || !b.r) continue;
+          const r = b.r, s = r.state, h = r.workId && !r.outline && s !== "idle" ? starOn(ageOf(r), s === "run" ? null : s === "wait" ? "wait" : "off") : "";
+          if (b.star !== h) { b.star = h; b.benchStar.innerHTML = h; }
+        }
+      }
+      // The level chosen below the tower: its floor's sign outlined, or its robot ringed (aria-current shows the ring).
+      function mark() {
+        for (const el of floorsEl.querySelectorAll("[aria-current]")) el.removeAttribute("aria-current");
+        for (const el of floorsEl.querySelectorAll(".tw-sel")) el.classList.remove("tw-sel");
+        const v = S.view, el = v.level === 2 ? robotAt(v.a) : v.level === 1 ? signAt(v.p) : null;
+        if (!el) return;
+        el.setAttribute("aria-current", "true");
+        if (v.level === 1) el.parentElement.classList.add("tw-sel");
+      }
+      // What had the focus in the tower (a robot, a sign or a card's action), given back once the tower is drawn again.
+      function focused() {
+        const a = document.activeElement;
+        if (!a || !scene.contains(a)) return null;
+        return card.contains(a) ? (a.dataset?.act ? { act: a.dataset.act } : null) : a.dataset?.key ? { key: a.dataset.key } : a.dataset?.sign ? { sign: a.dataset.sign } : null;
+      }
+      function refocus(f) {
+        const el = !f ? null : f.act ? (T.open ? card.querySelector(`[data-act="${f.act}"]`) : null) : f.key ? robotAt(f.key) : signAt(f.sign);
+        if (el && el !== document.activeElement) el.focus({ preventScroll: true });
+      }
+
+      // ---- far stars in the scene's background; one canvas in front for sparks, tickets in the tube and flying stars ----
+      // The window's size; the canvas's size and place (over the part of the scene in the window, at most 2 pixels a CSS pixel,
+      // and of no size at all while nothing flies).
+      let VH = 0, CW = 0, CH = 0, OX = 0, OY = 0, dpr = 1, SW = 340, parts = [], rings = [], prev = 0, rects = null;
+      const movers = [];
+      const loop = { on: false, id: 0, wait: 0, at: 0 };
+      // Sparks from each hammer need a frame loop all the time: only with a fine pointer (a computer), never on a phone.
+      const SPARKS = typeof matchMedia === "function" && matchMedia("(pointer: fine)").matches;
+      let fDirty = false;   // something is painted on the front canvas
+      const rectOf = (el) => { if (!rects) return el.getBoundingClientRect(); let r = rects.get(el); if (!r) { r = el.getBoundingClientRect(); rects.set(el, r); } return r; };
+      const viewOf = (svg) => { const v = String(svg.getAttribute("viewBox") || "0 0 1 1").split(/[\s,]+/).map(Number); return { width: v[2] || 1, height: v[3] || 1 }; };
+      // A point of an SVG in the scene's own coordinates (so it holds while the page scrolls).
+      function pt(svg, x, y) {
+        const r = rectOf(svg), p = rectOf(scene), v = viewOf(svg);
+        return { x: r.left - p.left + (x / v.width) * r.width, y: r.top - p.top + (y / v.height) * r.height, u: r.width / v.width };
+      }
+      const mid = (el) => { const r = rectOf(el), p = rectOf(scene); return r.left - p.left + r.width / 2; };
+      // Moved, not sized again, as the page scrolls.
+      function fit(R) {
+        const vh = window.innerHeight, d = Math.min(2, window.devicePixelRatio || 1);
+        const w = Math.max(0, Math.min(window.innerWidth, Math.ceil(R.width))), h = Math.max(0, Math.min(vh, Math.ceil(R.height)));
+        let moved = false;
+        VH = vh;
+        if (w !== CW || h !== CH || d !== dpr) {
+          CW = w; CH = h; dpr = d; moved = true;
+          front.width = Math.round(w * d); front.height = Math.round(h * d); front.style.width = w + "px"; front.style.height = h + "px";
+        }
+        const x = Math.round(Math.min(Math.max(R.left, 0), R.right - w)), y = Math.round(Math.min(Math.max(R.top, 0), R.bottom - h));
+        if (moved || x !== OX || y !== OY) { OX = x; OY = y; moved = true; front.style.transform = `translate(${x}px,${y}px)`; }
+        return moved;
+      }
+      // Nothing flying: the canvas gives its memory back.
+      function shrink() { if (front.width || front.height) front.width = front.height = 0; CW = CH = 0; fDirty = false; }
+      function farStars() {
+        const stars = Array.from({ length: 34 }, () => `<circle cx="${rnd(0, 320).toFixed(1)}" cy="${rnd(0, 480).toFixed(1)}" r="${rnd(.4, 1.25).toFixed(2)}" opacity="${rnd(.2, .75).toFixed(2)}"/>`);
+        byId("twFarSky").innerHTML = `<defs><pattern id="twFar" width="320" height="480" patternUnits="userSpaceOnUse"><g fill="#e8f3f6">${stars.join("")}</g></pattern></defs>`
+          + '<rect width="100%" height="100%" fill="url(#twFar)"/>';
+      }
+      // The canvas emptied, then drawn on in the window's coordinates.
+      function wipe(c) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, CW * dpr + 1, CH * dpr + 1); c.setTransform(dpr, 0, 0, dpr, -OX * dpr, -OY * dpr); }
+      function size(force) {
+        if (!T.on) return;
+        const r = scene.getBoundingClientRect();
+        // The sky is as wide as the scene, at about 1.1 CSS pixels a unit; the roof is as wide as the tower.
+        const inW = skyEl.parentElement.clientWidth || 340, su = inW < 560 ? 1.06 : 1.15, wv = Math.max(300, inW / su), rw = Math.min(wv, (wrap.clientWidth || 340) / su);
+        if (Math.abs(wv - T.skyW) > .5 || Math.abs(rw - T.roofW) > .5) { T.skyW = wv; T.roofW = rw; if (T.cur) drawSky(T.cur); }
+        // A row of the other width (narrow or wide): the floors drawn again at once.
+        const g = geom();
+        if (T.cur && T.G && g.W !== T.G.W) { T.G = g; T.drawn = null; render(T.cur, false); return; }
+        const s = skyEl.getBoundingClientRect(), t = tubeR.getBoundingClientRect();
+        if (s.width) { T.cx = ((t.left + t.width / 2 - s.left) / s.width) * T.skyW; byId("twCannon")?.setAttribute("transform", `translate(${T.cx.toFixed(1)},0)`); }
+        SW = r.width || SW;
+        if (loop.on) T.moved = true;
+      }
+      // Off screen, or resting: nothing painted, and the canvas of no size.
+      function blank() { if (fx && CW) wipe(fx); shrink(); }
+      const ring = (p, max, life, c = "255,233,176") => rings.push({ x: p.x, y: p.y, t: prev, max, life, c });
+      function burst(p, n, v0, v1, c, g = 0, floor = 1e9, u = 1) {
+        for (let i = 0; i < n; i++) {
+          const a = g ? -Math.PI / 2 + rnd(-1.25, 1.25) : rnd(0, 6.3), v = rnd(v0, v1) * u;
+          parts.push({ x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: prev, life: rnd(.35, .8), w: rnd(1, 1.9), g: g * u, floor, dot: !g, c: Array.isArray(c) ? c[i % c.length] : c });
+        }
+      }
+      function starPath(c, x, y, k, rot) {
+        c.beginPath();
+        P.forEach(([px, py], i) => { const X = x + (px * Math.cos(rot) - py * Math.sin(rot)) * k, Y = y + (px * Math.sin(rot) + py * Math.cos(rot)) * k; if (i) c.lineTo(X, Y); else c.moveTo(X, Y); });
+        c.closePath();
+      }
+      function startLoop() {
+        if (loop.on || still() || !T.on || !T.cur || T.off) return;
+        loop.on = true; loop.at = 0; loop.id = raf((ms) => { prev = ms / 1000; tick(ms); });
+      }
+      function stopLoop() { loop.on = false; caf(loop.id); clearTimeout(loop.wait); loop.wait = 0; }
+      // The next frame: at once while something flies or the page scrolls; at rest after a pause, so no frame is asked for
+      // in between.
+      function next(calm) {
+        if (!calm) { loop.id = raf(tick); return; }
+        loop.wait = setTimeout(() => { loop.wait = 0; if (loop.on) loop.id = raf(tick); }, 60);
+      }
+      function tick(ms) {
+        if (!loop.on) return;
+        // At most 15 frames a second for the sparks; a move in flight, or a scroll, draws every frame.
+        if (!movers.length && !T.moved && ms - loop.at < 60) { next(true); return; }
+        loop.at = ms;
+        const t = ms / 1000, dt = Math.min(.07, t - prev || .016), f = fx; prev = t;
+        rects = new Map();
+        const R = rectOf(scene);
+        if (fit(R)) fDirty = true;
+        T.moved = false;
+        let hammers = 0;
+        if (f && SPARKS) {
+          for (const b of Object.values(B)) {
+            if (!b.swing || b.el.dataset.pose !== "hammer" || b.r?.outline || b.up || b.x !== b.home) { b.last = 0; continue; }
+            const sr = rectOf(b.svg);
+            if (sr.bottom < 0 || sr.top > VH) { b.last = 0; continue; }
+            hammers++;
+            if (!b.anim || b.anim.playState === "idle") b.anim = b.swing.getAnimations?.()[0] || null;
+            const p = b.anim?.effect?.getComputedTiming().progress ?? 0;
+            if (b.last < .46 && p >= .46) {
+              const at = pt(b.svg, b.x + 34.5 * K, b.y - 25 * K);
+              ring(at, 9 * at.u, .16, "255,236,190");
+              burst(at, 9, 55, 175, ["255,243,196", "255,180,94"], 420, pt(b.svg, 0, FY).y, at.u);
+              if (b.benchStar && b.r?.workId) { const h = starOn(ageOf(b.r), null); if (b.star !== h) b.star = b.benchStar.innerHTML = h; }
+            }
+            b.last = p;
+          }
+        }
+        const paint = !!f && (movers.length > 0 || parts.length > 0 || rings.length > 0);
+        if (f && (paint || fDirty)) { wipe(f); fDirty = false; }
+        if (paint) { f.save(); f.beginPath(); f.rect(R.left, R.top, R.width, R.height); f.clip(); f.translate(R.left, R.top); f.globalCompositeOperation = "lighter"; fDirty = true; }
+        for (const m of [...movers]) {
+          const s = m.segs[m.i];
+          if (m.t == null) { m.t = t; try { s.start?.(); } catch { /* the element it named has gone */ } }
+          const k = Math.min(1, (t - m.t) / s.d), e = s.ease ? s.ease(k) : k;
+          const on = (q) => (s.c ? (1 - e) * (1 - e) * s.a[q] + 2 * (1 - e) * e * s.c[q] + e * e * s.b[q] : s.a[q] + (s.b[q] - s.a[q]) * e), x = on("x"), y = on("y");
+          if (paint && m.kind === "star") {
+            if (!s.c && m.i === 1) { f.fillStyle = "rgba(190,214,224,.9)"; f.fillRect(x - 5 * m.u, y + 8.5 * m.u, 10 * m.u, 2.4 * m.u); }
+            f.shadowColor = "rgba(255,227,163,.95)"; f.shadowBlur = 14; f.fillStyle = "#fff3c4"; starPath(f, x, y, m.u * (s.c ? .95 + .35 * e : .95), t * (s.c ? 7 : 2)); f.fill(); f.shadowBlur = 0;
+            if (s.c) for (let i = 0; i < 2; i++) parts.push({ x: x + rnd(-2, 2), y: y + rnd(-2, 2), vx: rnd(-14, 14), vy: rnd(8, 34), t, life: rnd(.4, .9), w: rnd(1, 2.2), g: 0, floor: 1e9, dot: true, c: "255,233,176" });
+          } else if (paint) {
+            f.shadowColor = "rgba(156,207,224,.95)"; f.shadowBlur = 10; f.fillStyle = "#c9ecf7"; f.beginPath();
+            if (f.roundRect) f.roundRect(x - 3.2 * m.u, y - 5 * m.u, 6.4 * m.u, 10 * m.u, 2.5 * m.u); else f.rect(x - 3.2 * m.u, y - 5 * m.u, 6.4 * m.u, 10 * m.u);
+            f.fill(); f.shadowBlur = 0;
+          }
+          if (k >= 1) { try { s.end?.(); } catch { /* the element it named has gone */ } m.i++; m.t = null; if (m.i >= m.segs.length) movers.splice(movers.indexOf(m), 1); }
+        }
+        parts = parts.filter((p) => t - p.t < p.life);
+        rings = rings.filter((r) => t - r.t < r.life);
+        if (paint) {
+          for (const p of parts) {
+            p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+            if (p.y > p.floor && p.vy > 0) { p.y = p.floor; p.vy *= -.38; p.vx *= .6; }
+            const a = 1 - (t - p.t) / p.life;
+            if (p.dot) { f.fillStyle = `rgba(${p.c},${a})`; f.beginPath(); f.arc(p.x, p.y, p.w * a + .3, 0, 6.3); f.fill(); }
+            else { f.strokeStyle = `rgba(${p.c},${a})`; f.lineWidth = p.w; f.lineCap = "round"; f.beginPath(); f.moveTo(p.x, p.y); f.lineTo(p.x - p.vx * .035, p.y - p.vy * .035); f.stroke(); }
+          }
+          for (const r of rings) {
+            const k = (t - r.t) / r.life, g = f.createRadialGradient(r.x, r.y, 0, r.x, r.y, r.max * (.4 + .6 * k));
+            g.addColorStop(0, `rgba(${r.c},${.75 * (1 - k)})`); g.addColorStop(1, `rgba(${r.c},0)`);
+            f.fillStyle = g; f.beginPath(); f.arc(r.x, r.y, r.max, 0, 6.3); f.fill();
+          }
+          f.restore();
+        }
+        rects = null;
+        if (movers.length || parts.length || rings.length || hammers) { next(!movers.length); return; }
+        loop.on = false;
+        blank();
+      }
+      // A shooting star now and then: one element, moved by the compositor.
+      function shootLater() { if (!T.shootAt && T.on && !T.off && !still()) T.shootAt = later(shootStar, rnd(6000, 10000)); }
+      function shootStar() {
+        T.shootAt = 0;
+        if (!T.on || T.off || still()) return;
+        shootEl.style.left = rnd(SW * .5, SW).toFixed(0) + "px"; shootEl.style.top = rnd(30, 90).toFixed(0) + "px";
+        try { shootEl.animate([{ opacity: 0, transform: "translate(0,0) rotate(-21deg)" }, { opacity: 1, offset: .5 }, { opacity: 0, transform: "translate(-250px,95px) rotate(-21deg)" }], { duration: 800 }); }
+        catch { /* no animation here: no shooting star */ }
+        shootLater();
+      }
+
+      // ---- what the robots do when a delivery shows that something happened ----
+      const pose = (b, p) => { b.el.dataset.pose = p; };
+      const face = (b, right) => { if (b.flip) b.flip.style.transform = right ? "" : "scaleX(-1)"; };
+      const quiet = (p) => Promise.resolve(p).catch(() => {});
+      // A row's pace: its rolls take about the time they took across the old 284-unit room, however wide the row is.
+      const pace = (svg) => Math.max(1, viewOf(svg).width / 284);
+      async function roll(b, x, y, speed) {
+        const dist = Math.hypot(x - b.x, y - b.y);
+        if (dist < .5) return;
+        if (x !== b.x) face(b, x > b.x);
+        const from = `translate(${b.x}px,${b.y}px)`, to = `translate(${x}px,${y}px)`, ms = (dist / speed) * 1000;
+        b.el.style.transform = to;
+        b.el.classList.add("tw-walking");
+        // Element.animate may be missing or throw in a frame: the robot then simply stands at its new place.
+        try { const an = b.el.animate([{ transform: from }, { transform: to }], { duration: ms, easing: "linear" }); await Promise.race([an.finished, sleep(ms + 150)]); }
+        catch { /* no animation here, or cancelled by a redraw */ }
+        b.x = x; b.y = y; b.el.classList.remove("tw-walking");
+      }
+      async function say(b, text, color, ms = 1200) {
+        const tx = b.bub?.querySelector("text");
+        if (!tx) return;
+        tx.textContent = text; tx.setAttribute("fill", color);
+        b.bub.classList.add("tw-on"); await sleep(ms); b.bub.classList.remove("tw-on");
+      }
+      async function cheer(b, ms = 1300) { b.el.classList.add("tw-cheer"); await sleep(ms); b.el.classList.remove("tw-cheer"); }
+      // Leaving robots, kept for one last roll to the lift door once the floors are drawn again.
+      function leaving(next) {
+        const out = [], T0 = towerEl.getBoundingClientRect();
+        for (const [key, b] of Object.entries(B)) {
+          if (next.byKey.has(key) || !b.el.isConnected || b.r?.a?.sun) continue;
+          settle([b]);
+          const r = b.svg.getBoundingClientRect();
+          out.push({ html: b.el.outerHTML, ox: r.left - T0.left, oy: r.top - T0.top, u: r.width / viewOf(b.svg).width, x: b.x, y: b.y, door: viewOf(b.svg).width + 2, pace: pace(b.svg) });
+        }
+        return out;
+      }
+      function rollOut(g) {
+        const holder = document.createElementNS(NS, "g");
+        holder.setAttribute("transform", `translate(${g.ox.toFixed(1)},${g.oy.toFixed(1)}) scale(${g.u.toFixed(4)})`);
+        holder.innerHTML = g.html;
+        ghostsEl.append(holder);
+        const el = holder.querySelector(".tw-bot");
+        if (!el) { holder.remove(); return; }
+        for (const a of ["data-key", "tabindex", "role", "aria-label", "aria-current"]) el.removeAttribute(a);
+        const b = { el, flip: el.querySelector(".tw-flip"), bub: el.querySelector(".tw-bub"), x: g.x, y: g.y };
+        quiet((async () => {
+          await sleep(250);
+          await roll(b, g.door, g.y, 70 * g.pace);
+          try { await Promise.race([el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 350, fill: "forwards" }).finished, sleep(500)]); } catch { /* no animation here */ }
+          holder.remove();
+        })());
+      }
+      // A ticket capsule from the orchestrator's room down the left tube to a floor's port; then the new robot rolls in.
+      function capsule(b, then) {
+        const ctrl = byId("twCtrl");
+        if (!ctrl || !b.svg.isConnected) { then(); return; }
+        queueMicrotask(startLoop);
+        const a = pt(ctrl, 14, 44), tx = mid(tubeL), port = pt(b.svg, -2, FY - 14);
+        movers.push({ kind: "cap", u: a.u, i: 0, t: null, segs: [
+          { a, b: { x: tx, y: a.y + 4 }, d: .25 },
+          { a: { x: tx, y: a.y + 4 }, b: { x: tx, y: port.y }, d: Math.max(.5, Math.min(2.4, (port.y - a.y) / 260)), ease: (e) => e * e * (3 - 2 * e) },
+          { a: { x: tx, y: port.y }, b: port, d: .15, end: () => { ring(port, 13, .4, "156,207,224"); then(); } },
+        ] });
+      }
+      // A move of a robot's own: the tilt leaves it alone until it ends.
+      async function own(b, move) {
+        b.held = (b.held || 0) + 1; b.to = null;
+        try { await move(); } finally { b.held--; lean(false); }
+      }
+      async function rollIn(b) {
+        if (!b.el.isConnected) return;
+        await own(b, async () => {
+          b.x = viewOf(b.svg).width + 2; b.el.style.transform = `translate(${b.x}px,${b.y}px)`; b.el.style.opacity = "";
+          await roll(b, b.home, b.y, 110 * pace(b.svg));
+          face(b, true);
+        });
+        if (b.el.isConnected) quiet(say(b, "hi", "#1f9f7e", 900));
+      }
+      // A finished ticket: a star up the right lift, out of the cannon, into its milestone's next free place or into the sky.
+      function launch(from, star) {
+        queueMicrotask(startLoop);
+        const tx = mid(tubeR), cx = T.cx ?? 334, top = pt(skyEl, cx, 94), muz = pt(skyEl, cx - 16, 69.5);
+        const geo = star.ms ? T.geo[star.ms] : null, idx = geo ? Math.max(0, (T.cur?.sky.find((m) => m.id === star.ms)?.done ?? 1) - (T.pending[star.ms] || 1)) : 0;
+        const at = geo?.[idx] || { x: rnd(20, T.skyW - 40), y: rnd(16, 50) };
+        const to = pt(skyEl, at.x, at.y), c = pt(skyEl, (at.x + cx) / 2 + 40, -34);
+        movers.push({ kind: "star", u: from.u, i: 0, t: null, segs: [
+          { a: from, b: { x: tx, y: from.y }, d: .3 },
+          { a: { x: tx, y: from.y }, b: { x: tx, y: top.y }, d: Math.max(.6, Math.min(2.2, (from.y - top.y) / 380)), ease: (k) => k * k },
+          { a: muz, b: to, c, d: 1.5, ease: (k) => 1 - (1 - k) * (1 - k),
+            start: () => { const can = byId("twCannon"); if (can) { can.classList.remove("tw-fire"); can.getBoundingClientRect(); can.classList.add("tw-fire"); } ring(muz, 22, .3); burst(muz, 10, 40, 120, "255,220,160"); },
+            end: () => { land(star); ring(to, 30, .7); burst(to, 20, 30, 100, ["255,243,196", "255,233,176", "183,156,255"]); } },
+        ] });
+      }
+      function land(star) {
+        if (star.landed) return;
+        star.landed = true;
+        if (star.ms && T.pending[star.ms]) { T.pending[star.ms]--; if (!T.pending[star.ms]) delete T.pending[star.ms]; if (T.cur && T.on) drawSky(T.cur); }
+        if (star.bay) for (const b of Object.values(B)) if (b.bay === star.bay) quiet(cheer(b));
+        const sol = Object.values(B).find((b) => b.r?.a?.sun);
+        if (sol) quiet(cheer(sol));
+      }
+      async function carry(b, star) {
+        if (!b.el.isConnected || b.up) { launchFromLift(star); return; }
+        await own(b, () => carried(b, star));
+      }
+      async function carried(b, star) {
+        const was = b.el.dataset.pose;
+        pose(b, "carry");
+        await roll(b, viewOf(b.svg).width - 26, b.y, 62 * pace(b.svg));
+        if (!b.el.isConnected) { launchFromLift(star); return; }
+        pose(b, "down");
+        launch(pt(b.svg, b.x, b.y - 72 * K), star);
+        quiet(cheer(b, 1200));
+        await sleep(1300);
+        await roll(b, b.home, b.y, 62 * pace(b.svg));
+        face(b, true); pose(b, was);
+      }
+      function launchFromLift(star) {
+        const rooms = floorsEl.querySelectorAll(".tw-room"), first = rooms[1] || rooms[0];
+        if (!first) { land(star); return; }
+        launch(pt(first, viewOf(first).width, 40), star);
+      }
+      // The stars a delivery earned: each milestone's done that rose, then the rest of what doneThisWeek rose by (at most three).
+      function starsFor(prev, next) {
+        const out = [];
+        const carriers = next.list.filter((r) => r.workId && r.workState === "done" && prev.byKey.get(r.key) && prev.byKey.get(r.key).workState !== "done");
+        for (const m of next.sky.slice(0, T.skyN)) {
+          const was = prev.sky.find((x) => x.id === m.id);
+          if (!was || m.done <= was.done) continue;
+          const left = was.pieces.filter((id) => !m.pieces.includes(id));
+          for (let i = 0; i < m.done - was.done; i++) {
+            const ci = carriers.findIndex((r) => left.includes(r.workId));
+            out.push({ ms: m.id, carrier: ci >= 0 ? carriers.splice(ci, 1)[0] : null });
+          }
+        }
+        const rose = next.done !== null && prev.done !== null ? Math.max(0, next.done - prev.done) : 0;
+        for (let i = out.length; i < rose; i++) out.push({ ms: null, carrier: carriers.shift() || null });
+        return out.slice(0, 3);
+      }
+      function play(prev, next, ghosts, stars) {
+        const log = S.tower.played;
+        if (log.length > 200) log.splice(0, log.length - 100);
+        let lag = 0;
+        for (const r of next.list) {
+          const b = B[r.key];
+          if (prev.byKey.has(r.key) || r.a.sun || !b) continue;
+          log.push("arrive");
+          b.el.style.opacity = "0";
+          later(() => (r.underLead ? capsule(b, () => quiet(rollIn(b))) : quiet(rollIn(b))), 200 + lag);
+          lag += 450;
+        }
+        for (const g of ghosts) { log.push("leave"); rollOut(g); }
+        stars.forEach((s, i) => {
+          log.push("star");
+          const b = s.carrier ? B[s.carrier.key] : null, star = { ms: s.ms, bay: s.carrier?.bay || null, landed: false };
+          later(() => { if (b?.el.isConnected) quiet(carry(b, star)); else launchFromLift(star); }, 400 + i * 1700);
+          later(() => land(star), 400 + i * 1700 + 9000);
+        });
+      }
+
+      // ---- tilt: turn the phone and each robot slides along its own floor to the low side, then walks back ----
+      // The app reads an Android phone and hands over x, gravity across the screen as drawn now, in g (rhythm.onTilt). Past
+      // about 17 degrees each robot slides to the low side of its own room; under about 10, or with no x, it walks back.
+      const TILT = { asked: false, available: false, on: true, x: 0, side: 0 };
+      const glide = { on: false, id: 0, at: 0, owed: 0 };
+      function onTilt(t) {
+        const was = `${TILT.available} ${TILT.on}`;
+        TILT.available = !!t.available; TILT.on = !!t.on;
+        // A reading moves x; the switch off, or no reading (the app can't read the phone now), sets it level.
+        TILT.x = TILT.on && Number.isFinite(t.x) ? Math.max(-1, Math.min(1, t.x)) : 0;
+        const a = Math.abs(TILT.x), side = a >= .3 ? Math.sign(TILT.x) : a < .18 ? 0 : TILT.side, changed = was !== `${TILT.available} ${TILT.on}`;
+        if (changed) drawSettings();
+        if (changed || side !== TILT.side) { TILT.side = side; lean(false); }
+      }
+      setting("tilt", "Tilt the phone", true,
+        () => still() ? "Off while your device asks for less motion." : "Turn the phone and the robots slide to its low side.",
+        { on: () => TILT.on, shown: () => TILT.available, where: "The app keeps this switch on this device, for this dashboard.",
+          set: (on) => { TILT.on = on; if (!on) TILT.x = TILT.side = 0; window.rhythm.setTilt?.(on); lean(false); } });
+      const stuckOne = (b) => b.el.classList.contains("tw-spin") || b.r?.state === "stuck" || !!(b.r?.outline && b.r.bad);
+      const halfOf = (b) => (b.el.classList.contains("tw-catch") ? 10 : b.r?.a?.sun ? 18 : b.r?.lead ? 14 : 12);
+      const setX = (b, x) => { b.x = x; b.el.style.transform = `translate(${x.toFixed(1)}px,${+(b.y + b.oy).toFixed(1)}px)${b.k > 1 ? ` scale(${b.k.toFixed(3)})` : ""}`; };
+      // Where each robot goes now: its place when level, else packed against its room's low wall in the order they stand (a
+      // stuck robot, or one in a move of its own, a wall of its own); a lead stays on its stage. Then there at once (floors
+      // drawn afresh, less motion) or by glideTick()'s frames. The one in the hand stays there, its place kept free.
+      function lean(instant) {
+        if (!T.on || (T.off && !instant)) return;
+        if (still()) instant = true;
+        const side = TILT.available && TILT.on && !still() ? TILT.side : 0, rooms = new Map();
+        for (const b of Object.values(B)) if (b.el.isConnected) rooms.set(b.svg, [...(rooms.get(b.svg) || []), b]);
+        let go = 0;
+        for (const [svg, bs] of rooms) {
+          const W = viewOf(svg).width, pos = (x) => (side < 0 ? x : W - x);
+          let edge = 4;
+          for (const b of bs.sort((p, q) => pos(p.home) - pos(q.home))) {
+            const stuck = stuckOne(b), low = stuck ? 0 : side;
+            if (b.held || stuck) {
+              const [l, r] = b.held || !b.el.classList.contains("tw-spin") ? [-halfOf(b), halfOf(b)] : [-40, 10], at = b.held ? b.x : b.home;
+              edge = Math.max(edge, side < 0 ? at + r : W - at - l);
+              if (b.held || !b.up) continue;
+            }
+            let to = b.home;
+            if (low) {
+              const h = halfOf(b), p = edge + h, onStage = b.r?.lead && b.y !== FY;
+              edge = p + h + 2;
+              to = side < 0 ? Math.min(b.home, p) : Math.max(b.home, W - p);
+              if (onStage) to = Math.max(b.home - 46 * SK + 8, Math.min(b.home + 26 * SK - 8, to));
+            }
+            b.W = W;
+            if (b === GRAB.b) continue;
+            if (instant) {
+              const f = low ? (low > 0 ? "" : "scaleX(-1)") : b.face0;
+              arrive(b);
+              if (down(b) || b.x !== to) setX(b, to);
+              if (b.flip && b.flip.style.transform !== f) b.flip.style.transform = f;
+            }
+            else if (b.up || Math.abs(to - b.x) > .5) { if (b.to == null || Math.sign(to - b.x) !== Math.sign(b.to - b.x)) b.v = 0; b.to = to; b.slide = !!low; go++; }
+            else if (b.to != null) { arrive(b); setX(b, to); }
+          }
+        }
+        if (go) wake();
+      }
+      function wake() { if (!glide.on) { glide.on = true; glide.at = 0; glide.owed = .016; glide.id = raf(glideTick); } }
+      // One frame of the robots on their way, at most 30 a second: a slide gathers speed with the lean, a walk back goes at a
+      // walking pace on turning wheels, each facing the way it goes; at its place a robot faces as it was drawn. One in the air
+      // moves every frame. No frame once all are there.
+      const faceHome = (b) => { if (b.flip) b.flip.style.transform = b.face0; };
+      const halt = (b) => { b.dir = null; if (b.walking) { b.walking = false; b.el.classList.remove("tw-walking"); } };
+      const arrive = (b) => { b.to = null; b.v = 0; halt(b); };
+      function glideTick(ms) {
+        if (!glide.on) return;
+        const frame = glide.at ? Math.min(.05, (ms - glide.at) / 1000) : .016, g = GRAB.b, owed = glide.owed + frame, step = owed > .029 ? Math.min(.05, owed) : 0;
+        glide.at = ms; glide.owed = step ? 0 : owed;
+        let left = 0;
+        if (g) {
+          if (g.k < LIFT && !still()) { g.k = Math.min(LIFT, g.k + frame); left++; }
+          follow(g);
+        }
+        for (const b of Object.values(B)) {
+          if (b.to == null) continue;
+          if (b.held || !b.el.isConnected) { arrive(b); continue; }
+          const air = b.oy || b.k > 1, dt = air ? frame : step;
+          if (!dt) { left++; continue; }
+          if (air) {
+            // First to its floor, soft at the end.
+            const far = Math.abs(b.oy);
+            b.v = Math.min((b.v || 0) + 2600 * dt, 900, 40 + 7 * far);
+            b.oy = far > b.v * dt ? b.oy - Math.sign(b.oy) * b.v * dt : 0;
+            b.k = Math.max(1 + (LIFT - 1) * Math.min(1, Math.abs(b.oy) / 40), b.k - dt);
+            if (!b.oy) { b.v = 0; b.el.classList.remove("tw-held"); }
+            setX(b, b.x); left++;
+            continue;
+          }
+          const d = b.to - b.x, p = Math.max(1, b.W / 284), lying = stuckOne(b), walks = !b.slide && !lying;
+          b.v = b.slide ? Math.min(260 * p, (b.v || 0) + 700 * p * Math.max(.3, Math.abs(TILT.x)) * dt) : 90 * p;
+          if (d && !lying && b.dir !== d > 0) { b.dir = d > 0; face(b, b.dir); }
+          if (!!b.walking !== walks) { b.walking = walks; b.el.classList.toggle("tw-walking", walks); }
+          if (Math.abs(d) > b.v * dt) { setX(b, b.x + Math.sign(d) * b.v * dt); left++; continue; }
+          setX(b, b.to); arrive(b); down(b);
+          if (b.x === b.home) faceHome(b);
+        }
+        if (left) glide.id = raf(glideTick); else glide.on = false;
+      }
+      function glideStop() {
+        if (glide.on) caf(glide.id);
+        glide.on = false;
+        settle(); drop();
+        Object.values(B).forEach(halt);
+      }
+
+      // ---- picked up: a finger or the mouse moves a robot about the tower; let go, it goes home. Play only: nothing is sent or kept ----
+      // A press that moves over 5 pixels picks it up, the point pressed staying under the finger; any other is a tap. b.oy is how
+      // far a robot is below its own floor, b.k its size, b.up whether it is in the hand (GRAB.b) or on its way home from it.
+      const LIFT = 1.1, GRAB = { id: null, key: null, b: null, x: 0, y: 0, gx: 0, gy: 0, end: 0 };
+      const unit = (b, r) => r.width / viewOf(b.svg).width || 1;
+      function raise(b, k) { GRAB.b = b; b.up = true; b.k = k; b.svg.classList.add("tw-up"); b.el.classList.add("tw-held"); root.classList.add("tw-hold"); }
+      const drop = () => { GRAB.b = GRAB.id = null; root.classList.remove("tw-hold"); };
+      // On its floor again: whether it was up.
+      function down(b) {
+        if (!b.up) return false;
+        b.up = false; b.oy = 0; b.k = 1; b.el.classList.remove("tw-held");
+        if (!Object.values(B).some((o) => o.up && o.svg === b.svg)) b.svg.classList.remove("tw-up");
+        return true;
+      }
+      // Every robot that is up, or one, home at once and out of the hand.
+      function settle(bs = Object.values(B)) {
+        for (const b of bs) {
+          if (!b.up) continue;
+          if (b === GRAB.b) drop();
+          arrive(b); down(b); setX(b, b.home); faceHome(b);
+        }
+      }
+      // One in a move of its own, or not here yet, can't be picked up.
+      function lift() {
+        const b = B[GRAB.key];
+        if (!b || b.held || b.el.style.opacity === "0") return false;
+        const r = b.svg.getBoundingClientRect(), u = unit(b, r);
+        GRAB.gx = (GRAB.x - r.left) / u - b.x; GRAB.gy = (GRAB.y - r.top) / u - b.y - b.oy;
+        if (T.open) { shut(); placed(); }
+        arrive(b); raise(b, b.k);
+        try { floorsEl.setPointerCapture(GRAB.id); } catch { /* not every pointer can be captured */ }
+        return true;
+      }
+      // Under the finger, all of it inside the tower, wherever the page has scrolled.
+      function follow(b) {
+        const r = b.svg.getBoundingClientRect(), t = towerEl.getBoundingClientRect(), u = unit(b, r), [l, w, h] = b.el.classList.contains("tw-spin") ? [44, 14, 40] : [26, 26, 62];
+        const within = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+        b.oy = (within(GRAB.y - GRAB.gy * u, t.top + h * u, t.bottom - 4 * u) - r.top) / u - b.y;
+        setX(b, (within(GRAB.x - GRAB.gx * u, t.left + l * u, t.right - w * u) - r.left) / u);
+      }
+      // The floors drawn afresh under the hand: it holds the same robot as it is now, or nothing when that one has left.
+      function regrab() {
+        const b = GRAB.b && B[GRAB.key];
+        if (b) { raise(b, GRAB.b.k); follow(b); } else if (GRAB.b) drop();
+      }
+      function letGo() {
+        if (GRAB.b) GRAB.end = Date.now();
+        drop(); lean(false);
+      }
+      document.addEventListener("pointerdown", (e) => {
+        const key = e.target.closest?.("[data-key]")?.dataset.key;
+        // A second finger puts it down.
+        if (GRAB.id !== null) letGo();
+        GRAB.end = 0;
+        if (T.on && B[key] && !e.button && e.isPrimary !== false) Object.assign(GRAB, { id: e.pointerId, key, x: e.clientX, y: e.clientY });
+      });
+      document.addEventListener("pointermove", (e) => {
+        if (e.pointerId !== GRAB.id) return;
+        // The mouse's button came up where the page could not hear it.
+        if (e.pointerType === "mouse" && !(e.buttons & 1)) { letGo(); return; }
+        if (!GRAB.b && (Math.hypot(e.clientX - GRAB.x, e.clientY - GRAB.y) <= 5 || !lift())) return;
+        GRAB.x = e.clientX; GRAB.y = e.clientY;
+        wake();
+      });
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"])
+        document.addEventListener(type, (e) => { if (e.pointerId === GRAB.id && (e.target === floorsEl || type !== "lostpointercapture")) letGo(); });
+
+      // ---- tapping: a robot hops and says hi, and a small card beside it says who it is and what can be done ----
+      function cardFor(key) {
+        const e = T.empties[key];
+        if (e) return { name: e.title, acts: { star: e.graphId }, html: `<b>${e.role === "project lead" ? "Project lead" : "Lead"}</b> <span class="tw-who">· no session now</span>`
+          + `<div class="tw-what">${esc(e.title)}</div><div><em class="tw-${e.state}">${esc(e.words)}</em></div>` };
+        const r = T.cur?.byKey.get(key);
+        if (!r) return null;
+        const acts = { controls: true, answer: !r.outline && r.state === "wait", link: r.outline ? null : r.link, star: r.graphId };
+        if (r.outline) {
+          const l = r.a.lane, o = r.a.o;
+          return { name: r.name, acts, html: `<b>${esc(r.name)}</b> <span class="tw-who">· Outside T3${o?.agent ? " · " + esc(o.agent) : ""}</span><div class="tw-what">${esc(r.title)}</div>`
+            + (l ? `<div>Branch ${esc(l.branch)} · ${esc(l.project)}</div>` : o ? `<div>${esc(o.project || "")}${o.label ? " · " + esc(o.label) : ""}</div>` : "")
+            + `<div><em class="tw-${r.bad ? "stuck" : "run"}">${esc(r.words)}</em>${r.time ? " · " + esc(r.time) : ""}</div><p>Rhythm sees it through its claims; it can't be messaged or stopped from here.</p>` };
+        }
+        const x = r.a.s || {};
+        return { name: r.name, acts, html: `<b>${esc(r.name)}</b> <span class="tw-who">· ${esc(r.role.charAt(0).toUpperCase() + r.role.slice(1))}</span>`
+          + `<div class="tw-who">${esc(r.model || "model unknown")}${x.provider ? " · " + esc(x.provider) : ""}</div><div class="tw-what">${esc(r.title)}</div>`
+          + `<div><em class="tw-${r.state}">${esc(r.words)}</em>${r.time ? " · " + esc(r.time) : ""}</div>${r.held ? `<div><em class="tw-${r.heldTone}">${esc(r.held)}</em></div>` : ""}`
+          + (r.age ? `<div class="tw-who">Started ${esc(startedDay(r.age))}</div>` : "") };
+      }
+      const ACTS = [["controls", "Controls"], ["answer", "Answer it"], ["link", "Open in T3 ↗"], ["star", "Open the ticket"]];
+      function show(key, anchor, hop, keyboard) {
+        const c = cardFor(key);
+        if (!c) { shut(); return; }
+        if (hop || keyboard) settle();
+        T.open = { key, ...c.acts };
+        // Its markup set again only when it differs, so a refresh leaves its buttons (and the focus on one) alone.
+        const html = c.html + `<div class="tw-acts">${ACTS.filter(([k]) => c.acts[k]).map(([k, w]) => `<button type="button" data-act="${k}">${w}</button>`).join("")}</div>`;
+        if (html !== T.cardHtml) {
+          T.cardHtml = html;
+          card.innerHTML = html;
+          for (const b of card.querySelectorAll("[data-act]")) b.addEventListener("click", () => act(b.dataset.act));
+        }
+        card.setAttribute("aria-label", c.name);
+        card.hidden = false;
+        pin(anchor);
+        // Opened by a person, it is brought into view when it would pass the screen's edge; a refresh leaves the page be.
+        if (hop || keyboard) { card.scrollIntoView({ block: "nearest", behavior: still() ? "auto" : "smooth" }); placed(); }
+        if (hop && !still() && B[key]) { quiet(say(B[key], "hi", "#1f9f7e", 900)); quiet(cheer(B[key], 900)); }
+        if (keyboard) card.querySelector("button")?.focus();
+      }
+      function act(kind) {
+        const o = T.open, r = o && T.cur?.byKey.get(o.key);
+        if (!o) return;
+        if (kind === "link") { window.rhythm.openLink(o.link); return; }
+        if (kind === "star") { actions.ticket(o.star); return; }
+        shut();
+        if (kind === "controls" && r) choose(2, r.a.p, r.a.id, true);
+        if (kind === "answer" && r) actions.needs(r.a.p === SUN ? null : r.a.p);
+      }
+      // A level chosen from the tower: the sky's own go(), its view brought into sight (and given the focus after Controls).
+      function choose(level, p, a, focus) {
+        go(level, p, a);
+        const d = $("#detail");
+        d.scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" });
+        if (focus) { d.tabIndex = -1; d.focus({ preventScroll: true }); }
+      }
+      function pin(anchor) {
+        const a = anchor.getBoundingClientRect(), s = inner.getBoundingClientRect(), w = card.offsetWidth || 248, h = card.offsetHeight || 140, vh = window.innerHeight || 0;
+        const below = a.bottom - s.top + 6, above = a.top - s.top - h - 6;
+        const roomBelow = below + h <= s.height && (!vh || a.bottom + 6 + h <= vh), roomAbove = above >= 0 && a.top - h - 6 >= 0;
+        const top = roomBelow ? below : roomAbove ? above : below + h <= s.height ? below : Math.max(0, above);
+        card.style.left = Math.max(0, Math.min(s.width - w, a.left - s.left + a.width / 2 - w / 2)) + "px"; card.style.top = top + "px";
+      }
+      function shut() { card.hidden = true; T.open = null; }
+      // A tap anywhere else closes the card; so does Escape anywhere on the page, which gives the robot its focus back when the
+      // focus was in the scene (or nowhere). No backdrop, no trap.
+      scene.addEventListener("click", (e) => { const n = e.target; if (T.open && !card.contains(n) && !n.closest?.("[data-key]") && !n.closest?.("[data-sign]")) { shut(); placed(); } });
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || !T.open) return;
+        const k = T.open.key, a = document.activeElement;
+        shut(); placed();
+        if (!a || a === document.body || scene.contains(a)) robotAt(k)?.focus();
+      });
+      document.addEventListener("click", (e) => { if (T.open && !scene.contains(e.target)) { shut(); placed(); } });
+
+      // ---- one draw: on every draw of the page; events only for a delivery that differs from the one before ----
+      function drawTower(as, ps, fresh) {
+        if (fresh) T.ver++;
+        const on = pictureShown();
+        // Unseen it does no work at all, not even read the delivery: it builds and compares once it is shown again.
+        if (!on) { rest(); return; }
+        const first = !T.on;
+        T.on = true;
+        if (!TILT.asked && typeof window.rhythm.onTilt === "function") { TILT.asked = true; window.rhythm.onTilt(onTilt); }
+        root.classList.toggle("tw-off", T.off);
+        // The canvases' contexts and the key under the tower: asked for and drawn when the tower is first shown.
+        if (fx === undefined) { fx = context(front); front.width = front.height = 0; drawKey(); farStars(); }
+        if (T.cur && T.base === T.ver && T.drawn !== null) {
+          // No delivery since it was drawn (a level chosen, a tab pressed, a write's answer): only the level's mark moves.
+          mark();
+          if (first) size(true);
+        } else {
+          const next = build(as, ps), was = T.cur;
+          S.tower.built++;
+          // A delivery's words, its times of reading aside (wordsOf): the same words twice is no change.
+          const sig = delivered.sig ?? wordsOf(feeds);
+          // Events only for the delivery right after the one drawn, seen while shown, whose words differ, and never across an
+          // unreadable feed (T3 not read is no news of a session leaving). Shown first, or again after deliveries it did not
+          // see, it draws the feeds of now as what the next delivery is compared with.
+          const differs = !!(fresh && !first && was && T.base === T.ver - 1 && sig !== T.sig && next.seen && next.teamOk && was.seen && was.teamOk);
+          T.sig = sig; T.base = T.ver;
+          const events = differs && !still();
+          const stars = events ? starsFor(was, next) : [];
+          for (const s of stars) if (s.ms) T.pending[s.ms] = (T.pending[s.ms] || 0) + 1;
+          const ghosts = events ? leaving(next) : [];
+          T.cur = next;
+          render(next, first);
+          if (events) play(was, next, ghosts, stars);
+        }
+        lean(false);
+        if (still()) { stopLoop(); blank(); } else { startLoop(); shootLater(); }
+      }
+      function rest() {
+        if (!T.on) return;
+        T.on = false;
+        stopLoop(); glideStop();
+        // A move cut short leaves a robot away from its place: the floors are drawn afresh when the tower is next shown.
+        if (timers.size || movers.length) T.drawn = null;
+        for (const id of timers) clearTimeout(id);
+        timers.clear(); movers.length = 0; parts = []; rings = []; T.pending = {}; T.shootAt = 0;
+        shut(); ghostsEl.innerHTML = "";
+        shrink();
+        VH = 0;
+        root.classList.add("tw-off");
+      }
+
+      // A resize is sized in the next frame, one at a time: sizing inside the observer can change the layout it watches,
+      // and the browser then raises its ResizeObserver loop notice.
+      let sizing = 0;
+      if (window.ResizeObserver) new ResizeObserver(() => { if (!sizing) sizing = raf(() => { sizing = 0; size(false); }); }).observe(scene);
+      window.addEventListener("resize", () => size(false));
+      // A scroll moves the scene under the canvas: while something flies, the loop's next frame follows it at once.
+      // The first one after a return is the app putting the page where it was: the open card goes to its robot's better side there.
+      window.addEventListener("scroll", () => {
+        if (T.on && loop.on) T.moved = true;
+        if (GRAB.b) wake();
+        if (!T.back) return;
+        T.back = false;
+        const el = T.on && T.open && robotAt(T.open.key);
+        if (el) pin(el);
+      }, { passive: true });
+      document.addEventListener("visibilitychange", () => { if (document.hidden) rest(); });
+      if (window.IntersectionObserver) new IntersectionObserver((es) => {
+        T.off = !es[es.length - 1].isIntersecting;
+        if (!T.on) return;
+        root.classList.toggle("tw-off", T.off);
+        if (T.off) { stopLoop(); blank(); glideStop(); } else if (!still()) { startLoop(); shootLater(); lean(false); }
+      }).observe(scene);
+      if (typeof matchMedia === "function") {
+        const mq = matchMedia("(prefers-reduced-motion: reduce)");
+        if (mq.addEventListener) mq.addEventListener("change", () => { if (T.on) draw(); });
+      }
+      // A delivery with the words drawn: only the time it was read, in place.
+      const readAt = () => { byId("twAsOf").textContent = asOf ? `as of ${clock(asOf)}` : ""; };
+      // A return (the core's putBack): the card that was open, drawn with the floors, or none when its robot is gone.
+      return { draw: drawTower, rest, asOf: readAt, at: () => T.open?.key || null, back: (key) => { T.open = { key }; T.back = true; } };
+    })();
+
+    // Its card for Home and the launcher: the counts (the core's) over a small tower, a window for each robot in its colour.
+    function towerCard(card, as, ps) {
+      const g = svg(card, "svg", { viewBox: "0 0 100 100", preserveAspectRatio: "xMaxYMid slice", "aria-hidden": "true" });
+      const haze = svg(svg(g, "defs", {}), "radialGradient", { id: "cardHaze" });
+      for (const [o, c, a] of [["0", "#2c6f86", ".45"], ["1", "#2c6f86", "0"]]) svg(haze, "stop", { offset: o, "stop-color": c, "stop-opacity": a });
+      svg(g, "rect", { x: 0, y: 0, width: 100, height: 100, fill: "url(#cardHaze)" });
+      for (let i = 0; i < 18; i++) svg(g, "circle", { cx: (i * 37) % 100, cy: (i * 61) % 100, r: i % 4 ? 0.35 : 0.6, fill: "#c4e2fc", opacity: 0.3 + (i % 3) * 0.2 });
+      // Inside the band every shape shows (Home's compact corner crops to the middle third, its tall one to the right half).
+      const floors = ps.filter((p) => !p.kind).slice(0, 4), x0 = 70, w = 24, fh = 8, base = 72, top = base - Math.max(1, floors.length) * fh;
+      const needs = counts(as).needs > 0, sun = sunSession(as);
+      svg(g, "path", { d: `M${x0 - 2},${top} L${x0 + w / 2},${top - 8} L${x0 + w + 2},${top} Z`, fill: "#1f3646" });
+      svg(g, "circle", { cx: x0 + w / 2, cy: top - 9.4, r: 1.6, fill: needs ? kit.C.wait : "#ffe9b0", opacity: needs ? 1 : 0.55 });
+      (floors.length ? floors : [null]).forEach((p, i) => {
+        const y = top + i * fh;
+        svg(g, "rect", { x: x0, y, width: w, height: fh - 1, rx: 1, fill: "#172b38", stroke: "rgba(156,198,214,.35)", "stroke-width": 0.4 });
+        const mine = p ? as.filter((a) => a.p === p.key).slice(0, 4) : [];
+        (mine.length ? mine : [null]).forEach((a, j) => svg(g, "rect", { x: x0 + 2.6 + j * 5.4, y: y + 1.8, width: 3.4, height: 3.4, rx: 0.6,
+          fill: a ? kit.C[a.state] || kit.C.idle : "#33495a", opacity: a ? 1 : 0.6 }));
+      });
+      svg(g, "rect", { x: x0 - 4, y: base, width: w + 8, height: 2.2, rx: 1, fill: "#1f3646" });
+      if (sun) svg(g, "g", { transform: `translate(${x0 - 10},${Math.min(base, top + 14)})` }).innerHTML = kit.sol({ state: sun.state, k: 0.16 });
+    }
+
+    const VIEW = {
+      key: "tower",
+      name: "Tower",
+      legend: ["#twKeyButton", "#twKey"],
+      draw: (as, ps, fresh) => tower.draw(as, ps, fresh),
+      rest: () => tower.rest(),
+      read: () => tower.asOf(),
+      at: () => tower.at(),
+      back: (open) => tower.back(open),
+      card: towerCard,
+    };
+</script>

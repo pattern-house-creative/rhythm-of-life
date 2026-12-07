@@ -10,13 +10,16 @@ rules apply with no connection configured.
 
 ## Approvals
 
-`work_approvals` holds one row per ticket a Good to go, an auto-approval rule or the owner's hand appointment
-(`dispatch appoint`, source `owner`) gave. At most one is in force per ticket (`withdrawn_at` is null), and
+`work_approvals` holds one row per ticket a Good to go, an auto-approval rule, the owner's hand appointment
+(`dispatch appoint`, source `owner`), an agent-filed bug's own approval (source `filed`) or a goal's Good to go for one of
+its pieces (source `goal`, with `goal` naming the goal; migration 134) or a person's own bug report (source `reported`;
+migration 136) gave. At most one is in force per ticket (`withdrawn_at` is null), and
 `work_current_grant(ticket)` reads it, in the ticket's own project: a ticket moved to another project loses its approval.
 The approval's `grant_id` is what a dispatched claim label (`T3 dispatch/<grant>/<worker> - <target>`) and `verify_grant`
 name: for a Good to go, the board log entry's id; otherwise an id of its own. Since migration 106 an approval also
-records the lead it was handed to (`lead`, `handed_at`), when its started work began waiting on another ticket
-(`blocked_at`), and why and until when no model it may use has usage (`waiting`, `waiting_until`)
+records the lead it was handed to (`lead`, `handed_at`), when its work began waiting on another ticket (`blocked_at`:
+work started, or since migration 121 work handed and not started), and why and until when no model it may use has usage
+(`waiting`, `waiting_until`)
 ([dispatch.md](dispatch.md#approvals)).
 
 **Good to go.** A Good to go is a `t3-work-dispatch` log entry on a configured board (`dispatch_settings.board`) under
@@ -28,10 +31,10 @@ fails:
 
 - the writer has the `app` role (the Projects editor);
 - every unfinished prerequisite of a `+` item is approved already or in the same entry; a blocker in another project must
-  be approved already, and a `-` in the same entry wins;
+  be approved already, and a `-` in the same entry wins. A goal's own pieces are not asked for: its approval covers them;
 - a `+` item is in Backlog or Ready, has no agent assignee and no person assignee but the writer (an app login the
   household shares, one with no person of its own, hands off any current person's ticket), is unclaimed, not held,
-  listed, and no milestone; one already approved in this project and Ready is refused (`Already approved`),
+  listed, and no milestone unless it is a goal (below); one already approved in this project and Ready is refused (`Already approved`),
   while an approval given in another project, before the ticket moved, is withdrawn and replaced;
 - a `-` item has an approval in force.
 
@@ -47,6 +50,19 @@ is approved when it is filed (source `filed`), Ready, and handed to the project'
 one waiting, with no cap (migration 119, [dispatch.md](dispatch.md#filing-what-an-agent-finds)). Its approval remembers Backlog, so a `-` or a withdrawal
 puts it back. The 3 agent-filed tickets a project may hold unreviewed are read from the engine's record of each filing
 (`work_agent_filed_waiting`), never from the tag.
+
+**Goals** (migration 134, [dispatch.md](dispatch.md#goals)). A goal is a milestone whose words hold two to five
+done-lines. Good to go on it approves the goal, and as that approval comes into force each piece it lists that may be
+approved (open in Backlog or Ready, shared, unheld, nobody's, unclaimed, of its project, no milestone, not tagged
+`owner-decision`, with no approval in force) gets one of its own, source `goal`; its lead's pieces get theirs as it files
+them. A piece's approval in Backlog remembers it, so a withdrawal puts it back. When the goal's last approval is withdrawn
+or the goal is finished, each piece approval of the goal not started (Backlog or Ready, unclaimed, in no lane) is
+withdrawn, `withdrawn_how` `goal`; a started piece keeps its approval. A goal is never auto-approved.
+
+**A bug a person reports** (migration 136, [dispatch.md](dispatch.md#a-bug-a-person-reports)). A bug made in one call
+through the app's login or a login marked as speaking for its person (with scopes on, a Family admin's), shared, unheld,
+not tagged `owner-decision`, in a project a T3 dispatches, is approved by that report: source `reported`, Ready, its
+approval remembering Backlog so a withdrawal puts it back. Any other filing waits as before.
 
 **Auto-approval.** A project's `autoApprove` rule (below) lists the work types approved in advance. Each minute, with
 dispatch on for the T3 that keeps the project's rules, every Ready ticket of a listed type that is shared, not tagged
@@ -108,12 +124,86 @@ v1:` entries, the one convention of a ticket's text Rhythm reads. `verified.chec
 its evidence in words, such as `checks: {"private-main": "merged as 1a2b3c4"}`; `report_work` refuses any other shape
 before it writes anything, in words that name the shape. A verification ends the claim.
 
+## Public release calls
+
+A project that publishes public versions can ask for a **public release call** on every code ticket before it is Done
+(migration 149), so the Releases view's queue ([agent-team.md](agent-team.md#the-releases-view)) shows
+everything that is waiting and nothing that should stay private.
+
+**Opting in.** A project opts in with one line in its one canonical Decisions note (the note in its capsule's `decisions`
+slot, as dispatch policy reads it):
+
+    Public release calls v1: on
+
+An `[Update <date>]:` prefix is taken off first. Any other value, the line twice, no such note, a draft or held one, or two
+notes in the slot all mean the project has not opted in, and nothing below applies to it: no ticket of it is blocked or
+queued. Only a person changes the note.
+
+**Which tickets.** In an opted-in project a *code ticket* is one whose own `Completion checks v1:` lines name
+`private-main`, read as a verification reads them. Every other ticket is not applicable by rule: it carries no call and
+nobody marks it.
+
+**The call** is a tag, exactly one of:
+
+| tag | means | in the Releases queue |
+|---|---|---|
+| `public-release-ready` | public-safe | waits there once, until it ships |
+| `public-release-private` | stays private, with a one-line reason | never |
+| `public-release-pending` | unclear: the open question, who settles it and the next step | never, nor in Package these; never read as approval |
+
+`public-release-shipped` stays the release coordinator's own step (below): nothing sets or clears it automatically, and a
+shipped ticket counts as called. A change that adds one call tag to a ticket that carries another keeps only the new one,
+whoever makes it; two call tags at once from the start are no call. The engine counts a call by its tag alone.
+
+**Where each path takes it.**
+
+- *A lead's verification* of a code ticket (not shipped) needs a `public-release` entry in `verified.checks` whose
+  evidence starts with the call: `ready` (alone or followed by a reason), `private: <one-line reason>`, or
+  `pending: <the open question>; <who settles it>; <next step>`. A missing or malformed entry is refused in words that
+  say what to send, and nothing is recorded. The matching tag is set in the same transaction as the receipt, and the
+  receipt takes the revision that leaves (migration 151), so a milestone, which stops at Review, is the owner's to close
+  right after it. A later change of the ticket puts the verification out of date, as ever.
+- *An agent's `update_work` to Done* (a ticket in no lane included) is refused until the ticket carries a call: the
+  refusal says to set the tag (an update of its tags), then repeat. For a ticket called private or pending, the done
+  summary starts with `private:` or `pending:` and the reason.
+- *The owner's own close* (the status menu's Done and Close on Projects, and the status menu in a ticket's view in
+  Memories) shows three inline presses, **Ready**, **Keep private** and **Pending**: no popup and nothing to type. The page
+  sends the pick as the write's `call`; the engine refuses an owner's Done of such a ticket without one, and a call on any
+  other change. The card says when one is asked (`work.status.releaseCall`, `work.close.releaseCall`).
+
+**Where the reason is kept.** On the original ticket, by path: a lead's in its verification receipt
+(`verified.checks["public-release"]`) and in the history event that set the tag (`memory_events` detail `releaseCall`,
+with the call and its reason); an agent's in the ticket's done summary; the owner's in that history event, with a fixed
+reason ("The owner's call from the app.", or "The owner left it pending; the project lead settles it at the next batch.").
+A call settled later on a ticket already Done (a lead settling a pending one, or a missed one the backstop raised) is the
+tag plus one appended line, the newest winning:
+
+    Release call v1: <ready|private|pending>: <reason or evidence>
+
+The line is the human record; no gate reads it.
+
+**Pending calls** are the project lead's to settle at its next batch (scrub and privacy check). Only a real choice for the
+owner, such as whether a feature should be public at all, goes to the owner as a decision under Needs you.
+
+**The backstop.** Supervision raises a Done code ticket with no call, or a pending one, with its project lead
+([dispatch.md](dispatch.md#release-calls-backstop)).
+
+**Shipping.** The release coordinator ships as before: the version's release ticket links each shipped ticket as
+`drawn_from`, and each moves from `public-release-ready` to `public-release-shipped`. Nothing here blocks that tag change
+on a Done ticket. A ticket tagged shipped is out of the queue whatever tag is left beside it.
+
+**Not gated.** The owner's **Mark completed** on a ship or outside check, and a ticket created Done, move it without a
+call; the backstop finds those.
+
 ## Checks a person runs
 
-Three kinds, each a `check` receipt shown under Needs you on Agent Team with **Mark completed** (A) and **Didn't work**
+Four kinds, each a `check` receipt shown under Needs you on Agent Team with **Mark completed** (A) and **Didn't work**
 (B) ([agent-team.md](agent-team.md#checks-on-needs-you)): a lead's check (`report_work` with `kind: "check"`, source
-`agent`), the ship check the engine raises (source `engine`), and the person's check of work a session outside T3 closed
-(source `outside`, [below](#outside-t3)). A new kind of engine check takes a source of its own, so the pages and the
+`agent`), the ship check the engine raises (source `engine`), the person's check of work a session outside T3 closed
+(source `outside`, [below](#outside-t3)), and a card the fresh checker's look raised on a goal (source `checker`:
+a hard rule, an Ask me when line, a done-line only a person can test, or a lead's dispute of a finding;
+[dispatch.md](dispatch.md#the-checker)). The checker's look also writes one plain receipt on the goal, source `checker`,
+with every finding: the goal's report. A new kind of engine check takes a source of its own, so the pages and the
 readers that tell them apart keep doing so. A check is addressed to `household` or to a person's id; with memory scopes off
 the household's app login answers it either way, and with them on only that person's own app login answers one that names
 a person (`work_answer_check`, migration 110).
@@ -129,7 +219,11 @@ an agent reports in such a project is recorded on the lane and waits for the own
 
 **Milestones** (a feature tagged `milestone` or whose words start `Milestone:`) and features that depend on other work stop
 at Review: the owner closes them, with **Close** on Projects once every piece is Done or Cancelled (and, for an approved
-one, once its lead verified it; [agent-team.md](agent-team.md#projects)).
+one, once its lead verified it; [agent-team.md](agent-team.md#projects)). A goal is one: its lead claims it once its
+pieces are finished, sends its closing report and verifies it, and it waits in Review for the owner. Its close asks the
+Learn question where its project has a charter (migration 137): the answer is a row of its own (`goal_learnings`), never a
+receipt, and moves nothing but the charter suggestion it makes for a no or a partly
+([dispatch.md](dispatch.md#closing-a-goal-the-learn-question)).
 
 ## Status by evidence
 
@@ -167,6 +261,38 @@ force are left, so a reopened ticket is nobody's and is eligible for Good to go 
 
 Plain work items, a person's own task list among them, are unaffected: with no approval, lane or outcome, `update_work`
 moves their state as before.
+
+## Who may change a ticket
+
+With per-person scopes on, a Family work item is a team record (migration 146, `146_team_records.sql`;
+[security.md](../security.md#household-tickets-are-team-records)). Any login that reads Family, whoever wrote the
+ticket, may change its words and tags (`update`), append to it, change its work fields (`update_work`) and link from it
+(`link`, and the links a save draws). That covers a person's login, the app's, and an AI client's with or without a
+person, so a grill's write-back and another session's additions land on a ticket a person filed from ChatGPT or Codex.
+The author stays, and history names the login, channel and client of each change.
+
+The rules above still decide state: on a ticket in the work layer an AI client's change of state is refused (`evidence`)
+whoever wrote the ticket. Claims (`claim_work`, `release_work`, `report_work`, a lane's join) keep the author lock and
+dispatch's confirmed assignment (migration 131). Good to go, the Projects status menu, Close and Delete stay with who may
+change the ticket under the author lock. A ticket in a capsule slot (a charter) or held for review is no team record.
+A ticket's project, kind, importance, volatility and status, the trash, removing a link someone else made (but a
+`depends_on` link, below) and undo keep the author lock. A Private ticket stays its owner's. With scopes off nothing
+changes.
+
+**Removing a dependency** (migration 150, `150_team_record_unlink.sql`). A `depends_on` link from a team record is
+removed (`unlink`) by any login that may change that ticket's work fields, whoever made the link: it says only whether
+the ticket can start, as its state and priority say where it stands. `connections` reports `may_unlink` true for it, so a
+client can tell before it tries. Once the link is gone, an approved ticket that waited on it is no longer held: dispatch
+reads what a ticket waits on at each pass (`memory_work_waiting`), its lead is told it can start (migration 121's
+`unblocked` notice), and its claim is taken under the approval it already has, with no new Good to go. Every other link
+from a ticket (`relates_to`, `drawn_from` and the rest, which may join it to a person's own note) keeps the maker's or
+author's rule, and a link that ends at a ticket is not opened by that end.
+
+In the database: `memory_team_record` decides, `memory_for_team_change` serves `update_memory` (content and tags only)
+and `append_memory`, `dispatch_work_for_team_change` serves `update_memory_work`, and `link_memories` and
+`infer_memory_links` accept a team record as their source. `memory_team_unlink` (150) is one more way in
+`memory_link_may_remove`, which `unlink_memories` and `connections` read. `memory_for_change` and `memory_may_change` are
+unchanged, so every other writer keeps its rule.
 
 ## The accountable lead
 

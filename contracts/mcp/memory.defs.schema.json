@@ -226,7 +226,9 @@
           }
         },
         "released": { "$ref": "#/$defs/workClaim", "description": "Only on release_work's answer when it ended a claim: the claim it ended." },
-        "claim_ended": { "const": true, "description": "Only on update_work's answer when making the item done or cancelled ended its claim." }
+        "claim_ended": { "const": true, "description": "Only on update_work's answer when making the item done or cancelled ended its claim." },
+        "hard_rules": { "type": "string", "minLength": 1, "description": "Only on claim_work's answer, on approved work whose project's charter has a Hard rules section (migration 134): that section word for word, as the project's capsule serves the charter." },
+        "standing_rules": { "type": "string", "minLength": 1, "description": "Only on claim_work's answer, for any work item whatever its project or grant, while the owner's standing rules for agents are set (migration 145): their words, word for word, as the Family core capsule serves its agent-rules slot; sections, each starting with a heading line." }
       }
     },
     "written": {
@@ -353,6 +355,60 @@
       "properties": {
         "reason": { "enum": ["two_dates", "weekday", "relative", "two_ways", "range", "weekday_mismatch", "past", "too_far", "no_such_day", "no_day"] },
         "message": { "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    },
+    "suggested": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "suggested", "id", "revision", "scope", "owner", "status", "scopes", "project", "changed", "unchanged", "dropped_tags", "held", "suggestion", "kind", "slot", "replaced", "replayed", "message"],
+      "description": "A project's charter change stored as a suggestion (migration 132; docs/security.md, A project's charter), or a change of the standing rules for agents (migration 145; docs/security.md, The standing rules for agents): append or update of a memory in a project's charter slot or in the core capsule's agent-rules slot, or set_capsule of a memory into an empty one, through a login that is not marked as speaking for its person. Nothing changed: the owner sees the suggestion under Needs you (and a charter's on the project's page) and applies it word for word with one tap. One waits per project's charter, and one for the standing rules; a newer one replaces it (replaced names it). id and revision: the charter or the standing rules (for kind fill, the memory offered for the empty slot) as it was read; status: that memory's status; project: the charter's project, null for the standing rules; slot: which. It also carries a write's changed (empty), unchanged (true), dropped_tags (empty) and held (null), so it fits the write's answer too: a session that loaded its tools before this answer last changed (migration 132, then 145) still takes it (contracts/README.md 2.1, Answers across an update). No words.",
+      "properties": {
+        "ok": { "const": true },
+        "suggested": { "const": true },
+        "id": { "$ref": "#/$defs/uuid" },
+        "revision": { "$ref": "#/$defs/revision" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "owner": { "$ref": "#/$defs/subject" },
+        "status": { "$ref": "#/$defs/status" },
+        "scopes": { "$ref": "#/$defs/scopes" },
+        "project": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "slug", "name", "created"],
+              "properties": {
+                "id": { "$ref": "#/$defs/uuid" },
+                "slug": { "$ref": "#/$defs/slug" },
+                "name": { "type": "null" },
+                "created": { "const": false }
+              }
+            }
+          ]
+        },
+        "changed": { "type": "array", "maxItems": 0, "description": "Nothing changed." },
+        "unchanged": { "const": true },
+        "dropped_tags": { "type": "array", "maxItems": 0 },
+        "held": { "type": "null" },
+        "suggestion": { "$ref": "#/$defs/uuid" },
+        "kind": { "enum": ["words", "fill"], "description": "words: new words for the charter or the standing rules; fill: this memory offered for the empty slot." },
+        "slot": { "enum": ["charter", "agent-rules"], "description": "charter: a project's charter; agent-rules: the standing rules for agents (project null)." },
+        "replaced": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/uuid" }] },
+        "replayed": { "type": "boolean", "description": "The answer to an earlier call with the same idempotency key." },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      }
+    },
+    "workConfirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "status", "dispatch_proof", "message", "acknowledgement"],
+      "properties": {
+        "ok": { "const": true },
+        "status": { "enum": ["confirm_work", "awaiting_source"] },
+        "dispatch_proof": { "type": "string", "maxLength": 128 },
+        "message": { "type": "string" },
+        "acknowledgement": { "type": ["string", "null"] }
       }
     },
     "refusal": {

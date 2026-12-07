@@ -89,7 +89,7 @@ public sealed partial class DispatchTests
         await Clean();
         var t3 = new FakeT3();
         var s = await Start(t3);
-        var (c, _) = await Pooled(s, t3);
+        var (c, _) = await Pooled(s, t3, alignOrchestrator: false);
         await PageSettings(s, c, true);
         // The orchestrator, between turns, aligns to its pin once for the operator's save.
         Finish(t3, FakeT3.Manual);
@@ -249,7 +249,12 @@ public sealed partial class DispatchTests
             (string?)(await TeamWrite(s, "rules", new { project = Demo, ship = false, lead = "" }))["summary"]);
         await TwoMorePasses(s, before);
         Assert.Equal("gamma names no target or family of the pool.", await TeamRefused(s, "rules", new { project = Demo, lead = "model:gamma" }));
-        Assert.Equal("Change ship or lead.", await TeamRefused(s, "rules", new { project = Demo }));
+        Assert.Equal("Change ship, lead or worker.", await TeamRefused(s, "rules", new { project = Demo }));
+        Assert.Equal("confirmed", (string?)(await TeamWrite(s, "rules", new { project = Demo, worker = "model-require:spare" }))["state"]);
+        Assert.Contains("worker pin model-require:spare", (await Command("", "rules", Demo)).Text);
+        Assert.Equal("gamma names no target or family of the pool.", await TeamRefused(s, "rules", new { project = Demo, worker = "model:gamma" }));
+        await TeamWrite(s, "rules", new { project = Demo, worker = "" });
+        Assert.DoesNotContain("worker pin", (await Command("", "rules", Demo)).Text);
         Assert.Equal("That project isn't here.", await TeamRefused(s, "rules", new { project = "no-such-demo", ship = true }));
         Assert.NotEqual(Guid.Empty, item);
     }
@@ -289,6 +294,7 @@ public sealed partial class DispatchTests
         Assert.DoesNotContain(reason, p.ToJsonString());
         // Settled by the project lead: its state, and how many leads were told.
         await s.Dispatch.Decide(Guid.NewGuid(), l1.Thread, SettleChoice(l1.Id, escalation, "DEMO lead two goes first.", l2.Id, l3.Id), default);
+        await ElapseWakeInterval(l3.Thread);
         await Pass(s);
         e = (await TeamFeed(s))["leadership"]!.AsArray().Single(x => (string?)x!["project"] == Demo)!["escalations"]![0]!;
         Assert.Equal(("settled", "project_lead", 2L), ((string?)e["state"], (string?)e["settledBy"], (long)e["told"]!));
@@ -385,7 +391,7 @@ public sealed partial class DispatchTests
         var t3 = new FakeT3();
         var s = await Start(t3);
         await Pooled(s, t3);
-        Assert.Equal("A team write's verb is answer, dispatch, handoff, pool, limit, rules, close, status, note, grill.", await TeamRefused(s, "pickup", new { mode = "paused" }));
+        Assert.Equal("A team write's verb is answer, dispatch, handoff, pool, limit, rules, close, status, note, grill, charter, package.", await TeamRefused(s, "pickup", new { mode = "paused" }));
     }
 
     [PostgresFact] public async Task Configure_PageSettings_OnAndOff_Logged()
@@ -457,6 +463,7 @@ public sealed partial class DispatchTests
     [PostgresFact, Trait("Dispatch", "ProjectLead")] public async Task OrchestratorSettle_WakesOnlyTheLeadsItNames()
     {
         var (s, t3, _, l1, l2, l3) = await ThreeLeads(other: true);
+        t3.Threads[FakeT3.Unmapped].Model = "model-one";
         await s.Runtime.ObserveAll(default);
         var (code, text, _) = await HandAppoint(s, FakeT3.Unmapped, project: Other);
         Assert.True(code == 0, text);
@@ -468,6 +475,7 @@ public sealed partial class DispatchTests
         await s.Dispatch.Decide(Guid.NewGuid(), FakeT3.Manual, SettleChoice(null, decision, "DEMO the agent-demo change lands first.", l2.Id, lo), default);
         var settled = (await Escalations()).Where(e => e.Event == "settled").ToArray();
         Assert.Equal(new Guid?[] { l2.Id, lo }.Order(), settled.Select(e => e.Lead).Order());
+        await ElapseWakeInterval(FakeT3.Unmapped);
         await Pass(s);
         Assert.Contains(t3.Threads[FakeT3.Unmapped].Items, m => m.Text.Contains("settled", StringComparison.OrdinalIgnoreCase));
         Assert.Equal((before.l1, before.l3), (t3.Threads[l1.Thread].Items.Count, t3.Threads[l3.Thread].Items.Count));

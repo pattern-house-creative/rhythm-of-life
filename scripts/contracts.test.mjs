@@ -62,7 +62,7 @@ test("every fixture is valid against its schema", () => {
 test("every app tool the facade reads has an output schema and a fixture", () => {
   for (const tool of ["app_latest_glucose", "app_recent_glucose", "app_graph", "app_insights", "app_dashboards", "app_request_refresh",
     "app_garmin_summary", "app_request_garmin_sync", "app_upload_document", "app_screens", "app_status", "app_viewer",
-    "app_sync", "app_memories", "app_connectors"]) {
+    "app_sync", "app_memories", "app_connectors", "app_members", "app_vault"]) {
     assert.ok(readdirSync(mcp).includes(`${tool}.output.schema.json`), tool);
     assert.ok(readdirSync(fixtures).some((n) => n.startsWith(`${tool}.`)), tool);
   }
@@ -257,6 +257,36 @@ test("the schemas refuse what the facade would refuse", () => {
   assert.notDeepEqual(viewer({ person: "Alex Example" }), []);
   assert.notDeepEqual(viewer({ person: "alex", credential: "x".repeat(43) }), []);
   assert.notDeepEqual(viewer({ person: "alex", ended: true }), []);
+  // Signing in (docs/security.md): a screen's name or a person, never both; whoami says whether it is an admin's own session.
+  assert.deepEqual(viewer({ person: null, screen: "kitchen" }), []);
+  assert.deepEqual(viewer({ person: "alex", screen: null, admin: true }), []);
+  assert.notDeepEqual(viewer({ person: null, screen: "Kitchen Screen" }), []);
+  // app_members: people and sessions, never a record; a code once, in its own answer; a refusal in words alone.
+  const members = (value) => check(folder(mcp), "app_members.output.schema.json", value);
+  const page = read(fixtures, "app_members.example.json");
+  assert.deepEqual(members(page), []);
+  assert.deepEqual(members({ ok: false, reason: "You can't remove yourself: another admin, or the operator on the host, can" }), []);
+  assert.notDeepEqual(members({ ...page, people: [{ ...page.people[0], memories: [] }] }), []);
+  assert.notDeepEqual(members({ ...page, code: "7K3M-Q9TD-2HXA" }), []);
+  assert.notDeepEqual(members({ ok: true, person: "sam", code: "not a code", expires: "2026-12-01T19:15:00Z" }), []);
+  // app_vault (docs/security.md, Locked things): ciphertext and wrapped keys only. A title, a word of what is locked, a
+  // passphrase or a plain key has no place in any answer; a wrapped key of the wrong length is not this version's.
+  const vault = (value) => check(folder(mcp), "app_vault.output.schema.json", value);
+  const vaultStatus = read(fixtures, "app_vault.status.example.json");
+  const [locked] = read(fixtures, "app_vault.list.example.json").items;
+  const item = read(fixtures, "app_vault.get.example.json").item;
+  assert.deepEqual(vault({ ...vaultStatus, vault: null, recovery: null, mayMakeKit: true, mayRecover: false, items: 0 }), []);
+  assert.notDeepEqual(vault({ ok: true, items: [{ ...locked, title: "DEMO spare key" }] }), []);
+  assert.notDeepEqual(vault({ ok: true, item: { ...item, content: "DEMO spare key" } }), []);
+  assert.notDeepEqual(vault({ ...vaultStatus, vault: { ...vaultStatus.vault, key: vaultStatus.vault.wrapped } }), []);
+  assert.notDeepEqual(vault({ ...vaultStatus, vault: { ...vaultStatus.vault, wrapped: vaultStatus.vault.wrapped.slice(4) } }), []);
+  assert.notDeepEqual(vault({ ...vaultStatus, vault: { ...vaultStatus.vault, iterations: 100000 } }), []);
+  assert.notDeepEqual(vault({ ...vaultStatus, recovery: { ...vaultStatus.recovery, publicKey: { ...vaultStatus.recovery.publicKey, d: vaultStatus.recovery.publicKey.x } } }), []);
+  assert.notDeepEqual(vault({ ok: true, item: { ...locked, kind: "dashboard" } }), []);
+  assert.notDeepEqual(vault({ ok: false, reason: "a refusal names its code" }), []);
+  const kept = { id: locked.id, lockable: false, reason: "It is kept in step with a connected source, which would bring it back: lock a note of your own instead" };
+  assert.deepEqual(vault({ ok: true, notes: [kept, { id: item.id, lockable: true, reason: null }] }), []);
+  assert.notDeepEqual(vault({ ok: true, notes: [{ ...kept, content: "DEMO spare key" }] }), []);
   // app_sync (SB-P6-09): states and times only. An outcome or a refusal the contract doesn't name (an error's words),
   // a count beside the state, an adapter name that isn't one, and the list and a request's answer at once.
   const sync = (value) => check(folder(mcp), "app_sync.output.schema.json", value);
@@ -1427,6 +1457,35 @@ test("the app's memories answer the memory UI's last pieces: standing instructio
   assert.notDeepEqual(answer({ ...several, results: Array(51).fill(several.results[0]) }), [], "at most 50");
   assert.notDeepEqual(answer({ ...several, results: [{ ...several.results[0], preview: "DEMO: words" }] }), [], "no one's words");
   assert.notDeepEqual(answer({ ...several, results: [{ ...several.results[0], result: "maybe" }] }), []);
+});
+
+test("the pinned answer schemas stay open, and a suggestion also answers a write's shape", () => {
+  // A client checks each answer against the outputSchema it loaded when its session started (contracts/README.md 2.1,
+  // Answers across an update): the pinned listing's schemas name no keyword that closes or bounds an answer.
+  const { answers } = read(fixtures, "harness_tools.answers.json");
+  const open = new Set(["type", "format", "properties", "required", "items", "anyOf", "$ref", "default", "description", "title"]);
+  const keywords = (schema, at, found) => {
+    if (schema === false) found.push(`${at}: false`);
+    if (schema === null || typeof schema !== "object") return found;
+    for (const [key, value] of Object.entries(schema)) {
+      if (!open.has(key)) found.push(`${at}: ${key}`);
+      if (key === "properties") for (const [name, member] of Object.entries(value)) keywords(member, `${at}/${name}`, found);
+      if (key === "items") keywords(value, `${at}/items`, found);
+      if (key === "anyOf") value.forEach((branch, i) => keywords(branch, `${at}/anyOf/${i}`, found));
+    }
+    return found;
+  };
+  assert.ok(Object.keys(answers).length >= 50);
+  for (const [tool, schema] of Object.entries(answers)) assert.deepEqual(keywords(schema, tool, []), [], tool);
+  // A standing-rules suggestion (no project) carries a write's changed, unchanged, dropped_tags and held, so a session
+  // whose set_capsule, append or update schema predates it takes it as a write; the contract holds every suggestion to that.
+  const suggested = read(fixtures, "set_capsule.suggested.example.json");
+  for (const tool of ["set_capsule", "append", "update"]) assert.deepEqual(check(folder(mcp), `${tool}.output.schema.json`, suggested), [], tool);
+  for (const member of ["changed", "unchanged", "dropped_tags", "held"]) {
+    const { [member]: _, ...without } = suggested;
+    assert.notDeepEqual(check(folder(mcp), "set_capsule.output.schema.json", without), [], member);
+  }
+  assert.notDeepEqual(check(folder(mcp), "set_capsule.output.schema.json", { ...suggested, changed: ["capsule"] }), []);
 });
 
 test("the checker reports pointers and keeps to its subset", () => {

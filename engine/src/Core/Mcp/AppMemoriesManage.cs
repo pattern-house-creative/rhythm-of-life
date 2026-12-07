@@ -139,7 +139,9 @@ public static partial class AppMemories
     // A capsule slot by slot, in its fixed order, as its AI clients are served it and what waits in each: filled by the one
     // memory that fills it, duplicate when two or more do and none is served, omitted when the slots before it took the
     // budget, empty when no memory fills it; invalid and waiting name the memories in it that it leaves out. No words. Served:
-    // whether AI clients are offered capsules at all (memory.capsules); a person reads this either way.
+    // whether AI clients are offered capsules at all (memory.capsules); a person reads this either way. A project's charter
+    // (migration 130) is a slot of its own, first, listed only when something is in it, with charterMaxChars its own
+    // budget: a project with no charter is answered as before.
     static async Task<JsonObject> CapsuleStatus(IServiceProvider services, Guid principal, string kind, string? project, string? scope, CancellationToken ct)
     {
         var capsules = new PromptCapsules(services.GetRequiredService<Database>().Source);
@@ -162,7 +164,9 @@ public static partial class AppMemories
             ["chars"] = (int)payload["char_count"]!,
             ["maxChars"] = (int)payload["max_chars"]!,
             ["served"] = CapsuleReply.On(services),
-            ["slots"] = new JsonArray([.. CapsuleSlots.For(kind).Select(slot => (JsonNode)new JsonObject
+            ["slots"] = new JsonArray([.. CapsuleSlots.All(kind).Where(slot => !CapsuleSlots.IsBox(slot) || filled.ContainsKey(slot)
+                || both.ContainsKey(slot) || omitted.Contains(slot) || invalid.Any(i => (string)i["slot"]! == slot) || waiting.Any(w => w.Slot == slot))
+                .Select(slot => (JsonNode)new JsonObject
             {
                 ["slot"] = slot,
                 ["state"] = both.ContainsKey(slot) ? "duplicate" : omitted.Contains(slot) ? "omitted" : filled.ContainsKey(slot) ? "filled" : "empty",

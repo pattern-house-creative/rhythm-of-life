@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/grill_verdict.output.schema.json",
+  "title": "grill_verdict answer",
+  "description": "The memory tool grill_verdict's answer (migration 136; docs/dev/grill.md, An idea): what an idea's grill ended on, kept as one decision of the ledger beside the verdict, whose review date is the look-back (look_back). verdict is the grill's, decided the person's (overruled when they differ). test is the one dated task test first put on the person's list, else null. settled names the earlier verdicts on the idea this one settled. replayed is true when the same key answered a retry. The idea itself is never changed or deleted. Refused: invalid (no idea of the ideas inbox by that id the caller reads; an idea that went ahead, grilled as its project instead; a park or a drop without bring_back_if; test first without test and look_back; a go without a project whose charter is saved or suggested, or without its first goal) and off. Listed and answered only with memory.tools and memory.grill on (contracts/README.md 2.1). The JSON in its text content, and on success the same as its structured content; a refusal is isError true with the refusal body.",
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "idea", "decision", "verdict", "decided", "overruled", "look_back", "test", "settled", "replayed", "message"],
+      "properties": {
+        "ok": { "const": true },
+        "idea": { "$ref": "memory.defs.schema.json#/$defs/uuid" },
+        "decision": { "$ref": "memory.defs.schema.json#/$defs/uuid" },
+        "verdict": { "enum": ["go", "test_first", "park", "drop"] },
+        "decided": { "enum": ["go", "test_first", "park", "drop"] },
+        "overruled": { "type": "boolean" },
+        "look_back": { "$ref": "memory.defs.schema.json#/$defs/instant" },
+        "test": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "due"],
+              "properties": {
+                "id": { "$ref": "memory.defs.schema.json#/$defs/uuid" },
+                "due": { "$ref": "memory.defs.schema.json#/$defs/maybeInstant" }
+              }
+            }
+          ]
+        },
+        "settled": { "type": "array", "items": { "$ref": "memory.defs.schema.json#/$defs/uuid" } },
+        "replayed": { "type": "boolean" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      }
+    },
+    {
+      "$ref": "memory.defs.schema.json#/$defs/refusal"
+    }
+  ]
+}

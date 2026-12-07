@@ -63,7 +63,7 @@ public sealed class AgentFiledMigrationTests
         var config = TestSettings.Use();
         await new Principals(source).Install(config, default);
         var house = await Scoped.Principal(source, "filed-migration-house", "harness");
-        var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+        var app = await Scoped.Principal(source, Principals.AppName, "app");
         var store = new MemoryStore(source);
         var approved = (await store.CreateWork(house, new("DEMO: Mend the gate.", [], Project: "demo-app"), "bug", "ready", null, null, MemoryLogins.Mcp, default)).Write.Id;
         var project = (Guid)(await MemoryRows.Scalar(source, "SELECT project_id FROM memories WHERE id=@i", ("i", approved)))!;

@@ -19,12 +19,44 @@
         "pause": {
           "ok": true,
           "reason": null
+        },
+        "supervision": {
+          "enabled": false,
+          "minutes": 30,
+          "archive": false,
+          "archiveOne": false,
+          "grace": 10080,
+          "next": null,
+          "sent": null,
+          "reviewed": null,
+          "finding": null,
+          "pending": false,
+          "editable": {
+            "ok": true,
+            "reason": null
+          }
         }
       },
       "board": {
         "id": "32b97dd9-bcdf-4362-8796-f747897e181f",
         "graphId": "rhythm:dashboard:32b97dd9-bcdf-4362-8796-f747897e181f"
       },
+      "views": [
+        {
+          "view": "sky",
+          "label": "Sky",
+          "id": "5c0a7d2e-61b4-4f0e-9a43-2d9e8b1c7f01",
+          "graphId": "rhythm:dashboard:5c0a7d2e-61b4-4f0e-9a43-2d9e8b1c7f01",
+          "title": "Agents · Sky"
+        },
+        {
+          "view": "tower",
+          "label": "Tower",
+          "id": "7e19b3c4-08d2-4a6f-b5e7-3c4d5e6f7a02",
+          "graphId": "rhythm:dashboard:7e19b3c4-08d2-4a6f-b5e7-3c4d5e6f7a02",
+          "title": "Agents · Tower"
+        }
+      ],
       "decisions": [
         {
           "work": "787b77db-827f-4c60-b54d-c86c17217842",
@@ -147,6 +179,22 @@
           "ticketsBehind": 0
         }
       ],
+      "cards": [
+        {
+          "connection": "bbb0aa4e-1e3c-4d5a-b51b-979fef7c01d0",
+          "thread": "thread-demo-launched-2",
+          "card": "5d1f0c2a9e7b4a63",
+          "role": "lead",
+          "title": "DEMO two lead",
+          "project": "agent-demo",
+          "work": null,
+          "graphId": null,
+          "since": "2026-11-30T16:22:40Z",
+          "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-2",
+          "label": "DEMO deploy token",
+          "ticketsBehind": 0
+        }
+      ],
       "ready": [
         {
           "work": "8efd119e-4661-4b50-af16-ef68abc647df",
@@ -156,6 +204,7 @@
           "project": "agent-demo"
         }
       ],
+      "learn": [],
       "handoffs": [],
       "personal": {
         "ok": false,
@@ -285,8 +334,8 @@
               "held": false,
               "heldWhy": null,
               "waitingUntil": null,
-              "asksOwner": false,
-              "asksOwnerSince": null,
+              "asksOwner": true,
+              "asksOwnerSince": "2026-11-30T16:22:40Z",
               "ticket": {
                 "work": "787b77db-827f-4c60-b54d-c86c17217842",
                 "graphId": "memory:memory:787b77db-827f-4c60-b54d-c86c17217842",
@@ -836,7 +885,63 @@
           "text": "Launched on alpha, not on its first target beta",
           "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-1"
         }
-      ]
+      ],
+      "charters": {
+        "suggestions": [
+          {
+            "id": "eb4912cb-fcee-4773-be43-8a12b3bfa58a",
+            "kind": "words",
+            "slot": "charter",
+            "project": {
+              "id": "d180e3b4-2273-42fa-9646-88526f658886",
+              "slug": "agent-demo",
+              "name": "agent-demo"
+            },
+            "memory": "1106dc1e-08a2-4614-b852-204abf1df924",
+            "graphId": "memory:memory:1106dc1e-08a2-4614-b852-204abf1df924",
+            "revision": 4,
+            "before": "DEMO charter: a garden we can keep up with.\nShip: one bed at a time.",
+            "words": "DEMO charter: a garden we can keep up with.\nShip: one bed at a time, beans first.",
+            "at": "2026-12-04T01:58:04Z",
+            "by": {
+              "login": "fixture-sam-43211b",
+              "role": "harness",
+              "person": "Sam",
+              "client": "DEMO other client",
+              "channel": null
+            },
+            "current": true,
+            "mayApply": true
+          }
+        ],
+        "notices": [
+          {
+            "id": 2,
+            "memory": "1106dc1e-08a2-4614-b852-204abf1df924",
+            "graphId": "memory:memory:1106dc1e-08a2-4614-b852-204abf1df924",
+            "project": {
+              "id": "d180e3b4-2273-42fa-9646-88526f658886",
+              "slug": "agent-demo",
+              "name": "agent-demo"
+            },
+            "revision": 4,
+            "event": "updated",
+            "what": "changed its words",
+            "by": {
+              "login": "fixture-alex-43211b",
+              "role": "harness",
+              "person": "Alex",
+              "client": "DEMO client",
+              "channel": "mcp"
+            },
+            "at": "2026-12-04T01:58:04Z",
+            "applied": false,
+            "canUndo": true,
+            "after": "DEMO charter: a garden we can keep up with.\nShip: one bed at a time.",
+            "before": "DEMO charter: a garden we can keep up with.\nShip: small beds first."
+          }
+        ]
+      }
     },
     "sessions": {
       "kind": "sessions",

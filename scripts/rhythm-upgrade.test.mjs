@@ -113,7 +113,7 @@ test("rhythm.ps1 upgrade builds with --pull, then names stale pins and overrides
 });
 
 // What an upgrade must leave as it is (SB-P7-11, story 17). Each switch an install can hold, off by default: its value
-// off and its value on. app.viewers stays off even here: this version refuses on (D-046). engine.rerank stays off too:
+// off and its value on. app.viewers stays off even here: signing in is checked by its own tests (app/tests/sign-in.test.ts). engine.rerank stays off too:
 // on, the engine would fetch a reranker's files, which no test does (D-041), and the gate kept neither (D-251). The list has to grow with the
 // settings: the first test below holds it to docs/configuration.md and the schema. Two have another word for off, so that
 // test cannot find them by it, and each was added by hand.
@@ -127,6 +127,7 @@ const switches = [
   { key: "memory.capture", off: "off", on: "on" },
   { key: "memory.capsuleWrites", off: "off", on: "on" },
   { key: "memory.work", off: "off", on: "on" },
+  { key: "memory.grill", off: "off", on: "on" },
   { key: "engine.recall", off: "off", on: "on" },
   { key: "engine.searchKnowledge", off: "fulltext", on: "combined" },
   { key: "engine.recallLog", off: "off", on: "on" },
@@ -135,6 +136,7 @@ const switches = [
   { key: "app.viewers", off: "off", on: "off" },
   { key: "engine.rerank", off: "off", on: "off" },
   { key: "graph.pluginLinks", off: "off", on: "on" },
+  { key: "sharing.enabled", off: "off", on: "on" },
   { key: "adapters.embeddings.thresholds", off: "today", on: "tuned" },
 ];
 // The connectors an install keeps off: each off by default, and csv, on by default, as an operator's rhythm disconnect
@@ -308,6 +310,8 @@ test("every setting off by default is in this test's list, and cli/e2e.sh upgrad
     const line =
       key === "memory.scopes" ? "s/^  scopes: off /  scopes: on  /"
       : key === "adapters.embeddings.thresholds" ? `/^  embeddings:/a\\    thresholds: ${on}`
+      // On needs its address, team and audience, and no install's settings hold a sharing section yet: a whole one is added.
+      : key === "sharing.enabled" ? `$a\\sharing: { enabled: ${on}, `
       : `/^${key.split(".")[0]}:/a\\  ${leaf}: ${on}`;
     assert.ok(e2e.includes(line), `cli/e2e.sh does not set ${key} before its last upgrade: ${line}`);
   }
@@ -317,7 +321,7 @@ test("a new install publishes the app and the engine alone, on RHYTHM_BIND, this
   const compose = join(root, "deploy", "compose");
   const main = readFileSync(join(compose, "compose.yaml"), "utf8");
   const included = [...main.matchAll(/^ {2}- path: (\S+)$/gm)].map((m) => m[1]);
-  assert.deepEqual([...included].sort(), ["../exposure/cloudflare/compose.yaml", "../exposure/openai-tunnel/compose.yaml", "../exposure/tailscale/compose.yaml", "app.compose.yaml", "engine.compose.yaml"]);
+  assert.deepEqual([...included].sort(), ["../exposure/cloudflare/compose.yaml", "../exposure/openai-tunnel/compose.yaml", "../exposure/tailscale/compose.yaml", "app.compose.yaml", "engine.compose.yaml", "share.compose.yaml"]);
   const published = [];
   const always = [];
   for (const file of ["compose.yaml", ...included]) {

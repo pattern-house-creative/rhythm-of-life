@@ -17,28 +17,31 @@ using Npgsql;
 
 namespace Knowledge.Tests;
 
-// Viewer sessions in the app (SB-P1-11; docs/dev/memory.md section 3, D-046 and D-070): app.viewers off by
-// default and on refused by this version; an operator's one-time code opens one session for one person, whose
+// Signing in to the app (SB-P1-11; docs/dev/memory.md section 3, D-046 and D-070; docs/dev/family-accounts.md section 4):
+// app.viewers off by default, on or required once set; an operator's one-time code opens one session for one person, whose
 // credential is an app principal bound to that person; the shared app token alone reads the household view whatever is
 // sent beside it; a suspended person's session gets 401 at the door. Every person, code and token is fictional.
 public sealed class ViewerSettingsTests
 {
     const string Head = "version: 1\ntimezone: UTC\npeople: [{ id: alex, name: Alex }, { id: sam, name: Sam }]\n";
 
-    [Fact] public void Viewer_sessions_are_off_unless_rhythm_yaml_says_on_and_this_version_refuses_on()
+    [Fact] public void Signing_in_is_off_unless_rhythm_yaml_says_on_or_required()
     {
         Assert.False(ViewerSettings.From(RhythmConfig.Parse(Head)).On);
         Assert.False(ViewerSettings.From(RhythmConfig.Parse(Head + "app: { viewers: off }\n")).On);
         Assert.False(ViewerSettings.From(RhythmConfig.Parse(Head + "app: { viewers: }\n")).On);
-        Assert.Contains("app.viewers: on is refused", Assert.Throws<ConfigException>(() => RhythmConfig.Parse(Head + "app: { viewers: on }\n")).Message);
-        foreach (var wrong in new[] { "true", "On", "yes", "1" })
-            Assert.Contains("app.viewers is off or on", Assert.Throws<ConfigException>(() => RhythmConfig.Parse(Head + $"app: {{ viewers: {wrong} }}\n")).Message);
+        Assert.Equal(new ViewerSettings(true), ViewerSettings.From(RhythmConfig.Parse(Head + "app: { viewers: on }\n")));
+        Assert.Equal(new ViewerSettings(true, Required: true), ViewerSettings.From(RhythmConfig.Parse(Head + "app: { viewers: required }\n")));
+        Assert.False(ViewerSettings.From(RhythmConfig.Parse(Head)).Required);
+        foreach (var wrong in new[] { "true", "On", "yes", "1", "Required", "strict" })
+            Assert.Contains("app.viewers is off, on or required", Assert.Throws<ConfigException>(() => RhythmConfig.Parse(Head + $"app: {{ viewers: {wrong} }}\n")).Message);
         // A list is no setting either: the file does not load.
         Assert.Throws<ConfigException>(() => RhythmConfig.Parse(Head + "app: { viewers: [on] }\n"));
-        // Only the reviewed change that follows the owner's approval accepts it; until then tests pass their own.
-        Assert.False(ViewerSettings.Accepted);
-        Assert.NotNull(new ViewerSettings(true).Refusal());
-        Assert.Null(new ViewerSettings(true).Refusal(accepted: true));
+        // Exercise accepted viewer settings and a build with the capability disabled.
+        Assert.True(ViewerSettings.Accepted);
+        Assert.Null(new ViewerSettings(true).Refusal());
+        Assert.Null(new ViewerSettings(true, Required: true).Refusal());
+        Assert.NotNull(new ViewerSettings(true).Refusal(accepted: false));
         Assert.Null(ViewerSettings.Off.Refusal());
         // The example settings and the settings schema say off.
         Assert.False(ViewerSettings.From(RhythmConfig.Load(Path.Combine(AppContext.BaseDirectory, "rhythm.example.yaml"))).On);
@@ -130,6 +133,8 @@ public sealed class ViewerSettingsTests
         }
         Assert.Equal(await Ask("app_unknown"), await Ask(AppEndpoint.Viewer));
         Assert.Equal(403, (await Ask(AppEndpoint.Viewer)).Item1);
+        // The Members page the same (AppMembers).
+        Assert.Equal(await Ask("app_unknown"), await Ask(AppMembers.Name));
     }
 }
 
@@ -147,6 +152,8 @@ internal sealed class ViewerDoor : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(new ViewerSessions(db.Source));
+        // The Members page reads people and memberships (AppMembers).
+        builder.Services.AddSingleton(db);
         var app = builder.Build();
         var health = new AppHealth(db, config);
         app.Use(new Perimeter(["engine"], () => true, (t, c) => db.Authenticate(t, true, c), new(
@@ -324,7 +331,7 @@ public sealed class ViewerSessionDatabaseTests(DatabaseFixture fixture) : IClass
         var before = await Scoped.Scalar(fixture.Source, "SELECT count(*) FROM viewer_codes");
         var (off, offSays) = await Run(ViewerSettings.Off, false, "invite", "alex");
         Assert.Equal(1, off);
-        Assert.Contains("viewer sessions are off", offSays);
+        Assert.Contains("signing in is off", offSays);
         var (refused, refusedSays) = await Run(new ViewerSettings(true), false, "invite", "alex");
         Assert.Equal(1, refused);
         Assert.Contains("refused by this version", refusedSays);

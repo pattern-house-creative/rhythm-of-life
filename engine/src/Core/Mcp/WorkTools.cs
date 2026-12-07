@@ -12,6 +12,16 @@ namespace Knowledge.Mcp;
 // live claim is the proof, so an agent outside T3 reports exactly like one inside.
 public sealed partial class MemoryTools
 {
+    const string ProofHelp = "When Rhythm asks for dispatch_proof, repeat the same operation with its confirmation from your assigned T3 thread.";
+
+    static Connectors.DispatchWorkClient? WorkClient(IServiceProvider services, string? proof)
+    {
+        var host = services.GetService<Adapters.AdapterRegistry>()?.Enabled.OfType<Connectors.ConnectorHost>().SingleOrDefault();
+        if (host is not null) return new(host.Dispatch, proof);
+        if (proof is not null) throw new MemoryRefused("forbidden", "The T3 connector must be available to confirm delegated work.");
+        return null;
+    }
+
     [McpServerTool(Name = ReportWorkTool, ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
     public Task<CallToolResult> ReportWork(IServiceProvider services,
         [Description("A new UUID you make for this report; repeat it unchanged on a retry, and the same report answers again without moving anything.")] Guid report_id,
@@ -31,7 +41,7 @@ public sealed partial class MemoryTools
         [Description("kind check only, required there: something a person must run, {owner (a person's id or household), action, reason, resumes}. A question is not a check: ask it in your own thread.")] JsonObject? check = null,
         [Description("kind receipt only: the lane's branch was merged, {into (the branch merged into), commit (its id in hex)}. May go with verified.")] JsonObject? merged = null,
         [Description("At most 10 ids of obsolete checks this report retires; with verified, next or check.")] string[]? supersedes = null,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default, [Description(ProofHelp)] string? dispatch_proof = null) =>
         Run(services, ReportWorkTool, async (principal, store) =>
         {
             if (!WorkOn(services)) throw new MemoryRefused("off", "Work items are off in this install (memory.work)");
@@ -56,7 +66,8 @@ public sealed partial class MemoryTools
             if (check is not null) body["check"] = check.DeepClone();
             if (merged is not null) body["merged"] = merged.DeepClone();
             if (supersedes is not null) body["supersedes"] = new JsonArray([.. supersedes.Select(d => (JsonNode?)d)]);
-            var answer = await new WorkStore(store.Source).Report(principal, report_id, items, (kind ?? "").Trim().ToLowerInvariant(), body, branch, Call(services), cancellationToken);
+            var answer = await new WorkStore(store.Source).Report(principal, report_id, items, (kind ?? "").Trim().ToLowerInvariant(), body, branch,
+                Call(services), cancellationToken, WorkClient(services, dispatch_proof));
             return Reported(answer);
         });
 

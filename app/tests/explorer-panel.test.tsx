@@ -219,7 +219,7 @@ it("searches in place: every star stays and the matches light up", async () => {
   const stars = () => container.querySelectorAll("svg.graph-svg g.graph-node");
   const before = stars().length;
   await user.type(
-    screen.getByRole("textbox", { name: "Search knowledge" }),
+    screen.getByRole("textbox", { name: "Search the sky" }),
     "plan",
   );
   expect(stars()).toHaveLength(before);
@@ -234,7 +234,7 @@ it("searches in place: every star stays and the matches light up", async () => {
   expect(container.querySelectorAll("g.graph-node.related-node")).toHaveLength(
     0,
   );
-  expect(screen.getByRole("textbox", { name: "Search knowledge" })).toHaveValue(
+  expect(screen.getByRole("textbox", { name: "Search the sky" })).toHaveValue(
     "",
   );
 });
@@ -244,7 +244,7 @@ it("clears a search before the selection, and keeps the selection", async () => 
   const user = userEvent.setup();
   const { onSelect } = show(s.page, s.doc.id);
   await user.type(
-    screen.getByRole("textbox", { name: "Search knowledge" }),
+    screen.getByRole("textbox", { name: "Search the sky" }),
     "budget",
   );
   expect(
@@ -269,7 +269,7 @@ it("lights search matches, not the traced path, while searching in Trace", async
       .sort();
   expect(lit()).toEqual([s.memory.id, s.doc.id, s.folder.id].sort());
   await user.type(
-    screen.getByRole("textbox", { name: "Search knowledge" }),
+    screen.getByRole("textbox", { name: "Search the sky" }),
     "budget",
   );
   expect(lit()).toEqual([s.sheet.id]);

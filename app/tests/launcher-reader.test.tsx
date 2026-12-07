@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import fixture from "../../contracts/fixtures/app_dashboards.dashboard.example.json";
 import { dashboardCache } from "../src/dashboardCache";
@@ -24,7 +24,6 @@ beforeAll(async () => {
 afterEach(() => {
   dashboardCache.clear();
   opened.length = 0;
-  document.documentElement.classList.remove("privacy-curtain");
 });
 
 const arranged = cleanDashboard(fixture)!;
@@ -37,7 +36,6 @@ it("draws a page-alone dashboard from its early reads with none of Home's reads"
       entry={{ kind: "dashboard", id: page.id }}
       session={early.session as never}
       first={early.version}
-      ready
     />,
   );
   expect(screen.getByText("Opening this dashboard…")).toBeInTheDocument();
@@ -73,49 +71,12 @@ it("opens a dashboard arranged with Home's parts in Home's app, as before", asyn
       entry={{ kind: "dashboard", id: arranged.id }}
       session={early.session as never}
       first={early.version}
-      ready
     />,
   );
   await answer(`version ${arranged.id} latest`);
   expect(await screen.findByText(/Home app/)).toBeInTheDocument();
   expect(opened.at(-1)).toEqual({ kind: "dashboard", id: arranged.id });
   expect(document.querySelector(".full-screen")).toBeNull();
-});
-
-it("covers the page as soon as it is hidden and shows it again once the household check passes", async () => {
-  const { session, answer } = household();
-  const early = earlyDashboardReads(session, page.id, false);
-  const view = (ready: boolean) => (
-    <LauncherReader
-      entry={{ kind: "dashboard", id: page.id }}
-      session={early.session as never}
-      first={early.version}
-      ready={ready}
-    />
-  );
-  const { rerender } = render(view(true));
-  await answer(`version ${page.id} latest`);
-  await answer(`data ${page.id} ${page.version}`);
-  const frame = await screen.findByTitle(`${page.title} dashboard`);
-  const hidden = vi.spyOn(document, "hidden", "get");
-  try {
-    for (let pass = 0; pass < 2; pass++) {
-      hidden.mockReturnValue(true);
-      act(() => document.dispatchEvent(new Event("visibilitychange")));
-      expect(document.documentElement).toHaveClass("privacy-curtain");
-      rerender(view(false));
-      hidden.mockReturnValue(false);
-      act(() => document.dispatchEvent(new Event("visibilitychange")));
-      // Still covered while the check runs.
-      expect(document.documentElement).toHaveClass("privacy-curtain");
-      rerender(view(true));
-      expect(document.documentElement).not.toHaveClass("privacy-curtain");
-      // The same frame: scroll, filters and selection stay.
-      expect(screen.getByTitle(`${page.title} dashboard`)).toBe(frame);
-    }
-  } finally {
-    hidden.mockRestore();
-  }
 });
 
 it("reads an Agent Team dashboard's feeds every 15 seconds in the reader too, and any other every two minutes", async () => {
@@ -131,7 +92,6 @@ it("reads an Agent Team dashboard's feeds every 15 seconds in the reader too, an
         entry={{ kind: "dashboard", id: board.id }}
         session={early.session as never}
         first={early.version}
-        ready
       />,
     );
     await answer(`version ${board.id} latest`);

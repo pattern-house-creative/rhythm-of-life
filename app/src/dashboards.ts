@@ -4,7 +4,7 @@ import { catalogProvider } from "./instance.js";
 import { cleanFocus, cleanLayout } from "./parts.js";
 import type { Layout, MapFocus } from "./parts.js";
 import type { FocusedPage } from "./mapFocus.js";
-import { assertGraphPage, object } from "./validation.js";
+import { assertGraphPage, object, readScopeOf } from "./validation.js";
 
 // Living dashboards. An AI client writes each one over MCP, a page
 // plus the feeds it reads, and the engine saves it in versions; the app shows
@@ -56,8 +56,8 @@ export const followHousehold = "00000000-0000-0000-0000-000000000000";
 export type DashboardWriteKind = "log" | "sheet" | "doc" | "action" | "session" | "team";
 export type SessionVerb = "steer" | "interrupt" | "launch" | "resume" | "release" | "model" | "archive" | "fresh";
 export const sessionVerbs: readonly SessionVerb[] = ["steer", "interrupt", "launch", "resume", "release", "model", "archive", "fresh"];
-export type TeamVerb = "answer" | "dispatch" | "handoff" | "pool" | "limit" | "rules" | "close" | "status" | "note" | "grill";
-export const teamVerbs: readonly TeamVerb[] = ["answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill"];
+export type TeamVerb = "answer" | "dispatch" | "handoff" | "pool" | "limit" | "rules" | "close" | "status" | "note" | "grill" | "charter" | "package";
+export const teamVerbs: readonly TeamVerb[] = ["answer", "dispatch", "handoff", "pool", "limit", "rules", "close", "status", "note", "grill", "charter", "package"];
 export interface DashboardWrite {
   name: string;
   kind: DashboardWriteKind;
@@ -127,6 +127,142 @@ export interface DashboardSummary extends DashboardArrangement {
   test?: boolean;
   editsAllowed: boolean;
   corners: Corner[];
+  // With memory scopes on (docs/dev/family-accounts.md section 7, migration
+  // 127) and only then: where it lives and who reads it. An engine with them
+  // off sends none of these, and nothing about levels shows.
+  level?: DashboardLevel;
+  // The person whose Private it is; null for the Household's.
+  owner?: string | null;
+  // For its owner: the version the Household reads while it is shared with
+  // the Household, and a newer version waiting for the owner's confirm.
+  household?: { version: number; sharedAt: string; waiting: number | null } | null;
+  // For its owner: when it was made theirs from the Household's (Make it mine).
+  moved?: { by: string; at: string } | null;
+  privateMove?: { notice: boolean; endingGuestShares: number };
+  // Read through its owner's Household share: that one version only, read as
+  // its owner, nothing to change from here.
+  readAs?: "owner";
+}
+// Private: its owner's alone. Household: everyone in the household reads it.
+// Guests: a guest link reads it too.
+export type DashboardLevel = "private" | "household" | "guests";
+export const dashboardLevels: readonly DashboardLevel[] = ["private", "household", "guests"];
+const personId = (v: unknown): v is string =>
+  typeof v === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(v);
+// The level fields, checked, or null when one is wrong; {} when the engine
+// sent none (scopes off, or an engine from before).
+function cleanLevel(
+  v: Record<string, unknown>,
+  version: number,
+): Pick<DashboardSummary, "level" | "owner" | "household" | "moved" | "readAs" | "privateMove"> | null {
+  if (v.level === undefined)
+    return v.owner === undefined &&
+      v.household === undefined &&
+      v.moved === undefined &&
+      v.privateMove === undefined &&
+      v.readAs === undefined
+      ? {}
+      : null;
+  if (!dashboardLevels.includes(v.level as DashboardLevel)) return null;
+  if (!(v.owner === undefined || v.owner === null || personId(v.owner))) return null;
+  const h = v.household;
+  const household =
+    h === undefined || h === null
+      ? null
+      : object(h) &&
+          count(h.version) &&
+          time(h.sharedAt) &&
+          (h.waiting === null ||
+            h.waiting === undefined ||
+            (count(h.waiting) && h.waiting > h.version))
+        ? {
+            version: h.version,
+            sharedAt: h.sharedAt,
+            waiting: count(h.waiting) ? h.waiting : null,
+          }
+        : undefined;
+  const m = v.moved;
+  const moved =
+    m === undefined || m === null
+      ? null
+      : object(m) && personId(m.by) && time(m.at)
+        ? { by: m.by, at: m.at }
+        : undefined;
+  if (household === undefined || moved === undefined) return null;
+  const move = v.privateMove;
+  let privateMove: DashboardSummary["privateMove"];
+  if (move !== undefined) {
+    if (!object(move) || typeof move.notice !== "boolean" || typeof move.endingGuestShares !== "number" ||
+        !Number.isSafeInteger(move.endingGuestShares) || move.endingGuestShares < 0 || v.owner || v.readAs) return null;
+    privateMove = { notice: move.notice, endingGuestShares: move.endingGuestShares };
+  }
+  if (!(v.readAs === undefined || v.readAs === "owner")) return null;
+  // Read through a Household share: a person's dashboard, that version only.
+  if (v.readAs === "owner" && (!personId(v.owner) || household || moved || v.latest !== version))
+    return null;
+  return {
+    level: v.level as DashboardLevel,
+    owner: personId(v.owner) ? v.owner : null,
+    household,
+    moved,
+    ...(privateMove && { privateMove }),
+    ...(v.readAs === "owner" ? { readAs: "owner" as const } : {}),
+  };
+}
+// A level step's answer (Share with Household, Make private), checked, or null.
+export type LevelHow = "shared" | "confirmed" | "unshared" | "taken_back" | "mine" | "unchanged";
+export interface LevelAnswer {
+  id: string;
+  level: DashboardLevel;
+  owner: string | null;
+  householdVersion: number | null;
+  how: LevelHow;
+}
+const levelHows: readonly LevelHow[] = ["shared", "confirmed", "unshared", "taken_back", "mine", "unchanged"];
+export function cleanLevelAnswer(v: unknown): LevelAnswer | null {
+  const a = object(v) ? v.level : null;
+  if (
+    !object(a) ||
+    !uuid(a.id) ||
+    !dashboardLevels.includes(a.level as DashboardLevel) ||
+    !(a.owner === null || personId(a.owner)) ||
+    !(a.householdVersion === null || count(a.householdVersion)) ||
+    !levelHows.includes(a.how as LevelHow)
+  )
+    return null;
+  return {
+    id: a.id.toLowerCase(),
+    level: a.level as DashboardLevel,
+    owner: a.owner,
+    householdVersion: a.householdVersion,
+    how: a.how as LevelHow,
+  };
+}
+// What a level step came to: the new level, or why not, in words fit to show.
+export type LevelStep =
+  | { ok: true; level: LevelAnswer }
+  | { ok: false; reason: string };
+// The moves to Private another member made in the last 14 days, newest first:
+// what the household used to read and doesn't now (family-accounts.md 4 (f)).
+export interface PrivateMove {
+  kind: "memory" | "dashboard";
+  title: string;
+  by: string;
+  at: string;
+}
+export function cleanMoves(v: unknown): PrivateMove[] | null {
+  const moves = object(v) ? v.moves : null;
+  if (!Array.isArray(moves) || moves.length > 50) return null;
+  const clean = moves.map((m) =>
+    object(m) &&
+    (m.kind === "memory" || m.kind === "dashboard") &&
+    text(m.title, 120, 1) &&
+    personId(m.by) &&
+    time(m.at)
+      ? { kind: m.kind, title: m.title, by: m.by, at: m.at }
+      : null,
+  );
+  return clean.every((m) => m) ? (clean as PrivateMove[]) : null;
 }
 export type FeedKind =
   "data" | "contents" | "links" | "log" | "memories" | "projects" | "sessions" | "team";
@@ -148,6 +284,7 @@ export interface DashboardFeed {
 }
 // One version, with its page and the feeds it reads.
 export interface Dashboard extends DashboardSummary {
+  readScope?: string;
   feeds: DashboardFeed[];
   html: string;
 }
@@ -165,6 +302,7 @@ export interface FeedPayload {
 // The feed read names the version it read, and from piece 3 how that version
 // is arranged now, so a screen sees another screen's change at its next read.
 export interface DashboardData {
+  readScope?: string;
   asOf: string;
   feeds: Record<string, FeedPayload>;
   dashboard: { id: string; version: number } & Partial<DashboardArrangement>;
@@ -308,9 +446,11 @@ export function cleanSummary(v: unknown): DashboardSummary | null {
           v.corners.every((c) => corners.includes(c as Corner))
         ? (v.corners as Corner[])
         : null;
+  const level = cleanLevel(v, v.version);
   if (
     !writes ||
     !shown ||
+    !level ||
     (v.test !== undefined && typeof v.test !== "boolean") ||
     !(v.editsAllowed === undefined || typeof v.editsAllowed === "boolean")
   )
@@ -333,6 +473,7 @@ export function cleanSummary(v: unknown): DashboardSummary | null {
     ...(typeof v.test === "boolean" ? { test: v.test } : {}),
     editsAllowed: v.editsAllowed === true && writes.length > 0,
     corners: shown,
+    ...level,
     ...cleanArrangement(v, v.id.toLowerCase()),
   };
 }
@@ -387,6 +528,10 @@ function cleanWrites(value: unknown): DashboardWrite[] | null {
   });
   return writes.every(Boolean) ? (writes as DashboardWrite[]) : null;
 }
+// The most a dashboard's page may hold, in characters as JavaScript counts
+// them, as the engine's DashboardDraft.MaxHtml: room for a 3D library and the
+// page's own code. A Studio draft's page is held to the same (studioProtocol.ts).
+export const maxPage = 2_000_000;
 // The engine lists at most this many dashboards, the most recently changed
 // first, so a list this long may leave older ones out.
 export const listedMax = 100;
@@ -460,6 +605,10 @@ function cleanFeed(v: unknown): DashboardFeed | null {
       ? { metrics: v.metrics as string[] }
       : {}),
     ...(count(v.limit, 60) ? { limit: v.limit } : {}),
+    // A contents feed whose card gets its whole text in preview too.
+    ...(v.kind === "contents" && typeof v.fullText === "boolean"
+      ? { fullText: v.fullText }
+      : {}),
   };
 }
 // One version with its page, from `{dashboard}`, or null.
@@ -469,7 +618,7 @@ export function cleanDashboard(value: unknown): Dashboard | null {
   if (
     !summary ||
     !object(v) ||
-    !text(v.html, 300_000, 1) ||
+    !text(v.html, maxPage, 1) ||
     !Array.isArray(v.feeds) ||
     v.feeds.length < 1 ||
     v.feeds.length > 12
@@ -477,7 +626,7 @@ export function cleanDashboard(value: unknown): Dashboard | null {
     return null;
   const feeds = v.feeds.map(cleanFeed);
   if (feeds.some((f) => !f)) return null;
-  return { ...summary, feeds: feeds as DashboardFeed[], html: v.html };
+  return { ...summary, ...readScopeOf(object(value) && value.readScope), feeds: feeds as DashboardFeed[], html: v.html };
 }
 // What a version's feeds hold now: each payload passes to the page as it came
 // (the frame can reach nothing else); the app checks only the fields it shows.
@@ -515,6 +664,7 @@ export function cleanDashboardData(value: unknown): DashboardData | null {
   }
   const id = value.dashboard.id.toLowerCase();
   return {
+    ...readScopeOf(value.readScope),
     asOf: value.asOf,
     feeds,
     dashboard: {

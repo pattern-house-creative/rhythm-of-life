@@ -154,6 +154,47 @@ class Report(unittest.TestCase):
         device.adb = lambda *args, check=True: "1700000000456"
         self.assertEqual(device.stamped("input tap 1 2"), (1700000000456, ""))
 
+    def test_only_the_readers_own_cards_are_closed_between_openings(self):
+        device = perf.Device("emulator-5554", "example.invalid", 9557)
+        record = "    Hist  #0: ActivityRecord{1a2b3c u0 %s/io.github.pattern_house_creative.rhythm.launcher.%s t%d}"
+        calls = []
+
+        def closed(*records):
+            calls.clear()
+            listing = "\n".join(record % r for r in records)
+            device.adb = lambda *args, check=True: calls.append(args[1]) or listing
+            return device.close_readers(), calls[1:]
+
+        self.assertEqual(closed(("example.invalid", "MainActivity", 7), ("example.invalid", "ReaderActivity", 12),
+                                ("example.invalid", "ReaderActivity", 9), ("other.invalid", "ReaderActivity", 3)),
+                         (2, ["am stack remove 9", "am stack remove 12"]))
+        # A launcher that shows its reader over Home, in Home's own task: that task is never closed.
+        self.assertEqual(closed(("example.invalid", "MainActivity", 7), ("example.invalid", "ReaderActivity", 7)), (0, []))
+
+
+class Returning(unittest.TestCase):
+    def setUp(self):
+        self.evaluate, self.sleep = perf.evaluate, asyncio.sleep
+
+    def tearDown(self):
+        perf.evaluate, asyncio.sleep = self.evaluate, self.sleep
+
+    def test_a_return_is_timed_on_the_document_that_was_left(self):
+        left = page("r", LEFT, "/launcher.html")
+        device = FakeDevice([[left]])
+        device.stamped = lambda command: (1000, "")
+
+        async def answer(ws_url, expression):
+            return 1180 if expression == "window.__back" else None
+
+        async def at_once(_):
+            return None
+
+        perf.evaluate, asyncio.sleep = answer, at_once
+        self.assertEqual(asyncio.run(perf.returned(device, {"r": left}, (1, 2))), {"visible_ms": 180, "loaded_again": 0})
+        device.listings = [[left, page("n", LEFT, "/launcher.html")]]
+        self.assertEqual(asyncio.run(perf.returned(device, {"r": left}, (1, 2)))["loaded_again"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

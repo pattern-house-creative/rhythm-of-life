@@ -6,13 +6,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { frameDocument, framePolicy } from "../src/dashboardFrame";
 import { cleanDashboardData, cleanWriteAnswer } from "../src/dashboards";
 import { hasAuthoredLauncherPreview } from "../src/launcherPreviewModel";
+import { starterPage } from "../../scripts/starter-page.mjs";
 
-// Agent Team (docs/dev/agent-team.md): the starter's one drill-down page drawn against a team feed and a sessions feed,
-// each control asking through its declared write with the revision, connection or request id it needs.
+// Agent Team (docs/dev/agent-team.md): the starter's drill-down pages, the Sky, the Tower and the Planets, each a view of one shared core,
+// drawn against a team feed and a sessions feed, each control asking through its declared write with the revision,
+// connection or request id it needs.
 
 const starter = (name: string) => readFileSync(resolve(process.cwd(), "../engine/src/Cli/Starter", name), "utf8");
-// The page as the starter saves it (StarterWorkspace.Draft): its launcher marker first, then the shared style, then the page.
-const page = starter("agents.html").replace(/^\s*(<meta[^>]*>)\s*/, (_, meta) => `${meta}\n${starter("style.html")}`);
+// Each page as the starter saves it (StarterWorkspace.Draft): its view put into the shared core, its launcher marker first,
+// then the shared style, then the page.
+const page = starterPage("agents") as string;
+const towerPage = starterPage("tower") as string;
+const planetsPage = starterPage("planets") as string;
 const scripts = (html: string) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
 const connection = "11111111-1111-4111-8111-111111111111";
 const work = "22222222-2222-4222-8222-222222222222";
@@ -103,7 +108,7 @@ function draw(edits: boolean, write = vi.fn().mockResolvedValue({ ok: true, summ
   const buttons = () => [...document.querySelectorAll("button")];
   const find = (label: string) => buttons().find((b) => b.textContent === label)!;
   const press = (label: string) => find(label).click();
-  const tab = (id: "tabSky" | "tabNeeds" | "tabPick") => (document.querySelector(`#${id}`) as HTMLButtonElement).click();
+  const tab = (id: "tabPic" | "tabNeeds" | "tabPick") => (document.querySelector(`#${id}`) as HTMLButtonElement).click();
   // A row's quiet text link.
   const linkIn = (inside: string, label: string) =>
     [...document.querySelectorAll("li.team-row")].find((r) => r.textContent?.includes(inside))!.querySelectorAll<HTMLButtonElement>("button.team-link")
@@ -180,8 +185,9 @@ describe("the Agent Team page", () => {
     expect(document.body.textContent).toContain("Agent Team");
     expect(document.querySelector("#summary")!.textContent).toBe("2 running · 2 need you · 0 at a limit · 2 to pick up");
     // The sky is the default tab: a solar system edge to edge, the projects and the timeline, and no needs or hand-off rows.
-    expect(document.querySelector("#tabSky")!.getAttribute("aria-selected")).toBe("true");
-    expect([shown("paneSky"), shown("paneNeeds"), shown("panePick")]).toEqual([true, false, false]);
+    expect(document.querySelector("#tabPic")!.getAttribute("aria-selected")).toBe("true");
+    expect(document.querySelector("#tabPic")!.textContent).toBe("Sky");
+    expect([shown("panePic"), shown("paneNeeds"), shown("panePick")]).toEqual([true, false, false]);
     expect(document.querySelector(".team-sky")!.closest("section")).toBeNull();
     const labels = [...document.querySelectorAll("#map text")].map((t) => t.textContent);
     expect(labels).toEqual(expect.arrayContaining(["Orchestrator", "DEMO project", "🔒 Personal", "Outside T3", "1 claim"]));
@@ -195,7 +201,7 @@ describe("the Agent Team page", () => {
     const highest = Math.min(...[...document.querySelectorAll("#map ellipse.orbit")].map((e) => Number(e.getAttribute("cy")) - Number(e.getAttribute("ry"))));
     expect(sun.length).toBe(2);
     for (const n of sun) expect(Number(n.getAttribute("y")) + 4).toBeLessThan(highest - 20);
-    expect(document.querySelector("#paneSky")!.textContent).toContain("Done this week: 4 tickets.");
+    expect(document.querySelector("#panePic")!.textContent).toContain("Done this week: 4 tickets.");
     // Calm below the sky: the legend behind a "?" key, a short timeline with "Show more".
     expect(shown("key")).toBe(false);
     click(document.querySelector("#keyButton")!);
@@ -208,7 +214,7 @@ describe("the Agent Team page", () => {
     // Each tab keeps its count; the header with the summary and Pause stays on every tab.
     expect([document.querySelector("#needCount")!.textContent, document.querySelector("#pickCount")!.textContent]).toEqual(["2", "2"]);
     tab("tabNeeds");
-    expect([shown("paneSky"), shown("paneNeeds"), shown("panePick")]).toEqual([false, true, false]);
+    expect([shown("panePic"), shown("paneNeeds"), shown("panePick")]).toEqual([false, true, false]);
     expect(find("⏸ Pause dispatch")).toBeTruthy();
     expect(document.querySelector("#paneNeeds")!.textContent).toContain("agent-demo: Notify the host before joining?");
     expect(find("Approve").className).toBe("primary");
@@ -260,7 +266,7 @@ describe("the Agent Team page", () => {
     expect(document.querySelector("#map")!.innerHTML).not.toContain("Rhythm-work-");
     buttons().find((b) => b.className === "team-go" && b.textContent?.includes("DEMO project"))!.click();
     expect(document.querySelector("#detail")!.textContent).not.toContain("Rhythm-work-");
-    buttons().find((b) => b.className === "team-go" && b.textContent?.startsWith("Worker"))!.click();
+    buttons().find((b) => b.className === "team-go" && b.textContent?.includes(" · Worker · "))!.click();
     const detail = document.querySelector("#detail")!.textContent!;
     expect(detail).toContain("DEMO: notify the host");
     expect(detail).toContain("T3 threadRhythm-work-22222222");
@@ -272,11 +278,12 @@ describe("the Agent Team page", () => {
     expect(node.getAttribute("aria-label")).toBe("DEMO project, needs you");
     expect(node.querySelector(".beacon")).not.toBeNull();
     click(node);
-    expect(shown("paneSky")).toBe(true);
+    expect(shown("panePic")).toBe(true);
     expect(document.querySelector("#crumbs")!.textContent).toContain("Everything›DEMO project");
     // A moon drills further, into its agent there.
     click([...document.querySelectorAll("#map .moon")].find((g) => g.getAttribute("aria-label")?.startsWith("Lead"))!);
-    expect(document.querySelector("#crumbs")!.textContent).toContain("Lead: DEMO lead");
+    // Its crumb names it as every view does: its name, then its ticket.
+    expect(document.querySelector("#crumbs")!.textContent).toMatch(/›[A-Z][a-z]+( \d+)?: DEMO lead$/);
     press("DEMO project");
     // Only the project's own link opens Needs you, filtered to it.
     press("2 need you");
@@ -410,15 +417,16 @@ describe("the Agent Team page", () => {
     expect(needs.split("T3 holds a request").length - 1).toBe(1);
   });
 
-  it("pauses dispatch on its T3, and Approve opens the Projects board", async () => {
+  it("pauses dispatch on its T3, and Approve opens the Projects board at its ticket, Ticket names the board beside", async () => {
     const { press, write, openStar, linkIn, tab } = draw(true);
     press("⏸ Pause dispatch");
     await vi.waitFor(() => expect(write).toHaveBeenCalledWith("dispatch", { mode: "paused", connection }));
     tab("tabNeeds");
     press("Approve");
-    expect(openStar).toHaveBeenCalledWith("rhythm:dashboard:55555555-5555-4555-8555-555555555555");
+    expect(openStar).toHaveBeenCalledWith("rhythm:dashboard:55555555-5555-4555-8555-555555555555", `memory:${ready}`);
+    // Starter version 22: the ticket's star and the board that shows it, so a board open beside shows it there.
     linkIn("record an observation", "Ticket").click();
-    expect(openStar).toHaveBeenCalledWith(`memory:${ready}`);
+    expect(openStar).toHaveBeenLastCalledWith(`memory:${ready}`, { beside: "rhythm:dashboard:55555555-5555-4555-8555-555555555555" });
   });
 
   it("continues a hand-off in T3 under one request id however often it is pressed", async () => {
@@ -445,7 +453,7 @@ describe("the Agent Team page", () => {
     expect(document.querySelector("#detail")!.textContent).toContain("Dispatch pipeline");
     expect(document.querySelector("#detail")!.textContent).toContain("private-main ✓");
     expect(document.querySelector("#tlTitle")!.textContent).toBe("Timeline · DEMO project");
-    buttons().find((b) => b.className === "team-go" && b.textContent?.startsWith("Worker"))!.click();
+    buttons().find((b) => b.className === "team-go" && b.textContent?.includes(" · Worker · "))!.click();
     const detail = document.querySelector("#detail")!;
     expect(detail.textContent).toContain("DEMO worker - demo-agent");
     const input = detail.querySelector("input")!;
@@ -471,7 +479,7 @@ describe("the Agent Team page", () => {
     expect(document.querySelector('#detail select[aria-label="Switch model"]')).not.toBeNull();
     buttons().find((b) => b.textContent === "Everything")!.click();
     buttons().find((b) => b.className === "team-go" && b.textContent?.includes("Outside T3"))!.click();
-    buttons().find((b) => b.className === "team-go" && b.textContent?.startsWith("demo-helper"))!.click();
+    buttons().find((b) => b.className === "team-go" && b.textContent?.includes(" · demo-helper · "))!.click();
     expect(document.querySelector("#detail")!.textContent).toContain("None. Rhythm can't reach a session outside T3.");
     expect(document.querySelector("#detail input")).toBeNull();
   });
@@ -494,52 +502,87 @@ describe("the Agent Team page", () => {
     }
   });
 
-  it("is the Agents starter with its launcher marker first, its feeds and its declared writes", () => {
+  it("is Agent Team's three views, Agents · Sky, Agents · Tower and Agents · Planets, each with its launcher marker first, its feeds and the same declared writes", () => {
     expect(hasAuthoredLauncherPreview(page)).toBe(true);
-    expect(hasAuthoredLauncherPreview(starter("style.html") + starter("projects.html"))).toBe(false);
-    const declared = JSON.parse(starter("agents.json"));
-    expect(declared.feeds.map((f: { name: string; kind: string }) => `${f.name}:${f.kind}`)).toEqual(["team:team", "sessions:sessions", "work:memories", "milestones:memories"]);
+    expect(hasAuthoredLauncherPreview(towerPage)).toBe(true);
+    expect(hasAuthoredLauncherPreview(planetsPage)).toBe(true);
+    // Projects draws its own card too (starter version 20); Groceries leaves the launcher's summary to the app.
+    expect(hasAuthoredLauncherPreview(starterPage("projects") as string)).toBe(true);
+    expect(hasAuthoredLauncherPreview(starter("style.html") + starter("groceries.html"))).toBe(false);
+    const sky = JSON.parse(starter("agents.json")), tower = JSON.parse(starter("tower.json")), planets = JSON.parse(starter("planets.json"));
+    expect([sky.title, tower.title, planets.title]).toEqual(["Agents · Sky", "Agents · Tower", "Agents · Planets"]);
+    for (const read of [sky, planets])
+      expect(read.feeds.map((f: { name: string; kind: string }) => `${f.name}:${f.kind}`)).toEqual(["team:team", "sessions:sessions", "work:memories"]);
+    expect(tower.feeds.map((f: { name: string; kind: string }) => `${f.name}:${f.kind}`)).toEqual(["team:team", "sessions:sessions", "work:memories", "milestones:memories"]);
     // The tower's milestones: open features, as the Projects page counts their pieces.
-    expect(declared.feeds[3]).toEqual({ name: "milestones", kind: "memories", where: { work: true, workType: "feature", state: { not: ["done", "cancelled"] },
+    expect(tower.feeds[3]).toEqual({ name: "milestones", kind: "memories", where: { work: true, workType: "feature", state: { not: ["done", "cancelled"] },
       status: { not: ["deprecated"] } }, limit: 60 });
-    expect(declared.writes.map((w: { kind: string; verb: string }) => `${w.kind}:${w.verb}`))
-      .toEqual(["session:steer", "session:interrupt", "session:model", "session:archive", "session:fresh", "team:answer", "team:dispatch", "team:handoff", "team:pool",
-        "team:limit", "team:rules", "team:close"]);
+    for (const declared of [sky, tower, planets])
+      expect(declared.writes.map((w: { kind: string; verb: string }) => `${w.kind}:${w.verb}`))
+        .toEqual(["session:steer", "session:interrupt", "session:model", "session:archive", "session:fresh", "team:answer", "team:dispatch", "team:handoff", "team:pool",
+          "team:limit", "team:rules", "team:close"]);
   });
 });
 
-describe("the Agent Team page in the app's frame", () => {
-  it("runs with its Tower tab under the frame's content policy: nothing it uses is blocked, and nothing it does throws", async () => {
+describe("the Agent Team pages in the app's frame", () => {
+  // Agent Team's two views as the team feed lists them, each a dashboard of its own.
+  const views = [
+    { view: "sky", label: "Sky", id: "abababab-0000-4000-8000-000000000001", graphId: "rhythm:dashboard:abababab-0000-4000-8000-000000000001", title: "Agents · Sky" },
+    { view: "tower", label: "Tower", id: "abababab-0000-4000-8000-000000000002", graphId: "rhythm:dashboard:abababab-0000-4000-8000-000000000002", title: "Agents · Tower" },
+    { view: "planets", label: "Planets", id: "abababab-0000-4000-8000-000000000003", graphId: "rhythm:dashboard:abababab-0000-4000-8000-000000000003", title: "Agents · Planets" },
+  ];
+  const milestones = { status: "ok", memories: [{ id: "abababab-abab-4bab-8bab-abababababab", preview: "Milestone: DEMO tidy the shed", updatedAt: "2026-11-23T11:00:00Z",
+    work: { type: "feature", state: "active", dependencies: { total: 3, done: 1, cancelled: 0 }, blockedBy: [] } }] };
+  const feeds = { team: { ...team(), views }, sessions: sessions(), work: { status: "ok", memories: [{ id: work, preview: "DEMO: notify the host" }] }, milestones };
+  // A page in the app's own frame document (policy, tokens, bridge), the bridge handed its channel as the app hands it, and
+  // the feeds delivered as the app delivers them to the dashboard `self`.
+  // A page that asks for tilt does so as it first draws, before it says it is ready.
+  async function framed(html: string, self: string, first = ["ready"]) {
+    const errors: string[] = [], sent: { type: string; message?: string; url?: string; star?: string; focus?: string; ask?: boolean; on?: boolean }[] = [];
+    const virtualConsole = new VirtualConsole();
+    // jsdom has no canvas: the tower draws without one, as it must in a frame that gives no context.
+    virtualConsole.on("jsdomError", (e) => { if (!/HTMLCanvasElement/.test(String(e.message))) errors.push(String(e.message)); });
+    const { window } = new JSDOM(frameDocument(html), { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole,
+      beforeParse(w) { w.Element.prototype.scrollIntoView = function () {}; } });
+    const port: { postMessage: (m: (typeof sent)[number]) => void; onmessage: null | ((m: { data: unknown }) => void) } =
+      { postMessage: (m) => sent.push(m), onmessage: null };
+    window.dispatchEvent(Object.assign(new window.Event("message"), { data: { type: "rhythm:init" }, source: window, ports: [port] }));
+    expect(port.onmessage).not.toBeNull();
+    const deliver = async (f: unknown, asOf: string) => {
+      port.onmessage!({ data: { type: "data", payload: { feeds: f, edits: true, mode: "full", asOf, dashboard: { id: self, version: 3, title: "DEMO" } } } });
+      await new Promise((r) => window.setTimeout(r, 20));
+    };
+    await deliver(feeds, "2026-11-23T12:00:00Z");
+    expect(sent.map((m) => m.type)).toEqual(first);
+    const $ = (s: string) => window.document.querySelector(s) as HTMLElement;
+    return { window, $, sent, errors, deliver, port };
+  }
+
+  it("runs the Sky and the Tower under the frame's content policy: nothing they use is blocked, nothing they do throws, and the View row opens the other in place", async () => {
     // Nothing the policy blocks: no request to anywhere, no code made from text, and no storage (the frame has no origin).
     expect(framePolicy).toContain("default-src 'none'");
     expect(framePolicy).not.toContain("unsafe-eval");
     const forbidden = /\b(?:src|href|action)\s*=\s*["'\w]|@import|url\((?!#)|\bfetch\(|XMLHttpRequest|WebSocket|EventSource|localStorage|sessionStorage|indexedDB|\beval\(|new Function|\bimport\(/;
-    expect(page.match(forbidden)?.[0] ?? null).toBeNull();
-    // The page in the app's own frame document (policy, tokens, bridge), the bridge handed its channel as the app hands it.
-    const errors: string[] = [], sent: { type: string; message?: string; url?: string }[] = [];
-    const virtualConsole = new VirtualConsole();
-    // jsdom has no canvas: the tower draws without one, as it must in a frame that gives no context.
-    virtualConsole.on("jsdomError", (e) => { if (!/HTMLCanvasElement/.test(String(e.message))) errors.push(String(e.message)); });
-    const { window } = new JSDOM(frameDocument(page), { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole,
-      beforeParse(w) { w.Element.prototype.scrollIntoView = function () {}; } });
-    const port: { postMessage: (m: { type: string; message?: string; url?: string }) => void; onmessage: null | ((m: { data: unknown }) => void) } =
-      { postMessage: (m) => sent.push(m), onmessage: null };
-    window.dispatchEvent(Object.assign(new window.Event("message"), { data: { type: "rhythm:init" }, source: window, ports: [port] }));
-    expect(port.onmessage).not.toBeNull();
-    const milestones = { status: "ok", memories: [{ id: "abababab-abab-4bab-8bab-abababababab", preview: "Milestone: DEMO tidy the shed", updatedAt: "2026-11-23T11:00:00Z",
-      work: { type: "feature", state: "active", dependencies: { total: 3, done: 1, cancelled: 0 }, blockedBy: [] } }] };
-    const feeds = { team: team(), sessions: sessions(), work: { status: "ok", memories: [{ id: work, preview: "DEMO: notify the host" }] }, milestones };
-    port.onmessage!({ data: { type: "data", payload: { feeds, edits: true, mode: "full", asOf: "2026-11-23T12:00:00Z" } } });
-    await new Promise((r) => window.setTimeout(r, 20));
-    expect(sent.map((m) => m.type)).toEqual(["ready"]);
-    const $ = (s: string) => window.document.querySelector(s) as HTMLElement;
+    for (const html of [page, towerPage, planetsPage]) expect(html.match(forbidden)?.[0] ?? null).toBeNull();
+    // The Sky: its picture, and the View row with the Sky marked and the Tower a tap away, opened through the bridge.
+    const sky = await framed(page, views[0].id);
+    const moons = sky.window.document.querySelectorAll("#map .moon").length;
+    expect(sky.$("#tabPic").textContent).toBe("Sky");
+    expect(sky.$("#twRoot")).toBeNull();
+    expect([sky.$("#views").hidden, sky.$("#views .cur").textContent, sky.$("#views .cur").getAttribute("aria-current")]).toEqual([false, "Sky", "page"]);
+    const toTower = [...sky.window.document.querySelectorAll("#views button")].find((b) => b.textContent === "Tower") as HTMLButtonElement;
+    toTower.click();
+    expect(sky.sent.filter((m) => m.type === "open")).toEqual([{ type: "open", star: views[1].graphId }]);
+    expect([sky.sent.filter((m) => m.type === "error"), sky.errors]).toEqual([[], []]);
+    sky.window.close();
+    // The Tower: a robot's card and each of its actions, a floor's sign, a tap elsewhere, and the View row back to the Sky.
+    const tower = await framed(towerPage, views[1].id, ["tilt", "ready"]);
+    const { window, $, sent, errors } = tower;
     const tap = (n: Element) => n.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
-    // The Tower tab, a robot's card and each of its actions, a floor's sign, a tap elsewhere, and back to the Sky.
-    $("#tabTower").click();
-    expect([$("#twRoot").hidden, ($(".team-sky") as HTMLElement).hidden]).toEqual([false, true]);
+    expect([$("#tabPic").textContent, $("#twRoot").hidden, $(".team-sky")]).toEqual(["Tower", false, null]);
     const robots = () => [...window.document.querySelectorAll("#twFloors [data-key]")];
     // One robot for each of the sky's moons (no orchestrator session here, so no sun's robot either).
-    expect(robots().length).toBe(window.document.querySelectorAll("#map .moon").length);
+    expect(robots().length).toBe(moons);
     expect(robots().length).toBeGreaterThan(2);
     expect($("#twSky").textContent).toContain("DEMO tidy the shed");
     tap(robots().find((b) => b.getAttribute("data-role") === "Lead")!);
@@ -554,11 +597,101 @@ describe("the Agent Team page in the app's frame", () => {
     ($("#twFloors [data-sign]:nth-of-type(1)") as HTMLButtonElement).click();
     (window.document.querySelectorAll("#twFloors [data-sign]")[1] as HTMLButtonElement).click();
     expect($("#detail").textContent).toContain("Dispatch pipeline");
-    port.onmessage!({ data: { type: "data", payload: { feeds: { ...feeds, team: { ...team(), doneThisWeek: 5 } }, edits: true, mode: "full", asOf: "2026-11-23T12:01:00Z" } } });
-    await new Promise((r) => window.setTimeout(r, 20));
-    $("#tabSky").click();
-    expect([$("#twRoot").hidden, ($(".team-sky") as HTMLElement).hidden]).toEqual([true, false]);
+    await tower.deliver({ ...feeds, team: { ...feeds.team, doneThisWeek: 5 } }, "2026-11-23T12:01:00Z");
+    expect($("#views .cur").textContent).toBe("Tower");
+    ([...window.document.querySelectorAll("#views button")].find((b) => b.textContent === "Sky") as HTMLButtonElement).click();
+    expect(sent.filter((m) => m.type === "open")).toEqual([{ type: "open", star: views[0].graphId }]);
     expect(sent.filter((m) => m.type === "error")).toEqual([]);
+    expect(errors).toEqual([]);
+    window.close();
+  });
+
+  it("runs the Planets under the frame's content policy: your system, a planet flown to, a crate on the house opening the board at its ticket, nothing it does throws", async () => {
+    const { window, $, sent, errors } = await framed(planetsPage, views[2].id);
+    // A tap: a press and its release on the same place, heard by the scene.
+    const press = (target: Element) => { for (const type of ["pointerdown", "pointerup"]) target.dispatchEvent(new window.MouseEvent(type, { bubbles: true, clientX: 100, clientY: 100 })); };
+    expect([$("#tabPic").textContent, $("#views .cur").textContent]).toEqual(["Planets", "Planets"]);
+    // Your system: the project as a planet, amber (something there needs you), and Sol on its station.
+    const planet = $('[data-k="planet:agent-demo"]');
+    expect(planet.getAttribute("aria-label")).toMatch(/^DEMO project: .*needs you$/);
+    press(planet);
+    expect($("#plHud").textContent).toContain("All planets");
+    expect($("#detail").textContent).toContain("DEMO project");
+    // The crate on the pad: its card opens the board at the ticket, through the bridge.
+    press($('[data-k="crate:0"]'));
+    expect($("#plCard").textContent).toContain("DEMO: record an observation");
+    ([...window.document.querySelectorAll("#plCard button")].find((b) => b.textContent === "Open it on the board") as HTMLButtonElement).click();
+    await new Promise((r) => window.setTimeout(r, 700));
+    expect(sent.filter((m) => m.type === "open")).toEqual([{ type: "open", star: "rhythm:dashboard:55555555-5555-4555-8555-555555555555", focus: `memory:${ready}` }]);
+    // Needs you's Approve opens it the same way.
+    ($("#tabNeeds") as HTMLButtonElement).click();
+    ([...window.document.querySelectorAll("#paneNeeds button")].find((b) => b.textContent === "Approve") as HTMLButtonElement).click();
+    expect(sent.filter((m) => m.type === "open").at(-1)).toEqual({ type: "open", star: "rhythm:dashboard:55555555-5555-4555-8555-555555555555", focus: `memory:${ready}` });
+    expect(sent.filter((m) => m.type === "write")).toEqual([]);
+    expect(sent.filter((m) => m.type === "error")).toEqual([]);
+    expect(errors).toEqual([]);
+    window.close();
+  });
+
+  it("the Tower asks for tilt through the bridge and slides its robots on the app's reading; its switch tells the app; the Sky asks for none", async () => {
+    const sky = await framed(page, views[0].id);
+    expect(sky.sent.filter((m) => m.type === "tilt")).toEqual([]);
+    sky.window.close();
+    const { window, $, sent, errors, port } = await framed(towerPage, views[1].id, ["tilt", "ready"]);
+    expect(sent[0]).toEqual({ type: "tilt", ask: true });
+    // Until the app says it reads tilt here, there is nothing to switch.
+    expect($("#viewSettings").hidden).toBe(true);
+    port.onmessage!({ data: { type: "tilt", tilt: { available: true, on: true } } });
+    expect($("#viewSettings").hidden).toBe(false);
+    port.onmessage!({ data: { type: "tilt", tilt: { available: true, on: true, x: 0.8, y: 0.6 } } });
+    await new Promise((r) => window.setTimeout(r, 300));
+    type Place = { x: number; home: number; to: number | null };
+    const team = (window as unknown as { __rhythmTeam: { tower: { at: () => Record<string, Place> } } }).__rhythmTeam;
+    expect(Object.values(team.tower.at()).some((p) => p.x > p.home + 1)).toBe(true);
+    ($("#viewSettings .team-switch") as HTMLButtonElement).click();
+    expect(sent.filter((m) => m.type === "tilt")).toEqual([{ type: "tilt", ask: true }, { type: "tilt", on: false }]);
+    // Tilting sends nothing else.
+    expect(sent.filter((m) => !["tilt", "ready"].includes(m.type))).toEqual([]);
+    expect(errors).toEqual([]);
+    window.close();
+  });
+
+  it("a robot of the Tower follows a finger and goes home when let go, and the app is told nothing of it; a press that does not move opens its card", async () => {
+    const { window, $, sent, errors, deliver } = await framed(towerPage, views[1].id, ["tilt", "ready"]);
+    // jsdom lays nothing out: the tower's box is wide, every other one lies inside it.
+    window.Element.prototype.getBoundingClientRect = function (this: Element) {
+      const [at, size] = this.id === "twTower" ? [-4000, 9000] : [0, 800];
+      return { x: at, y: at, left: at, top: at, right: at + size, bottom: at + size, width: size, height: size, toJSON: () => null };
+    };
+    type Place = { x: number; y: number; home: number; to: number | null };
+    const team = (window as unknown as { __rhythmTeam: { tower: { at: () => Record<string, Place> } } }).__rhythmTeam;
+    const robot = () => $("#twFloors g[data-key]");
+    const key = robot().dataset.key!, place = () => team.tower.at()[key];
+    const pointer = (type: string, x: number, y: number) => robot().dispatchEvent(Object.assign(new window.Event(type, { bubbles: true }),
+      { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: x, clientY: y }));
+    const wait = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+    const before = sent.length;
+    pointer("pointerdown", 400, 300);
+    pointer("pointermove", 460, 360);
+    await wait(60);
+    expect(robot().classList.contains("tw-held")).toBe(true);
+    const held = place();
+    expect(held.x).toBeGreaterThan(held.home);
+    expect(held.y).toBeGreaterThan(0);
+    // Fresh feeds under the hand.
+    await deliver(feeds, "2026-11-23T12:01:00Z");
+    expect(place()).toMatchObject({ x: held.x, y: held.y });
+    pointer("pointerup", 460, 360);
+    robot().dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    expect($("#twCard").hidden).toBe(true);
+    await vi.waitFor(() => expect(place()).toMatchObject({ x: held.home, y: 0, to: null }), { timeout: 4000 });
+    expect(robot().classList.contains("tw-held")).toBe(false);
+    // The frame's own words only: the delivery is drawn, and nobody types (said after any press).
+    expect(sent.slice(before).filter((m) => m.type !== "ready" && !("typing" in m))).toEqual([]);
+    pointer("pointerdown", 400, 300);
+    pointer("pointerup", 400, 300);
+    robot().dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    expect($("#twCard").hidden).toBe(false);
     expect(errors).toEqual([]);
     window.close();
   });

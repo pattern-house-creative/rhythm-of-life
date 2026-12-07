@@ -162,9 +162,10 @@ public sealed class MemoryShareTests(DatabaseFixture fixture) : IClassFixture<Da
         var s = fixture.Source;
         var who = await On("share-admin");
         await Scoped.Execute(s, "UPDATE memberships SET role='admin' WHERE person_id='sam'");
+        await Store.CreateProject(who.Alex, new("share-admin-bikes", Scope: "shared"), Mcp, default);
         var plan = (await Store.Create(who.Alex, new("DEMO: the fictional bike rota.", Project: "share-admin-bikes"), Mcp, default)).Id;
         var shared = await Store.Share(who.Alex, plan, null, null, Mcp, default);
-        Assert.Equal(("household", "share-admin-bikes", true), (shared.Subject, shared.Project!.Slug, shared.Project.Created));
+        Assert.Equal(("household", "share-admin-bikes", false), (shared.Subject, shared.Project!.Slug, shared.Project.Created));
         // Sam, an admin, takes it back: into Alex's private scope, never his own. He no longer reads it, and the answer
         // names neither its project there nor whether one was made.
         var back = await Store.Share(who.Sam, plan, "private", null, Mcp, default);
@@ -311,11 +312,11 @@ public sealed class MemoryShareTests(DatabaseFixture fixture) : IClassFixture<Da
         Assert.Equal("forbidden", await MemoryLogins.Refused(() => Store.Share(who.Alex, walk.Id, "shared", null, Mcp, default)));
         Assert.Equal(slotted, await Rows(walk.Id));
         Assert.Equal(capsules, await Scalar("SELECT revision FROM capsule_revisions WHERE subject_id='alex'"));
-        // Shared by Alex at the terminal, a person's step: into a Family project of the same slug, made for it by its
-        // author, listed to every member; its slot left.
+        // A Household collection that already answers to the name can receive the item.
+        await Store.CreateProject(who.Alex, new("share-canal", Scope: "shared"), Mcp, default);
         var shared = await Store.Share(terminal, walk.Id, "shared", null, Cli, default);
         Assert.Equal(["scope", "project", "capsule"], shared.Changed);
-        Assert.True(shared.Project!.Created);
+        Assert.False(shared.Project!.Created);
         var family = shared.Project.Id;
         Assert.NotEqual(own, family);
         Assert.Equal("household|share-canal|share-canal|alex|false", await Scalar(
@@ -352,12 +353,11 @@ public sealed class MemoryShareTests(DatabaseFixture fixture) : IClassFixture<Da
         Assert.Null((await Store.Get(who.Sam, jam, default))!.Project);
         Assert.DoesNotContain(await Store.Projects(who.Sam, new(), default), p => p.Slug == "share-larder");
         Assert.Equal(true, await Scalar("SELECT (detail->>'project_left')::boolean FROM memory_events WHERE memory_id=@id AND event='shared'", ("id", jam)));
-        // From the terminal, a person's own channel, the same share is a person's step: the held project takes the memory
-        // and lists, as a person's write into it would (046).
+        // A single-item share at the terminal cannot publish a hidden collection name either.
         var pickles = (await Store.Create(terminal, new("DEMO: the pickle jars are in the larder.", Project: "share-larder"), Cli, default)).Id;
         var listed = await Store.Share(terminal, pickles, "shared", null, Cli, default);
-        Assert.Equal("share-larder", listed.Project!.Slug);
-        Assert.Contains(await Store.Projects(who.Sam, new(), default), p => p.Slug == "share-larder");
+        Assert.Null(listed.Project);
+        Assert.DoesNotContain(await Store.Projects(who.Sam, new(), default), p => p.Slug == "share-larder");
 
         // A private project a person named with words that read like instructions: an AI client's share makes no Family
         // project of that name, and the memory comes without one.
@@ -381,6 +381,7 @@ public sealed class MemoryShareTests(DatabaseFixture fixture) : IClassFixture<Da
         var db = RecallRows.Db(s);
         var model = new MeaningModel();
         var covered = PassageSources.Of(false, false, true, []);
+        await Store.CreateProject(who.Alex, new("share-orrin", Scope: "shared"), Mcp, default);
         var cafe = (await Store.Create(who.Alex, new("DEMO: the Orrin cafe on Mill Lane opens at eight.", Project: "share-orrin"), Mcp, default)).Id;
         await Passages.Sweep(new EmbeddingBackfill(db), model, covered);
         var recall = new Recall(db, model, covered);
@@ -424,6 +425,52 @@ public sealed class MemoryShareTests(DatabaseFixture fixture) : IClassFixture<Da
         Assert.Equal(0L, await Stars());
         Assert.Equal("complete", await map.Host.Refresh(false, default));
         Assert.Equal(new[] { true, false, false }, await map.Seen(star, who.Alex, who.Sam, map.App));
+    }
+
+    [PostgresFact] public async Task CollectionPrivacyTests_ordinary_feeds_search_and_sky_follow_a_move_before_and_after_rebuild()
+    {
+        var who = await On("collection-map");
+        var p = (await Store.CreateProject(who.Alex, new("DEMO map shelf", Scope: "shared"), Mcp, default)).Project;
+        var note = await Store.Create(who.Alex, new("DEMO Orrin cafe street", Scope: "shared", Project: p.Slug), Mcp, default);
+        var detached = await Store.Create(who.Alex, new("DEMO detached", Scope: "shared", Project: p.Slug), Mcp, default);
+        var db = RecallRows.Db(fixture.Source);
+        var model = new MeaningModel();
+        var covered = PassageSources.Of(false, false, true, []);
+        await Passages.Sweep(new EmbeddingBackfill(db), model, covered);
+        var recall = new Recall(db, model, covered);
+        async Task<bool> Found(Guid reader) => (await recall.Search(reader, new("Orrin cafe", 20), default)).Hits.Any(h => h.Id == note.Id);
+        using var map = await Rebuilt();
+        var feeds = new DashboardFeeds(db, map.Host, new AdapterRegistry([]), MemoryToolSettings.With("tools: on"));
+        var star = MemoryStars.Key("household", note.Id).GraphId;
+        var collection = MemoryStars.ProjectKey("household", p.Id).GraphId;
+        async Task<string> Feed(Guid reader) => (await feeds.Read(reader,
+            [new("text", "contents", star), new("links", "links", collection), new("list", "memories", null!, Where: new(Project: System.Text.Json.JsonSerializer.SerializeToElement(p.Slug)))],
+            false, default)).ToJsonString();
+        Assert.True(await Found(who.Sam));
+        Assert.Contains("DEMO Orrin cafe street", await Feed(who.Sam));
+        await Store.Update(who.Alex, detached.Id, new(Clear: new HashSet<string> { "project" }), null, Mcp, default);
+        await Store.Link(who.Alex, note.Id, detached.Id, "relates_to", null, Mcp, default);
+        var plan = await Store.CollectionPrivacy(who.Alex, p.Id, "private", null, null, Mcp, default);
+        await Store.CollectionPrivacy(who.Alex, p.Id, "private", (string)plan["basis"]!, [], Mcp, default);
+        foreach (var rebuilt in new[] { false, true })
+        {
+            if (rebuilt) Assert.Equal("complete", await map.Host.Refresh(false, default));
+            Assert.False(await Found(who.Sam));
+            Assert.True(await Found(who.Alex));
+            Assert.Null(await map.Text(who.Sam, star));
+            Assert.False(await map.Sees(who.Sam, collection));
+            Assert.DoesNotContain("DEMO Orrin cafe street", await Feed(who.Sam));
+            Assert.DoesNotContain(p.Name, System.Text.Json.JsonSerializer.Serialize(await map.Nodes(who.Sam)));
+            Assert.DoesNotContain(note.Id, (await Store.List(who.Sam, new(Query: "Orrin cafe"), default)).Items.Select(m => m.Id));
+            Assert.NotNull(await Store.Get(who.Sam, detached.Id, default));
+            Assert.Null((await Store.GetVersion(who.Sam, detached.Id, 1, default))!.Version!.Project);
+            Assert.NotNull((await Store.GetVersion(who.Alex, detached.Id, 1, default))!.Version!.Project);
+            using var export = new StringWriter();
+            var summary = await new Knowledge.Cli.MemoryArchive(fixture.Source).Export("sam", export, default);
+            Assert.DoesNotContain(p.Id.ToString(), export.ToString());
+            Assert.DoesNotContain(note.Id.ToString(), export.ToString());
+            Assert.Equal(0, summary.LinksLeftOut);
+        }
     }
 
     sealed record Map(RelationshipHost Host, string State, Guid App) : IDisposable

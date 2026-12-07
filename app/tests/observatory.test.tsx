@@ -181,7 +181,7 @@ describe("primary journeys", () => {
       screen.getByRole("button", { name: "Open Explorer" }),
     );
     await user.type(
-      await screen.findByRole("textbox", { name: "Search knowledge" }),
+      await screen.findByRole("textbox", { name: "Search the sky" }),
       "zzzz",
     );
     expect(await screen.findByText("No stars match your search")).toBeInTheDocument();

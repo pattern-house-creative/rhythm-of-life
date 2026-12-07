@@ -29,4 +29,15 @@ public sealed partial class MemoryStore
         return Write("SELECT share_memory(@principal,@id,@to,@expected,@channel,@client)::text", principal, call, [], ct,
             ("id", NpgsqlDbType.Uuid, memory), ("to", NpgsqlDbType.Text, to ?? "shared"), ("expected", NpgsqlDbType.Integer, expected));
     }
+
+    // Make private (docs/dev/family-accounts.md section 4 (f), migration 127's make_memory_private): a memory a person
+    // wrote goes back to its author's private scope as Share's take-back does; a Family memory nobody wrote is made the
+    // caller's own, once (Make it mine): its author from then on, in its history (unshared, madeMine) and the setup audit,
+    // and the other members are told for 14 days (DashboardStore.Moves). Refused with scopes off (scopes_off).
+    public Task<MemoryWrite> MakePrivate(Guid principal, Guid memory, int? expected, MemoryCall call, CancellationToken ct)
+    {
+        if (call.Key is not null) throw new MemoryRefused("invalid", "Make private takes no idempotency key: making it private again answers unchanged");
+        return Write("SELECT make_memory_private(@principal,@id,@expected,@channel,@client)::text", principal, call, [], ct,
+            ("id", NpgsqlDbType.Uuid, memory), ("expected", NpgsqlDbType.Integer, expected));
+    }
 }

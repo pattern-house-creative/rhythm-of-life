@@ -8,6 +8,7 @@ obj/
 TestResults/
 *.tsbuildinfo
 .vite/
+__pycache__/
 
 # Install-specific files: never committed (see docs/configuration.md)
 .env

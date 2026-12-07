@@ -23,7 +23,9 @@ function SlotLine({
       : slot.state === "duplicate"
         ? `Left out: ${slot.duplicates.length} memories fill it, and it takes one. Take all but one out of it.`
         : slot.state === "omitted"
-          ? `Left out: the slots before it took the capsule's ${maxChars} characters.`
+          ? slot.slot === "charter"
+            ? "Left out: it is longer than the charter's own box."
+            : `Left out: the slots before it took the capsule's ${maxChars} characters.`
           : "No memory fills it.";
   return (
     <li>
@@ -115,7 +117,9 @@ export function MemoryCapsuleCard({
         {status.complete
           ? "Complete: every slot is filled once."
           : `${filled} of ${counted(status.slots.length, "slot", "slots")} filled.`}{" "}
-        {status.chars} of {status.maxChars} characters.
+        {status.slots[0]?.slot === "charter"
+          ? `${status.chars} characters: the charter in a box of its own, the other slots within ${status.maxChars}.`
+          : `${status.chars} of ${status.maxChars} characters.`}
       </p>
       {!status.served && (
         <p className="memory-hint">

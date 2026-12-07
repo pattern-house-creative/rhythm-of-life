@@ -114,11 +114,11 @@ public sealed partial class MemoryStore
               CASE WHEN NOT s.veiled THEN p.slug END,CASE WHEN NOT s.veiled THEN p.name END,CASE WHEN NOT s.held THEN s.content END,s.hold,
               CASE WHEN isfinite(s.valid_from) THEN s.valid_from END,coalesce(s.valid_from='-infinity',false),
               CASE WHEN isfinite(s.valid_until) THEN s.valid_until END,s.written_at,s.retired_at,w.person_id,w.channel,w.client
-            FROM states s LEFT JOIN memory_projects p ON p.id=s.project_id
+            FROM states s LEFT JOIN memory_projects p ON p.id=s.project_id AND {ProjectListed()}
             LEFT JOIN LATERAL (SELECT q.person_id,e.channel,e.client FROM memory_events e LEFT JOIN principals q ON q.id=e.principal_id
               WHERE e.memory_id=@id AND e.revision=s.revision ORDER BY e.id LIMIT 1) w ON true
             WHERE s.revision=@revision
-            """, ("id", id), ("floor", seen.Floor), ("revision", revision));
+            """, ("id", id), ("floor", seen.Floor), ("revision", revision), ("principal", principal));
         await using var r = await cmd.ExecuteReaderAsync(ct);
         if (!await r.ReadAsync(ct)) return new(null, "pruned", seen.OldestKept);
         DateTimeOffset? At(int i) => r.IsDBNull(i) ? null : r.GetFieldValue<DateTimeOffset>(i);

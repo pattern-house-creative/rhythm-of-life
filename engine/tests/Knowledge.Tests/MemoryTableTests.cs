@@ -86,22 +86,33 @@ static class MemoryRows
     public static async Task<Guid> Principal(NpgsqlDataSource source) =>
         await new Principals(source).System("memory-test", default);
 
-    // A database of its own on the test server, dropped by the caller.
+    // A database of its own on the test server, dropped by the caller. Every test that makes one makes it here.
     public static async Task<NpgsqlDataSource> NewDatabase(string name)
     {
-        var server = Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!;
-        await using (var admin = NpgsqlDataSource.Create(server))
-        await using (var create = admin.CreateCommand($"CREATE DATABASE {name}")) await create.ExecuteNonQueryAsync();
-        return NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString);
+        await OnServer($"CREATE DATABASE {name}");
+        return NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!)
+            { Database = name }.ConnectionString);
     }
 
+    // Closes the caller's source and drops its database, with whatever still connects to it.
     public static async Task DropDatabase(NpgsqlDataSource? source, string name)
     {
         if (source is not null) await source.DisposeAsync();
         NpgsqlConnection.ClearAllPools();
+        await OnServer($"DROP DATABASE IF EXISTS {name} WITH (FORCE)");
+    }
+
+    // Making and dropping a database is set-up and cleanup, never what a test checks, so these two get a time-out of
+    // their own. DROP DATABASE waits for a checkpoint of its own, after any already under way, and while every test
+    // class migrates a database at once each checkpoint flushed thousands of files to disk: a drop passed Npgsql's
+    // default 30 s and failed its tests in their cleanup. engine/test-db.sh's server skips those flushes; five minutes
+    // is the bound for a server that doesn't. Every other command keeps the default.
+    static async Task OnServer(string sql)
+    {
         await using var admin = NpgsqlDataSource.Create(Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!);
-        await using var drop = admin.CreateCommand($"DROP DATABASE IF EXISTS {name} WITH (FORCE)");
-        await drop.ExecuteNonQueryAsync();
+        await using var command = admin.CreateCommand(sql);
+        command.CommandTimeout = 300;
+        await command.ExecuteNonQueryAsync();
     }
 }
 
@@ -144,9 +155,9 @@ public sealed class MemoryMigrationTests(DatabaseFixture fixture) : IClassFixtur
     [PostgresFact] public async Task The_memory_tables_hold_the_contracts_fields_and_nothing_writes_them_yet()
     {
         var tables = await MemoryRows.CheckedTables(fixture.Source);
-        Assert.Equal(["admin_events", "capsule_revisions", "insight_events", "made_links", "map_link_dismissals", "memories", "memory_checks", "memory_citations", "memory_commitments", "memory_contradictions", "memory_decision_states", "memory_decisions", "memory_duplicate_flags", "memory_events", "memory_insight_candidates", "memory_insight_events", "memory_link_dismissals", "memory_mirrors", "memory_origins",
+        Assert.Equal(["admin_events", "capsule_revisions", "charter_notices", "charter_notices_seen", "charter_suggestions", "dashboard_household_shares", "dashboard_share_history", "dashboard_share_people", "dashboard_share_writes", "dashboard_shares", "dispatch_work_actions", "dispatch_work_bindings", "goal_learnings", "grill_verdicts", "insight_events", "made_links", "map_link_dismissals", "memories", "memory_checks", "memory_citations", "memory_commitments", "memory_contradictions", "memory_decision_states", "memory_decisions", "memory_duplicate_flags", "memory_events", "memory_insight_candidates", "memory_insight_events", "memory_link_dismissals", "memory_mirrors", "memory_origins",
             "memory_project_aliases", "memory_projects", "memory_requests", "memory_resurface_dismissals", "memory_retraction_flags", "memory_trash", "memory_upstream_tags", "memory_versions",
-            "memory_work", "memory_work_claims", "memory_work_states", "model_limits", "model_moves", "offboardings", "recall_counts", "recall_log", "work_agent_filings", "work_approvals", "work_lanes", "work_receipts"], tables);
+            "memory_work", "memory_work_claims", "memory_work_states", "model_limits", "model_moves", "offboardings", "private_moves", "recall_counts", "recall_log", "vault_items", "vault_keys", "vault_recoveries", "vault_recovery_keys", "work_agent_filings", "work_approvals", "work_goal_findings", "work_goal_looks", "work_lanes", "work_receipts"], tables);
         // Inert until phase 3's tools: a migrated, started install has no memory, project, version, event, trash row,
         // idempotency key, origin (043: an import's) or recall log row (042, off until engine.recallLog says on). Migration 033's checked writers exist, and nothing calls them yet (Core/Memories.cs). The admin
         // audit (037) holds only what the start did: the people it came to know.

@@ -50,6 +50,10 @@ public static class MemoryStars
         CASE WHEN starts_with({alias}.external_id,'{Prefix(account)}') AND substr({alias}.external_id,{Prefix(account).Length + 1}) ~ '{UuidPattern}'
           THEN substr({alias}.external_id,{Prefix(account).Length + 1},36)::uuid END
         """;
+    // SQL: the memory the native star row `alias` stands for, else NULL. A statement that works it out once for each row
+    // (RelationshipEngine.LoadSql) hands it to Served, ReplacedBy, Work and MovedMemoryJoin as `id`, where each would
+    // otherwise work it out again (about 3 us each time on a small server, five times a memory star).
+    public static string MemoryId(string alias) => IdOf(alias, Account);
     // SQL: the row that answers for `alias` in combined retrieval (D-152): for a native memory's star row the memory's own
     // row, whose predicate and hold decide it; none for a native project's star; the row itself for any other row.
     public static string Answering(string alias) =>
@@ -64,30 +68,50 @@ public static class MemoryStars
     // is not held (MemoryStore.ProjectListed, SB-P3-21). Every read of the map takes it, in both modes. With `replaced`
     // (RelationshipCatalog.Replaced, memory.tools on; SB-P4-11) a memory past its end is still served while a live memory
     // of its scope replaced it (migration 049's memory_replaced_by), so the app draws it faded rather than hiding it; an
-    // ended one (replaced by nothing live) is not. Without it the SQL is exactly as before.
-    public static string Served(string alias, bool replaced = false) => $"""
-        CASE WHEN starts_with({alias}.external_id,'{Prefix(Account)}') THEN EXISTS(SELECT 1 FROM resources d
-            WHERE d.id={IdOf(alias, Account)} AND d.provider='{Provider}' AND d.relationship_snapshot IS NULL AND d.external_id=d.id::text
-              AND {Database.Visible("d")} AND NOT EXISTS(SELECT 1 FROM memories m WHERE m.id=d.id
-                AND (m.hold IS NOT NULL OR m.status='deprecated' OR {(replaced ? "(m.valid_until<=now() AND memory_replaced_by(m.id) IS NULL)" : "m.valid_until<=now()")})))
+    // ended one (replaced by nothing live) is not. Without it the SQL is exactly as before. `snapshot`: the star row's
+    // record as SQL, when the statement has read it once already; the row's own column otherwise. `id`: the star's memory
+    // as SQL, when the statement has worked it out once already (MemoryId). A star whose memory stayed in its subject is
+    // served only while every project group on it names a project of that subject that is not held; the live projects are
+    // listed once for the whole statement (one hashed list) rather than looked up for each group (every column compared is
+    // NOT NULL, so NOT IN answers as NOT EXISTS did).
+    public static string Served(string alias, bool replaced = false, string? snapshot = null, string? id = null) => $"""
+        CASE WHEN starts_with({alias}.external_id,'{Prefix(Account)}') THEN EXISTS(SELECT 1 FROM resources d JOIN memories m ON m.id=d.id AND m.subject_id=d.subject_id
+            WHERE d.id={id ?? IdOf(alias, Account)} AND d.provider='{Provider}' AND d.relationship_snapshot IS NULL AND d.external_id=d.id::text
+              AND (d.subject_id<>{alias}.subject_id OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(coalesce(nullif({snapshot ?? alias + ".relationship_snapshot"}->'Groups','null'::jsonb),'[]')) g
+                WHERE starts_with(g->>'Id','memory:project:')
+                  AND (d.subject_id,substr(g->>'Id',16)) NOT IN (SELECT p.subject_id,p.id::text FROM memory_projects p WHERE NOT p.held)))
+              AND {Database.Visible("d")} AND m.hold IS NULL AND m.status<>'deprecated'
+              AND (m.valid_until IS NULL OR m.valid_until>now(){(replaced ? " OR memory_replaced_by(m.id) IS NOT NULL" : "")}))
           WHEN starts_with({alias}.external_id,'{Prefix(ProjectAccount)}') THEN EXISTS(SELECT 1 FROM memory_projects p
-            WHERE p.id={IdOf(alias, ProjectAccount)} AND {MemoryStore.ProjectListed()})
+            WHERE p.id={IdOf(alias, ProjectAccount)} AND p.subject_id={alias}.subject_id AND {MemoryStore.ProjectListed()})
           ELSE false END
         """;
 
+    // A pass can finish under the old subject after a move. The reader gets a star built from the live
+    // memory in that case. The old title, groups, references, embeddings and derived edges stay out. `id`: the star's
+    // memory as SQL (MemoryId of `s`, or the same worked out once already).
+    internal static string MovedMemoryJoin(string id) => $"""
+        LEFT JOIN memories moved ON s.provider='{Provider}' AND moved.id={id} AND moved.subject_id<>s.subject_id
+        """;
+
+    internal static DiscoveryRecord Moved(Guid id, string subject, string currentText, DateTimeOffset observed) =>
+        new(Key(subject, id), subject == "household" ? "shared" : "private", "memory", SecondBrainAdapter.Title(currentText),
+            null, null, null, observed, [], Groups: [Scope(subject)]);
+
     // SQL: for the native memory star row `alias`, the memory that replaced its memory now (migration 049's state replaced:
     // past its end, not deprecated, and memory_replaced_by names a live one of its scope), else NULL; judged at each read,
-    // as Served is, so a supersede or a retraction reaches the map with no pass between (SB-P4-11).
-    public static string ReplacedBy(string alias) => $"""
+    // as Served is, so a supersede or a retraction reaches the map with no pass between (SB-P4-11). `id` as Served's.
+    public static string ReplacedBy(string alias, string? id = null) => $"""
         CASE WHEN starts_with({alias}.external_id,'{Prefix(Account)}') THEN (SELECT memory_replaced_by(m.id) FROM memories m
-            WHERE m.id={IdOf(alias, Account)} AND m.valid_until<=now() AND m.status<>'deprecated') END
+            WHERE m.id={id ?? IdOf(alias, Account)} AND m.valid_until<=now() AND m.status<>'deprecated') END
         """;
 
     // SQL: for the native memory star row `alias`, its memory's work properties now (migration 079's memory_work_json), else
-    // NULL; judged at each read, as ReplacedBy is, so a work item made or moved reaches the map with no pass between.
-    public static string Work(string alias) => $"""
+    // NULL; judged at each read, as ReplacedBy is, so a work item made or moved reaches the map with no pass between. `id`
+    // as Served's.
+    public static string Work(string alias, string? id = null) => $"""
         CASE WHEN starts_with({alias}.external_id,'{Prefix(Account)}') THEN (SELECT memory_work_json(w.work_type,w.state,w.priority)::text
-            FROM memory_work w WHERE w.memory_id={IdOf(alias, Account)}) END
+            FROM memory_work w WHERE w.memory_id={id ?? IdOf(alias, Account)}) END
         """;
 
     // A native memory's text when its star is opened: read from the memory tables at that moment through the reader's

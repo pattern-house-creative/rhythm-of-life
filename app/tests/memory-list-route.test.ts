@@ -234,6 +234,41 @@ it("reads a capsule's slots only in their fixed order, and only those of its kin
   ).not.toHaveProperty("text");
 });
 
+it("reads a project's charter first, and only when something is in its slot (migration 130)", () => {
+  const example = fixture("app_memories.capsule_status.example.json");
+  const charter = {
+    slot: "charter",
+    state: "filled",
+    filledBy: "6d3c2a10-0000-4000-8000-000000000130",
+    duplicates: [],
+    invalid: [],
+    waiting: [],
+  };
+  const read = cleanMemoryAnswer("capsule_status", {
+    ...example,
+    slots: [charter, ...example.slots],
+  }) as { slots: { slot: string }[] } | null;
+  expect(read?.slots.map((s) => s.slot)).toEqual([
+    "charter",
+    "current-state",
+    "decisions",
+    "open-questions",
+  ]);
+  expect(
+    cleanMemoryAnswer("capsule_status", {
+      ...example,
+      slots: [...example.slots, charter],
+    }),
+  ).toBeNull();
+  expect(
+    cleanMemoryAnswer("capsule_status", {
+      ...example,
+      kind: "core",
+      slots: [charter, ...example.slots],
+    }),
+  ).toBeNull();
+});
+
 it("reads a project an engine from before the project writes sends, with nothing it does not say", () => {
   const read = (name: string) =>
     (

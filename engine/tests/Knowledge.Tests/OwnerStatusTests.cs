@@ -210,7 +210,7 @@ public sealed partial class DispatchTests
         Assert.Equal("state is backlog, ready, active, review, done or cancelled.", await StatusRefused(writer, s, page, new { work = item, revision = rev, state = "finished" }));
         Assert.StartsWith("summary is one line", await StatusRefused(writer, s, page, new { work = item, revision = rev, state = "done" }));
         Assert.Equal("A summary goes with Done or Cancelled only.", await StatusRefused(writer, s, page, new { work = item, revision = rev, state = "ready", summary = "DEMO why." }));
-        Assert.Equal("Delete takes the ticket and its revision only: no state or summary.", await StatusRefused(writer, s, page, new { work = item, revision = rev, delete = true, state = "done" }));
+        Assert.Equal("Delete takes the ticket and its revision only: no state, summary or call.", await StatusRefused(writer, s, page, new { work = item, revision = rev, delete = true, state = "done" }));
         Assert.Equal("delete is true, to move the ticket to the trash.", await StatusRefused(writer, s, page, new { work = item, revision = rev, delete = false }));
         Assert.Equal($"The ticket changed since this page read it (revision {rev} now). Reload, then delete it again",
             await StatusRefused(writer, s, page, new { work = item, revision = rev - 1, delete = true }));

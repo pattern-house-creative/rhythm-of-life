@@ -30,11 +30,11 @@ public sealed class MemoryWorkToolTests
         Assert.Equal(Made(Before).Concat(MemoryTools.WorkTools).Append("dispatch_handoff").Order(), Made(All).Order());
         Assert.Throws<ConfigException>(() => MemorySettings.From(MemoryToolSettings.With("work: yes")));
         // Append and update explain ticket summaries. History names work events, get its answer's member, remember says
-        // which tool project work goes to, the map's read what a star's work says, link its depends_on (080), and the
+        // which tool project work goes to, the map's read what a star's work says, link and unlink its depends_on (080, 150), and the
         // dashboard tools a memories feed's work filters and fields (docs/dev/screens.md 10.12).
         var all = HarnessTools.Create(All, []).ToDictionary(t => t.ProtocolTool.Name, t => t.ProtocolTool);
         foreach (var tool in HarnessTools.Create(Before, []).Select(t => t.ProtocolTool))
-            if (tool.Name is "history" or "get" or "append" or "update" or "remember" or "get_relationship_graph" or "link" or "save_dashboard" or "dashboard_data")
+            if (tool.Name is "history" or "get" or "append" or "update" or "remember" or "get_relationship_graph" or "link" or "unlink" or "save_dashboard" or "dashboard_data")
                 Assert.StartsWith(tool.Description!, all[tool.Name].Description);
             else Assert.Equal(tool.Description, all[tool.Name].Description);
         Assert.Contains("workType", all["save_dashboard"].Description);
@@ -73,12 +73,12 @@ public sealed class MemoryWorkToolTests
         var claim = all[MemoryTools.ClaimWorkTool];
         Assert.Equal((false, false, false, false), (claim.Annotations!.ReadOnlyHint, claim.Annotations.DestructiveHint, claim.Annotations.IdempotentHint,
             claim.Annotations.OpenWorldHint));
-        Assert.Equal(["branch", "claim_id", "expected_revision", "id", "label"], claim.InputSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["branch", "claim_id", "dispatch_proof", "expected_revision", "id", "label"], claim.InputSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Contains("2 hours", claim.Description);
         var release = all[MemoryTools.ReleaseWorkTool];
         Assert.Equal((false, false, true, false), (release.Annotations!.ReadOnlyHint, release.Annotations.DestructiveHint, release.Annotations.IdempotentHint,
             release.Annotations.OpenWorldHint));
-        Assert.Equal(["claim_id", "id"], release.InputSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["claim_id", "dispatch_proof", "id"], release.InputSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal(["claim_id", "id"], release.InputSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString()!).Order(StringComparer.Ordinal));
         Assert.Contains($"at most {MemoryWork.SummaryMax} characters", update.Description);
         // report_work (the work layer, 102): listed with the work tools, with its hints and arguments.
@@ -88,6 +88,7 @@ public sealed class MemoryWorkToolTests
         Assert.Equal(["claim_id", "expected_revision", "kind", "outcome", "report_id", "ticket"],
             report.InputSchema.GetProperty("required").EnumerateArray().Select(r => r.GetString()!).Order(StringComparer.Ordinal));
         Assert.Contains("closing", report.Description);
+        Assert.True(report.InputSchema.GetProperty("properties").TryGetProperty("dispatch_proof", out _));
         // Each lists its contract's answer: the same members, in the same order, and the same required ones.
         foreach (var name in MemoryTools.WorkTools)
         {
@@ -98,8 +99,20 @@ public sealed class MemoryWorkToolTests
             var success = contract["anyOf"]![0]!;
             if (success["$ref"] is { } reference)
                 success = JsonNode.Parse(File.ReadAllText(Path.Combine(Schemas.Folder("mcp"), "memory.defs.schema.json")))!["$defs"]![((string)reference!).Split('/')[^1]]!;
-            Assert.Equal(success["properties"]!.AsObject().Select(p => p.Key), listed.GetProperty("properties").EnumerateObject().Select(p => p.Name));
-            Assert.Equal(success["required"]!.AsArray().Select(r => (string)r!), listed.GetProperty("required").EnumerateArray().Select(r => r.GetString()));
+            var fields = success["properties"]!.AsObject().Select(p => p.Key);
+            var normal = listed;
+            if (name is MemoryTools.ClaimWorkTool or MemoryTools.ReleaseWorkTool or MemoryTools.ReportWorkTool)
+            {
+                var variants = listed.GetProperty("anyOf");
+                normal = variants[0];
+                var pending = JsonNode.Parse(File.ReadAllText(Path.Combine(Schemas.Folder("mcp"), "memory.defs.schema.json")))!["$defs"]!["workConfirmation"]!;
+                Assert.Equal("memory.defs.schema.json#/$defs/workConfirmation", (string?)contract["anyOf"]![1]!["$ref"]);
+                Assert.Equal(pending["properties"]!.AsObject().Select(p => p.Key), variants[1].GetProperty("properties").EnumerateObject().Select(p => p.Name));
+                Assert.Equal(pending["required"]!.AsArray().Select(r => (string)r!), variants[1].GetProperty("required").EnumerateArray().Select(r => r.GetString()));
+                fields = fields.Union(pending["properties"]!.AsObject().Select(p => p.Key));
+            }
+            Assert.Equal(fields, listed.GetProperty("properties").EnumerateObject().Select(p => p.Name));
+            Assert.Equal(success["required"]!.AsArray().Select(r => (string)r!), normal.GetProperty("required").EnumerateArray().Select(r => r.GetString()));
             foreach (var token in new[] { "{people}", "{subjects}", "{first}", "{instance}" }) Assert.DoesNotContain(token, all[name].Description);
         }
         // tools/list leaves them out unless both are on, whatever the server was made with.

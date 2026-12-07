@@ -312,6 +312,104 @@ public sealed partial class DispatchTests
         Assert.Equal(0L, await Count("SELECT count(*) FROM memory_work_claims WHERE memory_id=ANY(@i)", ("i", new[] { item, feature })));
     }
 
+    [PostgresFact] public Task Arrival_ReachesALeadWaitingOnADelegate_OnThePassAfterAdmission() => BusyArrival(waitingOnWorker: true);
+
+    [PostgresFact] public Task Arrival_SteersTheActiveRun_OnThePassAfterAdmission() => BusyArrival(waitingOnWorker: false);
+
+    async Task BusyArrival(bool waitingOnWorker)
+    {
+        await Clean();
+        var t3 = new FakeT3();
+        var s = await Start(t3);
+        var (c, board) = await Pooled(s, t3);
+        var (first, _, lead) = await Handed(s, board, "Repair the fence.");
+        var thread = t3.Threads[lead];
+        var run = thread.Runs[^1].Id;
+        const string timing = "You decide when to start each ticket and how it fits with your current work.";
+        var brief = (string)t3.Launches[^1]["message"]!;
+        Assert.Contains(timing, brief);
+        Assert.Contains("If starting later, recheck the ticket, grant and resolved target.", brief);
+        var worker = Delegate(t3, lead, "t3/demo-fence");
+        if (waitingOnWorker)
+        {
+            Finish(t3, lead);
+            thread.Status = "waiting";
+            thread.BackgroundTasks = 1;
+            thread.BackgroundKind = "subagent";
+        }
+        await s.Runtime.ObserveAll(default);
+        var observed = (await s.Runtime.Agents.Thread(c.Id, lead, default))!;
+        Assert.Equal(waitingOnWorker ? "waiting" : "running", observed.Status);
+        Assert.Equal(waitingOnWorker ? null : run, observed.ActiveRun);
+
+        var (item, grant, destination) = await Handed(s, board, "Paint the gate.");
+        Assert.Equal(lead, destination);
+        Assert.False(Assert.Single(await NoticesOf(item, "arrival")).Told);
+        await Pass(s);
+        Assert.True(Assert.Single(await NoticesOf(item, "arrival")).Told);
+        var message = Assert.Single(thread.Items, m => m.Text.Contains($"- arrival on ticket {item:D}"));
+        Assert.Contains($"approved and handed to you (approval {grant:D}). {timing} Its workers run on alpha:", message.Text);
+        if (!waitingOnWorker) Assert.Equal(run, message.Run);
+        Assert.Equal("running", t3.Threads[worker].Status);
+        Assert.Equal("ready", await State(item));
+        Assert.Equal(await LeadOf(first), await LeadOf(item));
+        await Pass(s);
+        Assert.Single(thread.Items, m => m.Text.Contains($"- arrival on ticket {item:D}"));
+        Assert.Equal(1L, await Count("""
+            SELECT count(*) FROM dispatch_log w JOIN dispatch_log n ON w.detail->'notices' @> jsonb_build_array(n.id)
+              WHERE w.event='woken' AND w.detail->>'thread'=@l AND n.event='arrival' AND n.ticket=@i
+            """, ("l", lead), ("i", item)));
+    }
+
+    [PostgresFact] public async Task Arrival_GetsSpaceInTheNextBoundedWake_OrdinaryNoticesKeepTheirInterval()
+    {
+        await Clean();
+        var t3 = new FakeT3();
+        var s = await Start(t3);
+        var (c, board) = await Pooled(s, t3);
+        var (first, _, lead) = await Handed(s, board, "Plant the hedge.");
+        await s.Runtime.ObserveAll(default);
+        var leadId = await LeadOf(first);
+        var item = await Work(s, "Water the hedge.");
+        await Receipt(s, board, $"dispatch/1 {Demo} +{item}");
+        for (var i = 0; i < 2 * Dispatcher.WakeMax; i++)
+            await s.Store.Notice(c.Id, "followup", first, "lead", leadId, null, null, $"demo-hedge-{i}", default);
+        await Pass(s); // One full wake, then admission.
+        await s.Runtime.Reconcile(default);
+        Assert.Equal(Dispatcher.WakeMax, (await NoticesOf(first, "followup")).Count(n => !n.Told));
+        Assert.False(Assert.Single(await NoticesOf(item, "arrival")).Told);
+        await Pass(s);
+        Assert.True(Assert.Single(await NoticesOf(item, "arrival")).Told);
+        Assert.Single(t3.Threads[lead].Items, m => m.Text.Contains($"- arrival on ticket {item:D}"));
+        await s.Runtime.Reconcile(default);
+        await Pass(s);
+        Assert.Single(await NoticesOf(first, "followup"), n => !n.Told);
+    }
+
+    [PostgresFact] public async Task Arrival_RequestedAgainForALaterStart_PicksFromCurrentUsage()
+    {
+        await Clean();
+        var t3 = new FakeT3();
+        var s = await Start(t3);
+        var (c, board) = await Pooled(s, t3);
+        var (item, _, lead) = await Handed(s, board, "Repair the handcart.");
+        Assert.Contains("Workers for these tickets run on alpha:", t3.Threads[lead].Items[^1].Text);
+        await s.Runtime.ObserveAll(default);
+        await new ModelStore(fixture.Source).Limit(c.Id, "acct-a", "model-one", "five_hour", DateTimeOffset.UtcNow.AddHours(1), "notice", 0, null, null, "observed", null, default);
+        await s.Dispatch.Decide(Guid.NewGuid(), FakeT3.Manual, new JsonObject
+        {
+            ["project"] = Demo, ["op"] = "wake", ["lead"] = (await LeadOf(item))!.Value.ToString("D"), ["tickets"] = new JsonArray(item.ToString("D")),
+        }, default);
+        await Pass(s);
+        Assert.DoesNotContain(t3.Threads[lead].Items, m => m.Text.Contains($"- arrival on ticket {item:D}"));
+        Finish(t3, lead);
+        await Pass(s);
+        await Pass(s);
+        var refreshed = Assert.Single(t3.Threads[lead].Items, m => m.Text.Contains($"- arrival on ticket {item:D}"));
+        Assert.Contains("Its workers run on beta:", refreshed.Text);
+        Assert.Equal("ready", await State(item));
+    }
+
     // 18h. A wake waits while its thread holds the owner's question, and while it waits for a model; it goes after.
     [PostgresFact] public async Task Wake_SkipsAThreadAskingTheOwner_AndOneWaitingForAModel()
     {
@@ -328,7 +426,7 @@ public sealed partial class DispatchTests
         // Asking the owner: held.
         var asked = t3.Ask(lead, "req-demo-fence", FakeT3.Item("DEMO which wood?", ("Oak", null, null), ("Larch", null, null)));
         await s.Runtime.ObserveAll(default);
-        var first = (await s.Store.Notice(c.Id, "followup", item, "lead", leadId, await Rev(item), null, "demo-wake-asking", default))!.Value;
+        var first = (await s.Store.Notice(c.Id, "arrival", item, "lead", leadId, await Rev(item), null, "demo-wake-asking", default))!.Value;
         await s.Dispatch.Wake(p, c, [], default);
         Assert.False(await Told(first));
         asked.Status = "resolved";
@@ -340,7 +438,7 @@ public sealed partial class DispatchTests
             INSERT INTO model_moves(connection_id,thread,role,why,from_instance,from_model,source_run,state,key)
               VALUES(@c,@t,'lead','limit','acct-a','model-one','run-demo-wait','waiting','limit:demo-wake-wait')
             """, ("c", c.Id), ("t", lead));
-        var second = (await s.Store.Notice(c.Id, "followup", item, "lead", leadId, await Rev(item), null, "demo-wake-model", default))!.Value;
+        var second = (await s.Store.Notice(c.Id, "arrival", item, "lead", leadId, await Rev(item), null, "demo-wake-model", default))!.Value;
         // The first wake settled and an hour ago, so only the model wait can hold this one.
         await MemoryRows.Run(fixture.Source, "UPDATE agent_actions SET state='confirmed',created_at=created_at-interval '1 hour' WHERE target=@t AND verb='steer'", ("t", lead));
         await s.Dispatch.Wake(p, c, [], default);
@@ -348,6 +446,35 @@ public sealed partial class DispatchTests
         await MemoryRows.Run(fixture.Source, "UPDATE model_moves SET state='done',to_instance='acct-a',to_model='model-one' WHERE key='limit:demo-wake-wait'");
         await s.Dispatch.Wake(p, c, [], default);
         Assert.True(await Told(second));
+    }
+
+    [PostgresFact] public async Task Arrival_WaitsThroughAPauseAndAnExhaustedWorkerTarget()
+    {
+        await Clean();
+        var t3 = new FakeT3();
+        var s = await Start(t3);
+        var (c, board) = await Pooled(s, t3);
+        var (_, _, lead) = await Handed(s, board, "Repair the wheelbarrow.");
+        await s.Runtime.ObserveAll(default);
+        var (item, _, _) = await Handed(s, board, "Paint the handles.", ["model-require:alpha"]);
+        var thread = t3.Threads[lead];
+        await s.Store.SetMode(s.App, c.Id, DispatchSettings.Paused, "DEMO", default);
+        await Pass(s);
+        Assert.False(Assert.Single(await NoticesOf(item, "arrival")).Told);
+        Assert.DoesNotContain(thread.Items, m => m.Text.Contains(item.ToString("D")));
+
+        var models = new ModelStore(fixture.Source);
+        await models.Limit(c.Id, "acct-a", "model-one", "five_hour", DateTimeOffset.UtcNow.AddHours(1), "notice", 0, null, null, "observed", null, default);
+        await s.Store.SetMode(s.App, c.Id, DispatchSettings.On, "DEMO", default);
+        await Pass(s);
+        Assert.False(Assert.Single(await NoticesOf(item, "arrival")).Told);
+        Assert.DoesNotContain(thread.Items, m => m.Text.Contains(item.ToString("D")));
+        Assert.Equal(1L, await Count("SELECT count(*) FROM work_approvals WHERE ticket=@t AND waiting_until>now()", ("t", item)));
+
+        await models.ClearLimit(c.Id, "acct-a", ["model-one", "*"], s.App, default);
+        await Pass(s);
+        Assert.True(Assert.Single(await NoticesOf(item, "arrival")).Told);
+        Assert.Contains("Its workers run on alpha:", Assert.Single(thread.Items, m => m.Text.Contains($"- arrival on ticket {item:D}")).Text);
     }
 
     // 18i. What the feeds give: Projects' work.dispatch and Agent Team's summary in the contract's shape; a lead and a worker
@@ -582,7 +709,8 @@ public sealed partial class DispatchTests
         var t3 = new FakeT3();
         var s = await Start(t3);
         var (c, _) = await Pooled(s, t3, mode: DispatchSettings.Paused);
-        var household = (Guid)(await MemoryRows.Scalar(fixture.Source, "SELECT id FROM memory_projects WHERE subject_id='household' AND slug=@s", ("s", Demo)))!;
+        var item = await Work(s, "Check the garden.");
+        var household = (Guid)(await MemoryRows.Scalar(fixture.Source, "SELECT project_id FROM memories WHERE id=@i", ("i", item)))!;
         async Task<object?> Of(Guid project) => await MemoryRows.Scalar(fixture.Source, "SELECT dispatch_connection_of(@p)", ("p", project));
         Assert.Equal(c.Id, await Of(household));
         var own = Guid.NewGuid();
@@ -661,12 +789,12 @@ public sealed partial class DispatchTests
     };
 
     // The harness tools in process, as an AI client reaches them over /mcp, for the household's own login.
-    async Task<MemoryToolClient> HandoffTools(Stack s)
+    async Task<MemoryToolClient> HandoffTools(Stack s, Database? database = null)
     {
         var config = MemoryToolSettings.With("tools: on, work: on");
         var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<Microsoft.AspNetCore.Http.IHttpContextAccessor>(services, new HarnessLogin(s.House));
-        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, fixture.Db);
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, database ?? fixture.Db);
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, config);
         Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, new Retrieval(fixture.Db));
         var registry = s.Host.Registry;

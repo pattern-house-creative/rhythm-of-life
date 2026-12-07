@@ -10,7 +10,8 @@
       "revision": 4,
       "ends": ["lead"],
       "warning": "A lead is working on this ticket: changing it ends that work and tells the lead.",
-      "pieces": null
+      "pieces": null,
+      "releaseCall": false
     },
     "close": null,
     "note": {

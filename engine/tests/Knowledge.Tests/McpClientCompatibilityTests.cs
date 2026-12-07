@@ -34,14 +34,19 @@ sealed class McpEngine : IAsyncDisposable
     public volatile bool Ready = true;
     WebApplication app = null!;
 
+    Uri? kestrel;
+
+    // `kestrel`: on a real Kestrel server on a free local port with the engine's own limits (Engine.Limits, the 512 KiB
+    // body every request gets), where the in-memory server has none; Handler() then reaches it with the Host `engine`.
     public static async Task<McpEngine> Start(RhythmConfig config, Database? database = null, Func<string, CancellationToken, Task<Caller?>>? door = null,
-        WriteLimit? limit = null, Action<IServiceCollection>? more = null)
+        WriteLimit? limit = null, Action<IServiceCollection>? more = null, bool kestrel = false)
     {
         // The tool descriptions name the settings' people (ToolText), as every test's settings do: alex, sam, household.
         TestSettings.Use();
         var engine = new McpEngine();
         var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.UseTestServer();
+        if (kestrel) { builder.WebHost.UseUrls("http://127.0.0.1:0"); builder.WebHost.ConfigureKestrel(Engine.Limits); }
+        else builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         // Without a database every call here is answered before one is reached: example.invalid never resolves.
         var db = database ?? new Database(Npgsql.NpgsqlDataSource.Create("Host=example.invalid;Database=none"));
@@ -60,10 +65,22 @@ sealed class McpEngine : IAsyncDisposable
         app.MapMcp("/mcp");
         await app.StartAsync();
         engine.app = app;
+        if (kestrel) engine.kestrel = new Uri(app.Urls.Single());
         return engine;
     }
 
-    public HttpMessageHandler Handler() => app.GetTestServer().CreateHandler();
+    public HttpMessageHandler Handler() => kestrel is { } address ? new ToKestrel(address) : app.GetTestServer().CreateHandler();
+
+    // A request for http://engine/... sent to the Kestrel server's own address, with `engine` still its Host.
+    sealed class ToKestrel(Uri address) : DelegatingHandler(new SocketsHttpHandler())
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.Headers.Host = request.RequestUri!.Authority;
+            request.RequestUri = new UriBuilder(request.RequestUri) { Host = address.Host, Port = address.Port }.Uri;
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
 
     // An MCP SDK client over Streamable HTTP, as Claude Code, the Inspector and most clients connect. `authorization` is
     // the whole header (null: none), `version` the protocol it asks for (null: the SDK's newest).

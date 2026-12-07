@@ -20,6 +20,8 @@ public sealed partial class RhythmConfig
     public DemoSection Demo { get; init; } = new();
     public EngineSection Engine { get; init; } = new();
     public AppSection App { get; init; } = new();
+    // Dashboard sharing, off on every install (SharingSettings reads and checks it; docs/dev/sharing.md).
+    public SharingSection? Sharing { get; init; } = new();
     public GraphSection Graph { get; init; } = new();
     public HealthSection Health { get; init; } = new();
     public Dictionary<string, Dictionary<string, object?>> Adapters { get; init; } = [];
@@ -64,9 +66,9 @@ public sealed partial class RhythmConfig
                 if (rule is null || string.IsNullOrEmpty(rule.Host) || rule.Host.EndsWith('.') || rule.Host.Length > 253
                     || Uri.CheckHostName(rule.Host) == UriHostNameType.Unknown || !allowed.Contains(rule.Host) || !seen.Add(rule.Host))
                     throw new ConfigException("engine.hostRoles needs a distinct hostname from engine.allowedHosts, without a port or final dot");
-                if (rule.Roles is null || rule.Roles.Count is < 1 or > 6 || rule.Roles.Distinct().Count() != rule.Roles.Count
-                    || rule.Roles.Any(r => r is not ("harness" or "reader" or "app" or "ingest" or "capture" or "work-hook")))
-                    throw new ConfigException("engine.hostRoles roles are one or more distinct values: harness, reader, app, ingest, capture, work-hook");
+                if (rule.Roles is null || rule.Roles.Count is < 1 or > 7 || rule.Roles.Distinct().Count() != rule.Roles.Count
+                    || rule.Roles.Any(r => r is not ("harness" or "reader" or "app" or "ingest" or "capture" or "work-hook" or "share-door")))
+                    throw new ConfigException("engine.hostRoles roles are one or more distinct values: harness, reader, app, ingest, capture, work-hook, share-door");
             }
         }
 
@@ -96,8 +98,23 @@ public sealed partial class RhythmConfig
         public string? CredentialExpiry { get; init; }
         // The app's address that `rhythm up` prints for people; nothing else reads it.
         public string? PublicUrl { get; init; }
-        // Viewer sessions in the app, off or on (ViewerSettings reads and checks it); absent or empty means off.
+        // Signing in to the app: off, on or required (ViewerSettings reads and checks it); absent or empty means off.
         public string? Viewers { get; init; }
+    }
+    public sealed class SharingSection
+    {
+        public string? Enabled { get; init; }
+        public string? Address { get; init; }
+        public string? Team { get; init; }
+        public string? Audience { get; init; }
+        public int Days { get; init; } = 30;
+        public int MaxDays { get; init; } = 365;
+        public SharingCloudflareSection? Cloudflare { get; init; }
+    }
+    public sealed class SharingCloudflareSection
+    {
+        public string? Account { get; init; }
+        public string? Policy { get; init; }
     }
     public sealed class GraphSection
     {
@@ -310,7 +327,7 @@ public sealed partial class RhythmConfig
         _ = EmbeddingSettings.From(this);
         // memory.scopes: off or on (accepted since phase 1's exit, MemorySettings).
         if (MemorySettings.From(this).Refusal() is { } refused) throw new ConfigException(refused);
-        // app.viewers: off or on, and on refused until the owner approves viewer sessions (ViewerSettings, D-046).
+        // app.viewers: off, on or required (ViewerSettings; docs/security.md, Signing in).
         if (ViewerSettings.From(this).Refusal() is { } viewers) throw new ConfigException(viewers);
         // engine.recall and engine.searchKnowledge: known values, and the combined search_knowledge only where ranking is on.
         if (RecallSettings.Refusal(this) is { } recall) throw new ConfigException(recall);
@@ -318,6 +335,8 @@ public sealed partial class RhythmConfig
         if (NightlySettings.Refusal(this) is { } night) throw new ConfigException(night);
         // engine.writeLimit: off or on.
         if (Knowledge.Mcp.WriteLimitSettings.Refusal(this) is { } limit) throw new ConfigException(limit);
+        // sharing: off or on, and on with its address, team and audience (SharingSettings).
+        if (SharingSettings.Refusal(this) is { } sharing) throw new ConfigException(sharing);
     }
 
     [GeneratedRegex("^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2})$")] private static partial Regex TimezonePattern();

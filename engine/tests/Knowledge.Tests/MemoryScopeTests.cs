@@ -622,10 +622,8 @@ public sealed class ScopeCorpusFixture : IAsyncLifetime
     public string Name { get; } = "rhythm_scope_" + Guid.NewGuid().ToString("N")[..12];
     public async Task InitializeAsync()
     {
-        if (Environment.GetEnvironmentVariable("RHYTHM_TEST_DB") is not { Length: > 0 } server) return;
-        await using (var admin = NpgsqlDataSource.Create(server))
-        await using (var create = admin.CreateCommand($"CREATE DATABASE {Name}")) await create.ExecuteNonQueryAsync();
-        Source = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(server) { Database = Name }.ConnectionString);
+        if (Environment.GetEnvironmentVariable("RHYTHM_TEST_DB") is not { Length: > 0 }) return;
+        Source = await MemoryRows.NewDatabase(Name);
         Load = await ParityLoader.Load(Source, ParityCorpus.Load(), Environment.GetEnvironmentVariable("RHYTHM_MODEL_DIR"), ParityMode.Copies);
         Readers["alex"] = await Scoped.Principal(Source, "scope-alex", "harness", "alex");
         Readers["sam"] = await Scoped.Principal(Source, "scope-sam", "harness", "sam");
@@ -642,11 +640,7 @@ public sealed class ScopeCorpusFixture : IAsyncLifetime
     {
         if (Source is null) return;
         await Load.DisposeAsync();
-        await Source.DisposeAsync();
-        NpgsqlConnection.ClearAllPools();
-        await using var admin = NpgsqlDataSource.Create(Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!);
-        await using var drop = admin.CreateCommand($"DROP DATABASE IF EXISTS {Name} WITH (FORCE)");
-        await drop.ExecuteNonQueryAsync();
+        await MemoryRows.DropDatabase(Source, Name);
     }
 
     // The viewer a reader stands for in the corpus's own visibility rule (ParityCorpus.CanSee).
@@ -709,6 +703,13 @@ public sealed partial class MemoryScopeTests(ScopeCorpusFixture fixture, ITestOu
         // The two selection tools read a manifest only after the dashboard store's own read for the caller (SB-P1-06's rule)
         // and send through the screens' store (SB-P1-15's); neither has a scope test of its own yet.
         ["studio_dashboard"] = "Studio", ["discover_dashboard_controls"] = "Studio", ["invoke_dashboard_action"] = "Studio",
+        // The levels' steps (docs/dev/family-accounts.md section 7), made only with memory.scopes on: FamilyLevelsTests checks
+        // who may move what and what each adult reads after.
+        ["make_private"] = "family levels", ["share_with_household"] = "family levels",
+        // The grill (docs/dev/grill.md, memory.grill): it reads no record and no memory, only the install's grill
+        // instructions, the same words for every login (GrillCharterDatabaseTests); what a grill then reads and saves goes
+        // through the memory tools and their own scope checks.
+        ["grill"] = "grill",
     };
 
     [Fact] public void Every_harness_tool_is_checked_here_or_waits_for_its_item()
@@ -750,6 +751,15 @@ public sealed partial class MemoryScopeTests(ScopeCorpusFixture fixture, ITestOu
         // Studio for the screen an app login is bound to: the session's reads as that login, a source it lost hiding the
         // candidate (StudioTests: Source_revocation_hides_code_and_expiry_fences_updates).
         [AppStudio.Name] = "Studio",
+        // Dashboard sharing, with sharing.enabled on: the household view's shares alone, for the app's own login with no
+        // person, never a viewer session (checked in ShareTests: OnlyTheAppsOwnLoginManagesShares_AndOnlyTheDoorReadsThem).
+        [AppSharing.Name] = "sharing",
+        // The Members page (family sign-in): no memory rows, only members, their sessions and codes, for a Family admin's own
+        // session alone (checked in FamilySignInTests: The_Members_page_opens_only_for_a_Family_admins_own_session).
+        [AppMembers.Name] = "members",
+        // Locked things (139): no row of any other table, only the person's own locked items as ciphertext, for their own
+        // signed-in session alone (checked in VaultRefusalTests: Only_the_owners_own_session_reaches_a_locked_thing).
+        [AppVault.Name] = "vault",
         // Connections (the connector host's own tool, docs/dev/connectors.md): with scopes on, only connections whose subject
         // the caller reads, and states, times and counts, never a key (checked in ConnectorDatabaseTests).
         [Knowledge.Connectors.AppConnectors.Name] = "connectors",
@@ -1113,8 +1123,24 @@ public sealed partial class MemoryScopeTests(ScopeCorpusFixture fixture, ITestOu
             Assert.Equal(["alex", "app", "family", "sam"], await Who(star.Key.GraphId));
             await Scoped.Execute(source, "UPDATE resources SET subject_id='alex',scope='private' WHERE id=@id", ("id", memory));
             Assert.Equal(["alex"], await Who(star.Key.GraphId));
+            async Task<DiscoveryRecord> Current(string reader) => Assert.Single((await load.Host.Readable(fixture.Readers[reader], default))
+                .View.Records, r => r.Key.GraphId == star.Key.GraphId);
+            var own = await Current("alex");
+            Assert.Equal(("alex", "private"), (own.Key.Subject, own.Scope));
+            Assert.Contains("fictional shed key", own.Title);
+            // A pass observed the old private title, group and link before publication. Only the current row can supply Sam's star.
+            var old = star with { Key = MemoryStars.Key("alex", memory), Scope = "private", Title = "DEMO former private title",
+                Overview = "DEMO private overview", Groups = [new($"memory:project:{Guid.NewGuid()}", "DEMO private shelf")],
+                References = [new(null, null, "DEMO former reference")], RetrievedAt = now.AddMilliseconds(1) };
+            made.Add(await Scoped.Star(source, old));
             await Scoped.Execute(source, "UPDATE resources SET subject_id='household',scope='shared' WHERE id=@id", ("id", memory));
             Assert.Equal(["alex", "app", "family", "sam"], await Who(star.Key.GraphId));
+            var shared = await Current("sam");
+            Assert.Equal(("household", "shared"), (shared.Key.Subject, shared.Scope));
+            Assert.Contains("fictional shed key", shared.Title);
+            Assert.Null(shared.Overview);
+            Assert.Equal("Family", Assert.Single(shared.Groups!).Label);
+            Assert.Empty(shared.References);
             // With scopes off every star is every reader's, as before.
             await Scoped.Mode(source, "off");
             foreach (var each in new[] { upload, copy, heart, star.Key.GraphId }) Assert.Equal(["alex", "app", "family", "sam"], await Who(each));

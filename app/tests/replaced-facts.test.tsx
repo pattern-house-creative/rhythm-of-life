@@ -20,6 +20,7 @@ import type { KnowledgeController } from "../src/useKnowledge";
 import type { GraphEdge, GraphNode, GraphPage } from "../src/knowledge";
 import type { MemoryClient } from "../src/memories";
 import { record, relation } from "./synthetic";
+import { openPart } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -169,6 +170,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       "No longer true: a newer memory replaced it.",
     );
     // The supersedes link reads from this side as what it is: replaced by; its project as before.
+    await openPart("Connections");
     expect(
       await rows().findByRole("button", {
         name: `Why connected: ${s.fresh.title} (replaced by)`,
@@ -199,6 +201,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     );
     expect(onSelect).toHaveBeenLastCalledWith(s.old.id);
     // Upstream's types in their plain words from this side; Rhythm's own reference as it always read.
+    await openPart("Connections");
     await rows().findByRole("button", {
       name: `Why connected: ${s.old.title} (replaces)`,
     });

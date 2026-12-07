@@ -115,6 +115,18 @@ public sealed partial class DispatchStore
                 behind["next"] = "person";
                 behind["reason"] = WaitsForOwner;
             }
+        // A coordination suggestion belongs to the original approval. Only the local reason is exposed,
+        // even when the other participant is visible to a different provider account.
+        foreach (var row in await Rows(db, """
+            SELECT DISTINCT ON (n.ticket) n.ticket,n.summary,n.at,n.told_at AS contacted
+            FROM dispatch_log n JOIN work_approvals a ON a.ticket=n.ticket AND a.withdrawn_at IS NULL
+              AND a.lead=n.lead AND a.grant_id::text=n.detail->>'grant'
+            WHERE n.event='alignment' AND n.kind='notice' AND n.closed_at IS NULL AND n.ticket=ANY(@ids)
+            ORDER BY n.ticket,n.id DESC
+            """, ct, ("ids", items.ToArray())))
+            if (found.TryGetValue((Guid)row!["ticket"]!, out var aligned))
+                aligned["coordination"] = new JsonObject { ["reason"] = row["summary"]?.DeepClone(),
+                    ["at"] = row["at"]?.DeepClone(), ["contacted"] = row["contacted"]?.DeepClone() };
         // A ticket an agent filed says so (migration 117): agent, or auto while its approval in force is the one it got on its
         // own and its lead has not given it back. Such a one that waits for a lead asks nothing of the orchestrator: the
         // project's next lead takes it. Undone, approved by a person, or given back, it is the orchestrator's as any other.

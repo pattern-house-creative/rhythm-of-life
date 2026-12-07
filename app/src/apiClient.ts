@@ -1,5 +1,5 @@
 import { automaticReturn } from "./t3Return";
-import { readDeadline } from "./readDeadline";
+import { ReadFailed, readDeadline } from "./readDeadline";
 import type { GraphSession, OriginalFile } from "./liveGraph";
 import type { GraphPage } from "./knowledge";
 import { demoReadings } from "./demoReadings";
@@ -23,9 +23,12 @@ import {
   cleanDashboardData,
   cleanDashboardMap,
   cleanLayoutAnswer,
+  cleanLevelAnswer,
+  cleanMoves,
   cleanWriteAnswer,
   listedSummaries,
 } from "./dashboards";
+import type { LevelStep } from "./dashboards";
 import type { DashboardWriteAnswer, LayoutAnswer } from "./dashboards";
 import { createDemoDashboards } from "./demoDashboards";
 import {
@@ -48,6 +51,8 @@ import { cleanStatusAnswer } from "./modelStatus";
 import { cleanSyncAnswer, cleanSyncList } from "./sync";
 import { cleanConnectionReply, cleanConnectionsList } from "./connections";
 import type { ConnectionRequest } from "./connections";
+import { cleanOverview, cleanReply } from "./sharing";
+import type { SharingRequest } from "./sharing";
 import { cleanRecalled } from "./recall";
 import type { RecallAnswer } from "./recall";
 import {
@@ -105,15 +110,6 @@ async function read(
   });
 }
 
-// A read the app's server answered with an error or something that isn't JSON: its status, for the one caller that
-// tells them apart (memoryClient: a 400 or 413 from /api/memories means nothing reached the engine).
-class ReadFailed extends Error {
-  readonly status: number;
-  constructor(status: number) {
-    super("Access or source unavailable. Reload to verify access.");
-    this.status = status;
-  }
-}
 // The ids of the map's stars and links a refresh sends, which only let the engine name what has
 // left the view (the map is replaced whole anyway). The app's server takes at most 128 KiB and
 // passes on about 30 KB of them (server/relationshipGraph.ts), so no more than fits in 48 KB is
@@ -197,6 +193,23 @@ export async function changeConnection(
   }
 }
 
+// Dashboard sharing (docs/dev/sharing.md): whether it is on, with every share, and one op. loadSharing throws when the
+// app's server couldn't read it (502, unreachable, a hosted front end without the route), so the caller keeps what it
+// last knew. askSharing answers null when no answer came back: a change that may or may not have been made, which is
+// never sent again (the caller reads the list again to show where it stands).
+export async function loadSharing(signal?: AbortSignal) {
+  const overview = cleanOverview(await read("/api/sharing", signal));
+  if (!overview) throw new Error("Invalid sharing answer");
+  return overview;
+}
+export async function askSharing(request: SharingRequest, signal?: AbortSignal) {
+  try {
+    return cleanReply(request.op, await read("/api/sharing", signal, request));
+  } catch {
+    return null;
+  }
+}
+
 // The explorer's combined search (SB-P2-10): the stars combined retrieval finds for one question,
 // with why, while the engine's engine.recall is on; {available: false} otherwise (and in demo
 // mode, which never asks). No answer, or one that says nothing of whether it is on, is
@@ -267,6 +280,20 @@ async function written(body: unknown, signal?: AbortSignal) {
         "The engine's answer couldn't be read; check the file before trying again.",
     } satisfies DashboardWriteAnswer)
   );
+}
+
+// Undo of a guest's change from its share's history (Settings > Sharing, docs/dev/sharing.md): the dashboards route's
+// own undo, as the reader's Undo makes it. Null when no answer came back: the undo may or may not have been made, and
+// is never sent again (the caller reads the history again to show where it stands).
+export async function undoGuestChange(
+  write: string,
+  signal?: AbortSignal,
+): Promise<DashboardWriteAnswer | null> {
+  try {
+    return await written({ action: "undo", write }, signal);
+  } catch {
+    return null;
+  }
 }
 
 // An arrangement saved, or why not; an answer that didn't arrive or can't be
@@ -419,6 +446,20 @@ export const memoryClient: MemoryClient = {
       const answer = await read("/api/memories", signal);
       return (
         object(answer) && answer.available === true && answer.share === true
+      );
+    } catch {
+      return false;
+    }
+  },
+  // Make private and Make it mine (family-accounts.md section 7): only while the facade says the engine takes them.
+  async levels(signal) {
+    try {
+      const answer = await read("/api/memories", signal);
+      return (
+        object(answer) &&
+        answer.available === true &&
+        answer.share === true &&
+        answer.levels === true
       );
     } catch {
       return false;
@@ -679,6 +720,41 @@ export function createApiSession(demoMode = true): GraphSession {
             throw new Error("Invalid answer");
           return answer.editsAllowed;
         },
+    // The levels' steps and the moves to Private, with memory scopes on only
+    // (docs/dev/family-accounts.md section 7); the demo has no levels.
+    dashboardLevel: boards
+      ? undefined
+      : async (id, to, version, signal, expectedEnds) => {
+          const answer = await read(
+            "/api/dashboards",
+            signal,
+            to === "household"
+              ? { action: "level", id, level: to, version }
+              : { action: "level", id, level: to, expectedEnds },
+            "POST",
+          );
+          if (
+            object(answer) &&
+            answer.ok === false &&
+            typeof answer.reason === "string"
+          )
+            return { ok: false, reason: answer.reason } satisfies LevelStep;
+          const level = object(answer) && answer.ok === true ? cleanLevelAnswer(answer) : null;
+          return level
+            ? ({ ok: true, level } satisfies LevelStep)
+            : ({
+                ok: false,
+                reason:
+                  "The engine's answer couldn't be read; look at the dashboard before trying again.",
+              } satisfies LevelStep);
+        },
+    dashboardMoves: boards
+      ? undefined
+      : async (signal) => {
+          const answer = await read("/api/dashboards?moves=1", signal);
+          if (!object(answer) || answer.levels !== true) return null;
+          return cleanMoves(answer) ?? [];
+        },
     dashboardCards: boards
       ? async () => boards.cards()
       : async (signal) =>
@@ -722,17 +798,23 @@ export function createApiSession(demoMode = true): GraphSession {
           return object(answer) &&
             answer.available === true &&
             Number.isInteger(answer.maxBytes)
-            ? { available: true, maxBytes: answer.maxBytes as number }
+            ? {
+                available: true,
+                maxBytes: answer.maxBytes as number,
+                ...(answer.family === true ? { family: true } : {}),
+              }
             : { available: false, maxBytes: 0 };
         },
     upload: demoMode
       ? undefined
-      : async (file, signal) =>
+      : async (file, signal, family) =>
           cleanUploadAnswer(
             await read(
               "/api/documents",
               signal,
-              { name: file.name, content: await fileBase64(file) },
+              family === undefined
+                ? { name: file.name, content: await fileBase64(file) }
+                : { name: file.name, content: await fileBase64(file), family },
               "POST",
               90000,
             ),

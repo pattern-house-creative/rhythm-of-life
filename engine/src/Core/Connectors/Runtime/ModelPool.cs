@@ -115,7 +115,21 @@ public sealed record ModelOffer(IReadOnlyList<OfferedInstance>? Instances, strin
 
 // A usage limit on (instance, model) of one T3, '*' for every model of the instance.
 public sealed record ModelLimit(string Instance, string Model, string? Window, DateTimeOffset Until, string UntilFrom, int Guesses, string SetBy,
-    string? Thread = null, string? Run = null, DateTimeOffset ObservedAt = default);
+    string? Thread = null, string? Run = null, DateTimeOffset ObservedAt = default, DateTimeOffset? LastTriedAt = null)
+{
+    public static readonly TimeSpan RetryInterval = TimeSpan.FromHours(6);
+    public DateTimeOffset? RetryAt => SetBy != "owner" && UntilFrom is "snooze" or "guess" or "carried"
+        ? (LastTriedAt > ObservedAt ? LastTriedAt.Value : ObservedAt) + RetryInterval : null;
+}
+
+// A uniquely reserved early retry admits only the observed limit records it reserved.
+internal sealed record ModelRetry(PickedTarget Target, IReadOnlyList<ModelLimit> Reserved)
+{
+    internal bool Admits(ModelLimit live) => live.RetryAt is not null && live.LastTriedAt is not null
+        && live.Instance == Target.Instance && (live.Model == Target.Model || live.Model == "*")
+        && Reserved.Any(r => r.Instance == live.Instance && r.Model == live.Model && r.ObservedAt == live.ObservedAt
+            && r.Until == live.Until && r.LastTriedAt != live.LastTriedAt);
+}
 
 // One target of the pool. Driver: the instance's driverKind as T3 named it when the pool was saved (null when T3 did not
 // list the instance then), so a family needs no call to T3. Effort null: the model's own default. Option: the id of the
@@ -143,6 +157,17 @@ public sealed record PoolTarget(string Name, string Instance, string? Driver, st
 // by name, each passed over by every pick until the pool is saved again.
 public sealed record Pool(IReadOnlyList<PoolTarget> Targets, string? Orchestrator, IReadOnlyList<string> ReserveInstances, bool Auto, string Revision)
 {
+    public JsonObject? Routing { get; init; }
+    public JsonObject? ProjectRules { get; init; }
+    public bool Bounded { get; init; }
+    public bool LegacySettings { get; init; }
+    public JsonObject? ForeignRules { get; init; }
+    public IReadOnlySet<string>? AutomaticTargets { get; init; }
+    public string? ChoiceReason { get; init; }
+    public JsonObject? LastSelection { get; init; }
+    public bool FixedEffort { get; init; }
+    public string? PreferredModel { get; init; }
+    public string? WaitReason { get; init; }
     public IReadOnlyDictionary<string, PassedOverTarget> PassedOver { get; init; } = new Dictionary<string, PassedOverTarget>();
 }
 
@@ -150,7 +175,8 @@ public sealed record Pool(IReadOnlyList<PoolTarget> Targets, string? Orchestrato
 public sealed record PassedOverTarget(DateTimeOffset At, string Why);
 
 // A pin: a ticket's tag model:<name>[@effort] (prefer: falls down the list and returns) or model-require:<name>[@effort]
-// (waits for that target or family), a project's lead rule in the same words, or the orchestrator's pin without a prefix.
+// (waits for that target or family), a project's lead or worker rule in the same words, or the orchestrator's pin without
+// a prefix.
 public sealed record Pin(string Name, string? Effort, bool Require)
 {
     public const string Prefer = "model:", Requires = "model-require:";
@@ -172,6 +198,10 @@ public sealed record Pin(string Name, string? Effort, bool Require)
         [.. tags.Where(t => t.StartsWith(Prefer, StringComparison.Ordinal) || t.StartsWith(Requires, StringComparison.Ordinal))];
 
     public static Pin? Of(IEnumerable<string> tags) => Tags(tags) is [var one] ? Parse(one) : null;
+
+    // The pin a ticket's worker runs by (docs/dev/model-pool.md, Picking): the ticket's own pin tag, else its project's
+    // worker pin (dispatch rules <project> --worker), else none.
+    public static Pin? ForWorker(IEnumerable<string> tags, Pin? project) => Of(tags) ?? project;
 }
 
 // The target a pick chose, with the effort the pin or the target gives and the effort option to send it as.
@@ -243,6 +273,8 @@ public static partial class ModelPool
     {
         var (targets, autoTargets, reserve, orchestrator, revision) = Stored(column);
         var passed = Passed(refusedOptions);
+        if (column?["routing"] is JsonObject routing)
+            return new(targets ?? [], orchestrator, reserve, (bool?)column["legacyAuto"] == true, revision) { PassedOver = passed, Routing = routing, LegacySettings = column.ContainsKey("legacyAuto") || (bool?)column["legacyImport"] == true };
         if (targets is not null && !autoTargets) return new(targets, orchestrator, reserve, false, revision) { PassedOver = passed };
         var built = Auto(offer, reserve);
         return new(built.Count > 0 || targets is null ? built : targets, orchestrator, reserve, true, revision) { PassedOver = passed };
@@ -389,6 +421,7 @@ public static partial class ModelPool
     // aside (it names nothing in the pool).
     public static (IReadOnlyList<PoolTarget> Order, string? Note) Order(Pool pool, Pin? pin)
     {
+        if (pool.Bounded) return (pool.Targets, pool.Targets.Count == 0 ? pool.WaitReason : null);
         var all = pool.Targets;
         var @base = all.Where(t => !t.PinOnly && !t.Reserve).ToArray();
         var reserves = all.Where(t => t.Reserve && !t.PinOnly).ToArray();
@@ -429,6 +462,7 @@ public static partial class ModelPool
         for (var rank = 0; rank < order.Count; rank++)
         {
             var t = order[rank];
+            if (pool.AutomaticTargets is not null && !pool.AutomaticTargets.Contains(t.Name)) continue;
             string? why = null;
             OfferedModel? offered = null;
             if (offer.Failure is { } failure) why = failure;
@@ -457,16 +491,33 @@ public static partial class ModelPool
             var option = offered is null ? null : t.Option ?? offered.Option;
             var picked = new PickedTarget(t.Name, t.Instance, t.Driver, t.Model, t.Effort, option, pool.Revision);
             var said = new List<string>();
+            if (pool.Bounded && t.Effort != "xhigh")
+                said.Add(pool.ChoiceReason is not null && !pool.ChoiceReason.StartsWith("Role policy",StringComparison.Ordinal)
+                    ? pool.ChoiceReason : offered?.Efforts.Contains("xhigh") == true ? "using the saved effort" : "xhigh is unavailable on this model");
             if (note is not null) said.Add(note);
             said.AddRange(skipped);
-            return new(picked, rank, said.Count == 0 ? "first" : "fallback: " + string.Join("; ", said), null, order);
+            return new(picked, rank, said.Count == 0 ? pool.ChoiceReason ?? "first" : (skipped.Count > 0 ? "fallback: " : "") + string.Join("; ", said), null, order);
         }
         string reason;
         if (order.Count == 0) reason = note ?? (pin is { Require: true } ? $"requires {pin.Name}, which no target of the pool is" : "the pool has no target it may use");
         else if (until is not null && skipped.All(s => s.Contains("out of usage", StringComparison.Ordinal) || s.Contains("the target it leaves", StringComparison.Ordinal)))
             reason = pin is { Require: true } ? $"requires {pin.Name}, out of usage" : "every target it may use is out of usage";
-        else reason = string.Join("; ", skipped);
+        else reason = skipped.Count == 0 ? pool.WaitReason ?? "No automatically eligible target." : string.Join("; ", skipped);
         return new(null, order.Count, reason, until, order);
+    }
+
+    // Use this only to place real work when the ordinary pick found no available target. The
+    // caller must reserve the retry in the database before it sends or launches a turn.
+    public static PoolPick PickForWork(Pool pool, ModelOffer offer, IReadOnlyList<ModelLimit> limits, string role, Pin? pin,
+        DateTimeOffset now, out bool retryEstimate)
+    {
+        var pick = Pick(pool, offer, limits, role, pin, now);
+        retryEstimate = false;
+        if (pick.Target is not null || pick.Until is null || !limits.Any(l => l.RetryAt <= now)) return pick;
+        var stillLimited = limits.Where(l => l.RetryAt is null || l.RetryAt > now).ToArray();
+        var retry = Pick(pool, offer, stillLimited, role, pin, now);
+        retryEstimate = retry.Target is not null;
+        return retryEstimate ? retry : pick;
     }
 
     // The live limit on a target, if any: its own model's, or the whole instance's, the later one.
@@ -515,11 +566,12 @@ public static partial class ModelPool
             var offered = offer.Known ? offer.Instance(t.Instance)?.Model(t.Model) : null;
             if (offer.Known && offered is null || offer.Failure is not null) continue;
             var effort = t.Effort ?? offered?.Default ?? "default";
-            var label = $"{t.Name} · {offered?.Label ?? t.Model}{(t.Effort is null ? "" : $" · {t.Effort}")}";
+            var label = $"{(pool.Bounded ? offer.Instance(t.Instance)?.Label ?? t.Instance : t.Name)} · {offered?.Label ?? t.Model}{(t.Effort is null ? "" : $" · {t.Effort}")}";
             list.Add(new JsonObject
             {
                 ["target"] = t.Name, ["label"] = label, ["model"] = offered?.Label ?? t.Model, ["modelId"] = t.Model, ["provider"] = t.Instance,
-                ["effort"] = effort, ["reserve"] = t.Reserve, ["limitedUntil"] = T3Runtime.Instant(LimitOn(limits, t.Instance, t.Model, now)?.Until),
+                ["effort"] = effort, ["efforts"] = new JsonArray([.. (offered?.Efforts ?? []).Select(e => (JsonNode)e)]),
+                ["reserve"] = t.Reserve, ["limitedUntil"] = T3Runtime.Instant(LimitOn(limits, t.Instance, t.Model, now)?.Until),
             });
         }
         return list;

@@ -19,6 +19,11 @@ public sealed class RequestLog(ILogger<RequestLog> log, Func<DateTimeOffset>? cl
     public void Authenticated(Caller caller, string route) =>
         log.LogInformation("Authenticated call: {PrincipalId} {Role} {Route}", caller.Id, caller.Role, route);
 
+    // A shared-account token's call (SharedAccount): the token, the login it acted through and the adult that login is,
+    // named by the call's speaker or taken as the owner. The adult's id is the one rhythm.yaml gives them.
+    public void ActedFor(Guid token, Guid login, string person, bool named) =>
+        log.LogInformation("Shared-account call: {PrincipalId} acted for {Person} ({How}) through {Login}", token, person, named ? "speaker" : "owner", login);
+
     // Refused before any endpoint: origin_present, host_not_allowed, not_found, not_ready, no_token, unknown_token,
     // method_not_allowed or wrong_role (with the caller's role); or by the ingest endpoint, plugin_off.
     public void Refused(int status, string reason, string? role = null)
@@ -35,6 +40,16 @@ public sealed class RequestLog(ILogger<RequestLog> log, Func<DateTimeOffset>? cl
         if (Due($"failed {role} {tool} {status} {code} {kind}") is { } skipped)
             log.LogWarning("Call failed: {Role} {Tool}, {Status} {Code}{Kind}{Repeats}", role, tool ?? "-", status, code,
                 kind is null ? "" : $" ({kind})", Repeats(skipped));
+    }
+
+    // A call the app's endpoint took SlowMs or longer to answer: the caller's role, the tool (or method) and the time, so
+    // a slow page shows in the log without anyone signing in to time it. The same fixed fields as a failure, and at most
+    // one line a minute for each role and tool, which then says how many more there were.
+    public const int SlowMs = 500;
+    public void Answered(string role, string? tool, long ms)
+    {
+        if (ms >= SlowMs && Due($"slow {role} {tool}") is { } skipped)
+            log.LogInformation("Slow call: {Role} {Tool}, {Ms} ms{Repeats}", role, tool ?? "-", ms, Repeats(skipped));
     }
 
     static string Repeats(int skipped) => skipped == 0 ? "" : $"; {skipped} more since the last such line";

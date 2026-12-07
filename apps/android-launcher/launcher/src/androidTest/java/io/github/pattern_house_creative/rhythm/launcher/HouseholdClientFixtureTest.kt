@@ -8,7 +8,9 @@ import java.net.URL
 
 class HouseholdClientFixtureTest {
     private var active=false
-    private val origin="https://10.0.2.2:9444"
+    private val arguments = InstrumentationRegistry.getArguments()
+    private val host = if (arguments.getString("fixtureLoopback") == "true") "127.0.0.1" else "10.0.2.2"
+    private val origin = "https://$host:${arguments.getString("fixturePort", "9443")}"
     @Before fun boundary() {
         Assume.assumeTrue(InstrumentationRegistry.getInstrumentation().targetContext.packageName.endsWith(".fixture"))
         assertTrue(android.os.Build.FINGERPRINT.contains("generic")||android.os.Build.MODEL.contains("sdk"));active=true
@@ -46,27 +48,21 @@ class HouseholdClientFixtureTest {
         val sky=HouseholdClient(origin).load()
         assertTrue(sky.dashboards.isEmpty());assertEquals(10,sky.stars.size);assertTrue(sky.warning.contains("Dashboard previews unavailable"))
     }
-    @Test fun discoveryIsReusedUntilExpiryAndDiscardedAfterAccessLoss() = runBlocking {
+    @Test fun rediscoveryDropsAnItemThatWentPrivateWithTheSameDashboardList() = runBlocking {
         mode("normal")
-        var clock = 100L
-        val client = HouseholdClient(origin) { clock }
-        fun reads(): Int {
-            val data = URL("$origin/__fixture/state").readText()
-            return org.json.JSONObject(data).getJSONObject("reads").optInt("/api/graph")
-        }
-        val baseline = reads()
-        assertEquals(10, client.load().stars.size)
-        clock += 299_999
-        assertEquals(10, client.load().stars.size)
-        assertEquals(baseline + 1, reads())
-        clock++
-        client.load()
-        assertEquals(baseline + 2, reads())
+        val client = HouseholdClient(origin) { 100L }
+        val before = client.load()
+        assertEquals(10, before.stars.size)
+        assertTrue(client.search("Garden plan").items.any { it.id == before.stars.first().id })
+        mode("collection-private")
+        val after = client.load()
+        assertEquals(before.dashboards, after.dashboards)
+        assertEquals(9, after.stars.size)
+        val removed = (before.stars.map { it.id } - after.stars.map { it.id }.toSet()).single()
+        assertFalse(after.links.any { it.from == removed || it.to == removed })
+        assertTrue(client.search("Garden plan").items.isEmpty())
         mode("denied")
         assertTrue(runCatching { client.load() }.exceptionOrNull() is HouseholdAccessDenied)
-        mode("normal")
-        client.load()
-        assertEquals(baseline + 3, reads())
     }
 
     @Test fun graphAccessDenialFailsClosedAndOldCompanionCannotSeedPreviews()=runBlocking {

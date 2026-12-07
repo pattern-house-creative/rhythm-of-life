@@ -187,3 +187,47 @@ it("encodes a file's bytes as base64", async () => {
   const encoded = await fileBase64(new Blob([bytes]));
   expect(Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))).toEqual(bytes);
 });
+
+// In a person's session with memory scopes on (family-accounts.md section 7), the person chooses where a file lands
+// once it is picked: their Private, or the Household for everyone at home.
+it("asks Private or Household when the person chooses, and sends that choice", async () => {
+  const page = {
+    ...emptyGraph(),
+    nodes: [live(record("Welcome.md", "notes", "notes"), "note", "Welcome")],
+  };
+  const upload = vi.fn(async () => ({
+    ok: true as const,
+    document: {
+      graphId: "rhythm:documents:household%3Aupload%3Arota",
+      title: "Allotment rota",
+      status: "created" as const,
+      format: "text" as const,
+      pages: 1,
+      characters: 30,
+      scope: "shared" as const,
+    },
+  }));
+  const uploads = vi.fn(async () => ({
+    available: true,
+    maxBytes: maxUploadBytes,
+    family: true,
+  }));
+  render(<Explorer {...props} knowledge={controller(page, { uploads, upload })} />);
+  const button = await screen.findByRole("button", { name: "Add a document" });
+  const input = button.parentElement!.querySelector<HTMLInputElement>(
+    'input[type="file"]',
+  )!;
+  const file = new File(["DEMO watering rota."], "Allotment rota.txt", {
+    type: "text/plain",
+  });
+  fireEvent.change(input, { target: { files: [file] } });
+  expect(
+    await screen.findByText(/to your Private, or to the Household/),
+  ).toBeInTheDocument();
+  expect(upload).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Household" }));
+  expect(
+    await screen.findByText(/^Added Allotment rota\./),
+  ).toBeInTheDocument();
+  expect(upload).toHaveBeenCalledWith(file, undefined, true);
+});

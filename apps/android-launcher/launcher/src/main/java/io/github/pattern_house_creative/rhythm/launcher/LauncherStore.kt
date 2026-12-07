@@ -42,6 +42,23 @@ class LauncherStore(context: Context) {
         val records=previewRemovals();records.put(origin,JSONArray((removedPreviews()-id).toList()))
         prefs.edit().putString("removed-previews-v1",records.toString()).apply()
     }
+    /**
+     * Whether the last household check on this phone found Home's previews live at [origin], and whether with quick
+     * actions; null when none did, or access was lost or the phone signed out or moved household since. Only that, never
+     * anything a preview showed. A cold start opens Home's previews with it, beside the new check (MainActivity), and
+     * each preview still checks the household itself.
+     */
+    internal fun previewsLive(origin: String): Boolean? =
+        if (origin.isNotEmpty() && prefs.getString("previews-live-origin", null) == origin)
+            prefs.getBoolean("previews-live-actions", false) else null
+    internal fun rememberPreviews(origin: String, actions: Boolean) {
+        if (origin.isEmpty() || previewsLive(origin) == actions) return
+        prefs.edit().putString("previews-live-origin", origin).putBoolean("previews-live-actions", actions).apply()
+    }
+    internal fun forgetPreviews() {
+        if (prefs.contains("previews-live-origin"))
+            prefs.edit().remove("previews-live-origin").remove("previews-live-actions").apply()
+    }
     internal var indicators: Boolean
         get() = prefs.getBoolean("indicators", false)
         set(value) { prefs.edit().putBoolean("indicators", value).apply() }
@@ -90,9 +107,7 @@ class LauncherStore(context: Context) {
             .putString("page-anchor:$name", homeAnchor).remove("page-anchor:$activeProfile").apply()
     }
     internal fun forgetHouseholdPins() {
-        fun clean(layout: HomeLayout) = layout.tiles.filter { it.kind in householdKinds }
-            .fold(layout) { kept, tile -> kept.removeHome(tile.key) }
-        val layouts = profiles().mapValues { clean(it.value) }
+        val layouts = profiles().mapValues { it.value.withoutHousehold() }
         prefs.edit().putString("profiles", profileJson(layouts).toString())
             .putString("layout", encodeLayout(layouts.getValue(activeProfile)).toString()).apply()
     }

@@ -269,8 +269,7 @@ public sealed partial class DispatchTests
 
     async Task<string> LeadState(Guid lead) => (string)(await MemoryRows.Scalar(fixture.Source, "SELECT state FROM dispatch_leads WHERE id=@l", ("l", lead)))!;
 
-    // The lead has been told every notice it had (the stand-in's lead stays mid-turn, so no wake reaches it): an untold
-    // notice keeps a lead open for half an hour on its own, which is not what these tests look at.
+    // An untold notice keeps a lead open for half an hour on its own. Mark it told when testing other reasons to stay open.
     async Task Heard(Guid lead) => await MemoryRows.Run(fixture.Source,
         "UPDATE dispatch_log SET told_at=now() WHERE kind='notice' AND lead=@l AND told_at IS NULL AND closed_at IS NULL", ("l", lead));
     // The lead's last ticket is done in the same pass that would first see a bug filed meanwhile (the case that stranded two

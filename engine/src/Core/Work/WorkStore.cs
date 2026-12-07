@@ -20,7 +20,7 @@ public sealed class WorkStore(NpgsqlDataSource source)
     // is checked here first; the database checks all of it again. supersedes names obsolete checks by their ids: a
     // question is asked in a thread, never retired here (docs/dev/agent-team.md#questions-in-a-thread).
     public async Task<JsonObject> Report(Guid principal, Guid report, IReadOnlyList<WorkReportItem> items, string kind, JsonObject body, string? branch,
-        MemoryCall call, CancellationToken ct)
+        MemoryCall call, CancellationToken ct, Connectors.DispatchWorkClient? delegation = null)
     {
         if (items.Count is < 1 or > MaxTickets) throw new MemoryRefused("invalid", $"A report names 1 to {MaxTickets} tickets of one lane: nothing was reported");
         if (items.Select(i => i.Ticket).Distinct().Count() != items.Count) throw new MemoryRefused("invalid", "A ticket appears twice in this report: nothing was reported");
@@ -33,15 +33,19 @@ public sealed class WorkStore(NpgsqlDataSource source)
             throw new MemoryRefused("invalid", "supersedes names the ids of obsolete checks: nothing was reported");
         var list = new JsonArray([.. items.Select(i => (JsonNode)new JsonObject
             { ["ticket"] = i.Ticket.ToString("D"), ["claim"] = i.Claim.ToString("D"), ["revision"] = i.Revision })]);
+        var action = new JsonObject { ["op"] = "report_work", ["report"] = report, ["items"] = list, ["kind"] = kind,
+            ["body"] = body.DeepClone(), ["branch"] = branch?.Trim() };
+        var ticket = items[0].Ticket;
+        var proof = delegation is null ? null : await delegation.Dispatch.WorkProof(principal, ticket, action, delegation.Proof, ct);
         await using var c = await source.OpenConnectionAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
-        await using var cmd = new NpgsqlCommand("SELECT work_report(@p,@r,@items::jsonb,@kind,@body::jsonb,@branch,@channel,@client)::text", c, tx);
+        var sql = proof is not null ? "SELECT dispatch_work_execute(@p,@ticket,@action,@proof,@channel,@client)::text"
+            : "SELECT work_report(@p,(@action->>'report')::uuid,@action->'items',@action->>'kind',@action->'body',@action->>'branch',@channel,@client)::text";
+        await using var cmd = new NpgsqlCommand(sql, c, tx);
         cmd.Parameters.Add(new("p", NpgsqlDbType.Uuid) { Value = principal });
-        cmd.Parameters.Add(new("r", NpgsqlDbType.Uuid) { Value = report });
-        cmd.Parameters.Add(new("items", NpgsqlDbType.Text) { Value = list.ToJsonString() });
-        cmd.Parameters.Add(new("kind", NpgsqlDbType.Text) { Value = kind });
-        cmd.Parameters.Add(new("body", NpgsqlDbType.Text) { Value = text });
-        cmd.Parameters.Add(new("branch", NpgsqlDbType.Text) { Value = (object?)branch?.Trim() ?? DBNull.Value });
+        cmd.Parameters.AddWithValue("ticket", ticket);
+        cmd.Parameters.AddWithValue("action", NpgsqlDbType.Jsonb, action.ToJsonString());
+        cmd.Parameters.Add(new("proof", NpgsqlDbType.Jsonb) { Value = (object?)proof?.ToJsonString() ?? DBNull.Value });
         cmd.Parameters.Add(new("channel", NpgsqlDbType.Text) { Value = call.Channel });
         cmd.Parameters.Add(new("client", NpgsqlDbType.Text) { Value = (object?)AdminAudit.Client(call.Client) ?? DBNull.Value });
         string json;
@@ -80,7 +84,7 @@ public sealed class WorkStore(NpgsqlDataSource source)
     }
 
     // The per-project rules one T3 keeps (every T3's with none named): {"<project id>": {"ship": bool, "autoApprove": [types],
-    // "lead": pin, "mode": runtime mode}}.
+    // "lead": pin, "worker": pin, "mode": runtime mode}}.
     public async Task<JsonObject> Rules(Guid? connection, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("""
@@ -92,14 +96,15 @@ public sealed class WorkStore(NpgsqlDataSource source)
     }
 
     // The operator sets one project's rules on the T3 that keeps them (dispatch_set_rules): ship on or off, the types it
-    // approves in advance (empty: none), its lead's pin and its permission mode (empty text clears either; null keeps
-    // each). A type taken off withdraws its standing approvals never handed to a lead and holding no claim.
+    // approves in advance (empty: none), its lead's pin, its workers' pin and its permission mode (empty text clears each;
+    // null keeps each). A type taken off withdraws its standing approvals never handed to a lead and holding no claim.
     public async Task<JsonObject> SetRules(Guid principal, Guid connection, Guid project, bool? ship, IReadOnlyList<string>? autoApprove, string? lead, string? mode,
-        CancellationToken ct)
+        CancellationToken ct, string? worker = null)
     {
         if (autoApprove?.FirstOrDefault(t => !Types.Contains(t)) is { } wrong)
             throw new MemoryRefused("invalid", $"{wrong} is no work type: auto-approval lists task, bug, feature or improvement, or none");
-        await using var cmd = source.CreateCommand("SELECT dispatch_set_rules(@p,@c,@project,@ship,@auto,@lead,@mode)::text");
+        await using var cmd = source.CreateCommand("SELECT dispatch_set_rules(@p,@c,@project,@ship,@auto,@lead,@mode,@worker)::text");
+        cmd.Parameters.Add(new("worker", NpgsqlDbType.Text) { Value = (object?)worker ?? DBNull.Value });
         cmd.Parameters.AddWithValue("p", principal);
         cmd.Parameters.AddWithValue("c", connection);
         cmd.Parameters.AddWithValue("project", project);

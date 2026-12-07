@@ -116,7 +116,7 @@ public sealed class MemorySettingsTests
         // The keys the engine takes under memory (MemorySettings.Keys, which its refusal lists), each off, on or empty, off
         // by default: a key the schema leaves out would be flagged in a file the engine takes.
         var keys = memory.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToArray();
-        Assert.Equal(["scopes", "capsules", "tools", "share", "secondBrainImport", "capture", "capsuleWrites", "work"], keys);
+        Assert.Equal(["scopes", "capsules", "tools", "share", "secondBrainImport", "capture", "capsuleWrites", "work", "grill"], keys);
         var refused = Assert.Throws<ConfigException>(() => MemorySettings.From(RhythmConfig.Parse(TestSettings.Yaml + "\nmemory: { nosuch: on }\n")));
         Assert.EndsWith("memory takes " + string.Join(", ", keys), refused.Message);
         foreach (var name in keys)
@@ -225,23 +225,17 @@ public sealed class MemorySettingsDatabaseTests(DatabaseFixture fixture) : IClas
 
     [PostgresFact] public async Task A_database_without_the_scope_tables_is_refused_at_start_naming_them()
     {
-        var server = Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!;
         var name = "rhythm_test_bare_" + Guid.NewGuid().ToString("N")[..10];
-        await using (var admin = NpgsqlDataSource.Create(server))
-        await using (var create = admin.CreateCommand($"CREATE DATABASE {name}")) await create.ExecuteNonQueryAsync();
+        var bare = await MemoryRows.NewDatabase(name);
         try
         {
-            await using var bare = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString);
             foreach (var config in new[] { TestSettings.Use(), ScopesOn("alex") })
                 Assert.Contains("no scope tables yet (migration 023)",
                     (await Assert.ThrowsAsync<ConfigException>(() => new Principals(bare).Install(config, default, acceptScopesOn: true))).Message);
         }
         finally
         {
-            NpgsqlConnection.ClearAllPools();
-            await using var admin = NpgsqlDataSource.Create(server);
-            await using var drop = admin.CreateCommand($"DROP DATABASE IF EXISTS {name} WITH (FORCE)");
-            await drop.ExecuteNonQueryAsync();
+            await MemoryRows.DropDatabase(bare, name);
         }
     }
 
@@ -259,6 +253,20 @@ public sealed class MemorySettingsDatabaseTests(DatabaseFixture fixture) : IClas
         Assert.Equal(0, InitCommand.Run(deploy, ["--no-input", "--people", "Alex, Sam"], new Prompter(new StringReader(""), new StringWriter(), true, false)));
         await Scoped.Row(s, "alex", "notes", "private", "doctor-alex");
         await Scoped.Row(s, "sam", "csv", "private", "doctor-sam");
+        // A source share also serves the source's generated stars. A different, unshared
+        // source's star still disappears from the household at switch-on.
+        async Task<Guid> DataStar(string person, string provider)
+        {
+            var key = $"doctor-{person}-{provider}";
+            var id = await Scoped.Row(s, person, CatalogStars.Provider, "private", key, native: key);
+            await Scoped.Execute(s, """
+                UPDATE resources SET relationship_snapshot=jsonb_set(relationship_snapshot,'{Key,Account}',to_jsonb(@account::text))
+                WHERE id=@id
+                """, ("account", CatalogStars.DataAccount(provider)), ("id", id));
+            return id;
+        }
+        var sharedStar = await DataStar("sam", "csv");
+        var privateStar = await DataStar("alex", "notes");
         await Scoped.Row(s, "household", "notes", "shared", "doctor-family");
         var house = await Scoped.Principal(s, "doctor-house", "harness");
         await Scoped.Principal(s, "doctor-alex", "harness", "alex");
@@ -317,9 +325,14 @@ public sealed class MemorySettingsDatabaseTests(DatabaseFixture fixture) : IClas
             // shared csv and loses Alex's private note. Alex's own client keeps her note, Family and Sam's shared csv
             // (she is a member once the switch adds everyone), so it loses nothing.
             Assert.Contains("note  with memory scopes on, harness token doctor-house (household view) would stop reading alex: notes 1", output);
-            Assert.DoesNotContain("doctor-house (household view) would stop reading alex: notes 1; sam", output);
+            var householdLoss = Assert.Single(output.Split('\n'), line => line.Contains("doctor-house (household view) would stop reading"));
+            Assert.Contains($"{CatalogStars.Provider} 1", householdLoss);
+            Assert.DoesNotContain("sam:", householdLoss);
             Assert.DoesNotContain("token doctor-alex (speaks for alex) would stop reading", output);
             Assert.DoesNotContain("DEMO · scope fixture", output);
+            // What a switch-on that loses nothing needs for it (migration 127's preview, family-accounts.md section 5).
+            Assert.Contains("note  to keep alex's notes records read by everyone: ./rhythm share add alex notes, or, when the account is the "
+                + "household's, set adapters.notes.owner: household in rhythm.yaml", output);
             // Viewer sessions refused at the door are pointed out, and left out of the preview.
             Assert.Contains("note  viewer session doctor-viewer-old of alex is past its 30 days: it is refused; ./rhythm viewer list disables it", output);
             Assert.Contains("viewer session(s) still enabled: with app.viewers off they are refused at the door", output);
@@ -363,6 +376,7 @@ public sealed class MemorySettingsDatabaseTests(DatabaseFixture fixture) : IClas
             await Scoped.Execute(s, "DELETE FROM resources WHERE external_id LIKE 'doctor-%'");
             await Scoped.Execute(s, "UPDATE principals SET enabled=false WHERE name='doctor-jo' OR name LIKE 'doctor-viewer-%' OR id=@t", ("t", terminal));
             await Scoped.Execute(s, "DELETE FROM dashboards WHERE id=ANY(@ids)", ("ids", boards.ToArray()));
+            await Scoped.Execute(s, "DELETE FROM resources WHERE id=ANY(@ids)", ("ids", new[] { sharedStar, privateStar }));
         }
         // The stack down and no database to reach: the scope checks are skipped, which is no failure.
         await using var nowhere = NpgsqlDataSource.Create("Host=127.0.0.1;Port=1;Username=nobody;Password=none;Timeout=2");

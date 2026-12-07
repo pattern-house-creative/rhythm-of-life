@@ -10,7 +10,10 @@ namespace Knowledge.Adapters.Drive;
 // The drive adapter as a Writer: a dashboard's declared sheet and doc writes, made with the edit grant after checking that
 // the file hasn't changed since the dashboard read it (its Drive version, which the contents feed gave the page as
 // `revision`). Each returns what it replaced, so Undo can put it back while nobody has changed it since. The core has
-// already checked the declaration and that someone allowed edits for the dashboard.
+// already checked the declaration and that someone allowed edits for the dashboard. A change Google was sent and never
+// answered (or answered with its own failure, a 5xx, or in a way that can't be read) is DashboardWriteUnknown, never
+// "nothing was written": it may have been made. Anything that fails before a change is sent is a refusal: nothing was
+// written.
 public sealed partial class DriveAdapter
 {
     public const int MaxWriteCells = 1000, MaxCellText = 50_000, MaxDocText = 20_000;
@@ -20,31 +23,46 @@ public sealed partial class DriveAdapter
     {
         if (request.Star.Key.Provider != Provider) throw new DashboardWriteRefused("That star isn't a Google Drive file.");
         var change = request.Change;
+        GoogleFile? file = null;
         try
         {
-            var file = await GoogleFile.Open(Google, request.Star.Key.ExternalId, request.Declared.Kind, ct);
+            file = await GoogleFile.Open(Google, request.Star.Key.ExternalId, request.Declared.Kind, ct);
             file.Current(DashboardWriter.Text(change, "revision", 100) ?? throw new DashboardWriteRefused("revision is the file's revision from its feed."));
             var (target, summary, before, after) = request.Declared.Kind == "sheet"
                 ? await SheetWrite(file, request.Declared, change, ct) : await DocWrite(file, request.Declared, change, ct);
             target["file"] = file.Id; target["title"] = file.Title;
             return new(target, summary, before, after);
         }
+        // Sent and not answered (a timeout, a dropped connection, the deadline), or answered as made and then not read:
+        // Google may have made it.
+        catch (Exception e) when (file is { Sent: true } && (file.Made || e is not DashboardWriteRefused))
+        { throw new DashboardWriteUnknown($"Google didn't answer after the change was sent, so it may have been made. Check {file.Title} before trying again."); }
         catch (Exception e) when (e is HttpRequestException or IOException or JsonException
             || e is OperationCanceledException && !ct.IsCancellationRequested)
         { throw new DashboardWriteRefused("Google couldn't be reached to make that change; nothing was written."); }
+        // Nothing sent, and something else failed (text that can't be read, an answer of an unexpected shape): nothing was
+        // written. The caller's own cancel still ends it as a cancel.
+        catch (Exception e) when (e is not DashboardWriteRefused && !(e is OperationCanceledException && ct.IsCancellationRequested))
+        { throw new DashboardWriteRefused("That change couldn't be made; nothing was written."); }
     }
 
     public async Task Undo(UndoRequest request, CancellationToken ct)
     {
+        GoogleFile? file = null;
         try
         {
-            var file = await GoogleFile.Open(Google, (string?)request.Target["file"] ?? "", request.Kind, ct);
+            file = await GoogleFile.Open(Google, (string?)request.Target["file"] ?? "", request.Kind, ct);
             if (request.Kind == "sheet") await SheetUndo(file, request.Target, request.Before, request.After, ct);
             else await DocUndo(file, request.Target, request.Before, request.After, ct);
         }
+        // As for a write: once the undo was sent, a failure means it may have been made.
+        catch (Exception e) when (file is { Sent: true } && (file.Made || e is not DashboardWriteRefused || e is DashboardWriteUnknown))
+        { throw new DashboardWriteUnknown($"Google didn't answer after the undo was sent, so it may have been undone. Check {file.Title} before trying again."); }
         catch (Exception e) when (e is HttpRequestException or IOException or JsonException
             || e is OperationCanceledException && !ct.IsCancellationRequested)
         { throw new DashboardWriteRefused("Google couldn't be reached to undo that change; it is still there."); }
+        catch (Exception e) when (e is not DashboardWriteRefused && !(e is OperationCanceledException && ct.IsCancellationRequested))
+        { throw new DashboardWriteRefused("That change couldn't be undone; it is still there."); }
     }
 
     // Sheet: {revision, cells: "B4" or "B4:C6" within the declared range, values: [[...]]} or {revision, row: [...]}.
@@ -73,13 +91,13 @@ public sealed partial class DriveAdapter
         var values = Values(given, at.Rows, at.Columns);
         if (values.Length != at.Rows || values.Any(r => r.Count != at.Columns))
             throw new DashboardWriteRefused($"values must be {at.Rows} row(s) of {at.Columns} value(s) for {at.Cells}.");
-        // Every cell of the range, so Undo also empties the cells that were empty.
-        var read = await google.Cells(at, ct);
-        var before = new JsonArray(Enumerable.Range(0, at.Rows).Select(i => (JsonNode)new JsonArray(Enumerable.Range(0, at.Columns).Select(j =>
-            i < read.Count && read[i] is JsonArray r && j < r.Count ? r[j]?.DeepClone() : JsonValue.Create("")).ToArray())).ToArray());
+        // Every cell of the range, so Undo also empties the cells that were empty, read once as entered: a formula is told
+        // from text that only starts with "=" in the same answer, so no change landing between two reads can make one look
+        // like the other. formulas keeps where the formulas were, and Undo puts every other text back as text.
+        var (before, formulas) = await google.Entered(at, ct);
         await google.Send(HttpMethod.Put, $"{GoogleApi.SheetsUrl}/{google.Id}/values/{Uri.EscapeDataString(at.ToString())}?valueInputOption=RAW",
             new JsonObject { ["range"] = at.ToString(), ["majorDimension"] = "ROWS", ["values"] = new JsonArray(values.Select(r => (JsonNode)r).ToArray()) }, ct);
-        return (new JsonObject { ["tab"] = at.Tab, ["range"] = at.ToString() }, $"Set {at.Cells} in {google.Title} › {at.Tab}", before,
+        return (new JsonObject { ["tab"] = at.Tab, ["range"] = at.ToString(), ["formulas"] = formulas }, $"Set {at.Cells} in {google.Title} › {at.Tab}", before,
             new JsonArray(values.Select(r => (JsonNode)r.DeepClone()).ToArray()));
     }
 
@@ -90,23 +108,42 @@ public sealed partial class DriveAdapter
             var at = A1Range.Parse((string)appendedRange!) ?? throw new DashboardWriteRefused("That row can't be found.");
             var now = await google.Cells(at, ct);
             if (!Same(now, new JsonArray(after["values"]!.DeepClone()))) throw new DashboardWriteRefused($"That row in {google.Title} has changed since, so it was left as it is.");
-            var sheetId = await google.SheetId(at.Tab, ct);
+            var rowsTab = await google.SheetId(at.Tab, ct);
             await google.Send(HttpMethod.Post, $"{GoogleApi.SheetsUrl}/{google.Id}:batchUpdate", new JsonObject {
                 ["requests"] = new JsonArray(new JsonObject { ["deleteDimension"] = new JsonObject { ["range"] = new JsonObject {
-                    ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["startIndex"] = at.FirstRow - 1, ["endIndex"] = at.LastRow } } }) }, ct);
+                    ["sheetId"] = rowsTab, ["dimension"] = "ROWS", ["startIndex"] = at.FirstRow - 1, ["endIndex"] = at.LastRow } } }) }, ct);
             return;
         }
         var range = A1Range.Parse((string?)target["range"]) ?? throw new DashboardWriteRefused("Those cells can't be found.");
         var current = await google.Cells(range, ct);
         if (!Same(current, after)) throw new DashboardWriteRefused($"Those cells in {google.Title} have changed since, so they were left as they are.");
-        // As the cells held them: formulas as formulas, numbers as numbers, text kept as text.
-        var restore = new JsonArray(((JsonArray)before!).Select(r => (JsonNode)new JsonArray(((JsonArray)r!).Select(v =>
-            v is JsonValue s && s.TryGetValue<string>(out var text) && !text.StartsWith('=') && text.Length > 0 ? JsonValue.Create("'" + text) : v?.DeepClone()).ToArray())).ToArray());
-        await google.Send(HttpMethod.Put, $"{GoogleApi.SheetsUrl}/{google.Id}/values/{Uri.EscapeDataString(range.ToString())}?valueInputOption=USER_ENTERED",
-            new JsonObject { ["range"] = range.ToString(), ["majorDimension"] = "ROWS", ["values"] = restore }, ct);
+        // As the cells held them, each set as what it is (updateCells): a formula as a formula, a number as a number, text
+        // as text (one starting with "=" too, so text never comes back as a live formula), an empty cell emptied. A write
+        // that kept where its formulas were (formulas) says which text was a formula; an older write's text starting with
+        // "=" was taken for one.
+        var formulas = target["formulas"] is JsonArray kept ? kept.Select(p => ((int)p![0]!, (int)p[1]!)).ToHashSet() : null;
+        var rows = new JsonArray(((JsonArray)before!).Select((r, i) => (JsonNode)new JsonObject { ["values"] = new JsonArray(((JsonArray)r!).Select((v, j) =>
+            (JsonNode)EnteredCell(v, formulas?.Contains((i, j)) ?? (v is JsonValue s && s.TryGetValue<string>(out var text) && text.StartsWith('=')))).ToArray()) }).ToArray());
+        var sheetId = await google.SheetId(range.Tab, ct);
+        await google.Send(HttpMethod.Post, $"{GoogleApi.SheetsUrl}/{google.Id}:batchUpdate", new JsonObject {
+            ["requests"] = new JsonArray(new JsonObject { ["updateCells"] = new JsonObject {
+                ["range"] = new JsonObject { ["sheetId"] = sheetId, ["startRowIndex"] = range.FirstRow - 1, ["endRowIndex"] = range.LastRow,
+                    ["startColumnIndex"] = range.FirstColumn - 1, ["endColumnIndex"] = range.LastColumn },
+                ["rows"] = rows, ["fields"] = "userEnteredValue" } }) }, ct);
     }
+    // One cell as updateCells sets it: text as stringValue (or formulaValue), a number, true/false, or {} for an empty cell.
+    static JsonObject EnteredCell(JsonNode? v, bool formula) => v switch
+    {
+        JsonValue s when s.TryGetValue<string>(out var text) => text.Length == 0 ? new JsonObject()
+            : new JsonObject { ["userEnteredValue"] = new JsonObject { [formula ? "formulaValue" : "stringValue"] = text } },
+        JsonValue b when b.TryGetValue<bool>(out var flag) => new JsonObject { ["userEnteredValue"] = new JsonObject { ["boolValue"] = flag } },
+        JsonValue n when n.TryGetValue<double>(out var number) => new JsonObject { ["userEnteredValue"] = new JsonObject { ["numberValue"] = number } },
+        _ => new JsonObject(),
+    };
 
-    // Rows of strings, numbers and booleans, at most `rows` by `columns` and MaxWriteCells in all.
+    // Rows of strings, numbers and booleans, at most `rows` by `columns` and MaxWriteCells in all; text with no control
+    // characters but tabs and line breaks, refused before Google is asked (a NUL would reach the file and then fail its
+    // record), the owner's writes and a guest's alike.
     static JsonArray[] Values(JsonElement given, int rows, int columns)
     {
         var grid = given.ValueKind == JsonValueKind.Array && given.EnumerateArray().All(r => r.ValueKind == JsonValueKind.Array)
@@ -116,10 +153,10 @@ public sealed partial class DriveAdapter
             throw new DashboardWriteRefused($"values holds up to {rows} row(s) of up to {columns} value(s), {MaxWriteCells} in all.");
         return grid.Select(r => new JsonArray(r.EnumerateArray().Select(v => v.ValueKind switch
         {
-            JsonValueKind.String when v.GetString()!.Length <= MaxCellText => JsonValue.Create(v.GetString()),
+            JsonValueKind.String when DashboardWriter.Read(v) is { Length: <= MaxCellText } text && DashboardWriter.Plain(text) => JsonValue.Create(text),
             JsonValueKind.Number when v.TryGetDouble(out var n) && double.IsFinite(n) => JsonValue.Create(n),
             JsonValueKind.True or JsonValueKind.False => (JsonNode?)JsonValue.Create(v.GetBoolean()),
-            _ => throw new DashboardWriteRefused("A cell's value is text, a number or true/false.")
+            _ => throw new DashboardWriteRefused("A cell's value is text (no control characters but tabs and line breaks), a number or true/false.")
         }).ToArray())).ToArray();
     }
 
@@ -224,6 +261,9 @@ public sealed partial class DriveAdapter
         readonly GoogleApi google;
         string? version;
         public string Id { get; }
+        // Whether a change (any request but a read) was sent, and whether Google answered one as made.
+        public bool Sent { get; private set; }
+        public bool Made { get; private set; }
         public string Title { get; private set; } = "the file";
         GoogleFile(GoogleApi google, string id) { this.google = google; Id = id; }
 
@@ -249,20 +289,27 @@ public sealed partial class DriveAdapter
         public void Current(string revision)
         {
             if (version is null || version != revision)
-                throw new DashboardWriteRefused($"{Title} changed after the dashboard read it, so nothing was written. It has been read again; try once more.");
+                throw new DashboardWriteRefused($"{Title} changed after the dashboard read it, so nothing was written. It has been read again; try once more.") { Stale = true };
         }
         public async Task<JsonNode> Send(HttpMethod method, string url, JsonObject? body, CancellationToken ct)
         {
             var token = await google.AccessToken(GoogleApi.EditGrant, ct) ?? throw new DashboardWriteRefused(google.Problem(GoogleApi.EditGrant));
+            var change = method != HttpMethod.Get;
+            if (change) Sent = true;
             var (status, bytes) = await google.Send(method, url, token, body, 8_000_000, ct);
+            // Google's own failure (a 5xx) or its timeout on a change: the change may have been made before it failed.
+            if (change && ((int)status >= 500 || status == HttpStatusCode.RequestTimeout))
+                throw new DashboardWriteUnknown($"Google failed after the change was sent, so it may have been made. Check {Title} before trying again.");
+            var revised = status == HttpStatusCode.BadRequest && Encoding.UTF8.GetString(bytes).Contains("revision", StringComparison.OrdinalIgnoreCase);
             if ((int)status is < 200 or > 299)
                 throw new DashboardWriteRefused(GoogleApi.Disabled(bytes)
                         ? $"The Google {(url.StartsWith(GoogleApi.DocsUrl, StringComparison.Ordinal) ? "Docs" : "Sheets")} API isn't switched on in your Google Cloud project yet."
-                    : status == HttpStatusCode.BadRequest && Encoding.UTF8.GetString(bytes).Contains("revision", StringComparison.OrdinalIgnoreCase)
+                    : revised
                         ? $"{Title} changed while it was being written, so nothing was written. Try once more."
                     : status is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized
                         ? $"This install's Google access can't change {Title}."
-                    : $"Google couldn't change {Title} right now.");
+                    : $"Google couldn't change {Title} right now.") { Stale = revised };
+            if (change) Made = true;
             return bytes.Length == 0 ? new JsonObject() : JsonNode.Parse(bytes)!;
         }
         // A range's cells as entered (formulas as formulas), rows as Google returns them.
@@ -271,6 +318,33 @@ public sealed partial class DriveAdapter
             var read = await Send(HttpMethod.Get, $"{GoogleApi.SheetsUrl}/{Id}/values/{Uri.EscapeDataString(range.ToString())}"
                 + "?majorDimension=ROWS&valueRenderOption=FORMULA", null, ct);
             return read["values"] is JsonArray rows ? (JsonArray)rows.DeepClone() : [];
+        }
+        // Every cell of a range as entered, in one read (spreadsheets.get, userEnteredValue): rows of text, numbers and
+        // true/false, "" for an empty cell, a formula as its text; and where the formulas are, [[row, column], ...] within
+        // the range, which the same answer tells from text that only starts with "=".
+        public async Task<(JsonArray Cells, JsonArray Formulas)> Entered(A1Range range, CancellationToken ct)
+        {
+            var read = await Send(HttpMethod.Get, $"{GoogleApi.SheetsUrl}/{Id}?ranges={Uri.EscapeDataString(range.ToString())}"
+                + "&fields=" + Uri.EscapeDataString("sheets(data(startRow,startColumn,rowData(values(userEnteredValue))))"), null, ct);
+            var grid = (read["sheets"] as JsonArray ?? []).Select(s => (s?["data"] as JsonArray)?.FirstOrDefault()).FirstOrDefault(d => d is not null);
+            // Google leaves out a start of 0, and trailing empty rows and cells.
+            if (grid is null || ((int?)grid["startRow"] ?? 0) != range.FirstRow - 1 || ((int?)grid["startColumn"] ?? 0) != range.FirstColumn - 1)
+                throw new DashboardWriteRefused($"Google didn't give the cells of {Title} to be replaced, so nothing was written.");
+            var rows = grid["rowData"] as JsonArray ?? [];
+            var cells = new JsonArray(); var formulas = new JsonArray();
+            for (var i = 0; i < range.Rows; i++)
+            {
+                var values = i < rows.Count ? rows[i]?["values"] as JsonArray ?? [] : [];
+                var row = new JsonArray();
+                for (var j = 0; j < range.Columns; j++)
+                {
+                    var entered = j < values.Count ? values[j]?["userEnteredValue"] : null;
+                    if (entered?["formulaValue"] is JsonValue formula) { row.Add(formula.DeepClone()); formulas.Add(new JsonArray(i, j)); }
+                    else row.Add(entered?["stringValue"]?.DeepClone() ?? entered?["numberValue"]?.DeepClone() ?? entered?["boolValue"]?.DeepClone() ?? JsonValue.Create(""));
+                }
+                cells.Add(row);
+            }
+            return (cells, formulas);
         }
         public async Task<int> SheetId(string tab, CancellationToken ct)
         {

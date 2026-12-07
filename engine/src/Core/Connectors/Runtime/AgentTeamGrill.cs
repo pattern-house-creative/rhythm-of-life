@@ -54,7 +54,7 @@ public sealed partial class AgentTeam
     // why not, in the words a card shows and the write is refused with.
     sealed record GrillPlace(Connection? Connection, string? Project, string? Prompt, string? Reason);
 
-    async Task<GrillPlace> Place(Guid project, string slug, IReadOnlySet<string>? readable, CancellationToken ct)
+    async Task<GrillPlace> Place(Guid project, string slug, IReadOnlySet<string>? readable, CancellationToken ct, bool prompted = true)
     {
         Guid? id;
         await using (var cmd = source.CreateCommand("SELECT dispatch_connection_of(@p)"))
@@ -65,6 +65,7 @@ public sealed partial class AgentTeam
         if (id is not { } connection)
             return new(null, null, null, $"Grill starts in the T3 project mapped to {slug}, and no T3 that dispatches maps it: map it in Settings → Connections.");
         var prompt = (await new DispatchStore(source).Settings(connection, ct))?.GrillPrompt;
+        if (!prompted) prompt ??= "";
         if (prompt is null)
             return new(null, null, null, $"Grill isn't set up for this project's T3: {GrillCommand.Replace("--grill-prompt", $"--connection {connection:D} --grill-prompt", StringComparison.Ordinal)}");
         var c = await new ConnectorStore(source).Connection(connection, ct);
@@ -84,6 +85,7 @@ public sealed partial class AgentTeam
     {
         var models = new ModelStore(source);
         var (pool, offer) = await models.Pool(runtime, c, ct, write);
+        pool = AccountRouting.Scope(pool, offer, project, "lead");
         var pick = ModelPool.Pick(pool, offer, await models.Limits(c.Id, ct), "lead", await models.LeadPin(project, ct), Now);
         var (mode, _) = await new DispatchStore(source).Mode(project, ct);
         // At its leads' Full access, a sign-in below it can't launch it: the card says why and nothing is sent.
@@ -95,6 +97,17 @@ public sealed partial class AgentTeam
         return (null, mode, why.Length <= 300 ? why : why[..299] + "…");
     }
 
+    async Task CheckGrillTarget(Connection connection, Guid project, PickedTarget target, CancellationToken ct)
+    {
+        var models = new ModelStore(source);
+        var (pool,offer) = await models.Pool(runtime,connection,ct,write:false);
+        if (pool.Routing is null) return;
+        var policy = AccountRouting.Scope(pool,offer,project,"lead");
+        var pick = ModelPool.Pick(policy,offer,await models.Limits(connection.Id,ct),"lead",null,Now);
+        if (pick.Target is not { } allowed || allowed.Instance != target.Instance || allowed.Model != target.Model || allowed.Effort != target.Effort)
+            throw new DashboardWriteRefused("The grill launch target changed. Recheck the project's Lead row. " + pick.Reason);
+    }
+
     // ---- a ticket's grill now ----
 
     // The newest grill of a ticket and whether it is live: its launch still open (starting, or unknown when T3's answer was
@@ -104,11 +117,12 @@ public sealed partial class AgentTeam
         JsonObject? Workspace = null)
     {
         public bool Live => Phase is not null;
-        public string Words => Phase switch
+        public string Words => About("ticket");
+        public string About(string what) => Phase switch
         {
-            "running" => "A grill session is running on this ticket: its questions show under Needs you on Agent Team.",
-            "unknown" => "T3's answer to this ticket's grill was lost: Rhythm checks the session within a few minutes and never starts it twice.",
-            _ => "A grill session is starting on this ticket.",
+            "running" => $"A grill session is running on this {what}: its questions show under Needs you on Agent Team.",
+            "unknown" => $"T3's answer to this {what}'s grill was lost: Rhythm checks the session within a few minutes and never starts it twice.",
+            _ => $"A grill session is starting on this {what}.",
         };
     }
 
@@ -225,6 +239,9 @@ public sealed partial class AgentTeam
     // same request id and sign-in, as it was sent.
     async Task<JsonObject> Grill(Guid principal, Guid? dashboard, int? version, string name, JsonElement change, IReadOnlySet<string>? readable, CancellationToken ct)
     {
+        if (change.ValueKind == JsonValueKind.Object && change.TryGetProperty("idea", out _))
+            return await GrillIdea(principal, dashboard, version, name, change, readable, ct);
+        if (change.ValueKind == JsonValueKind.Object && change.TryGetProperty("decision", out _)) return await LookBack(principal, change, readable, ct);
         DashboardWriter.Only(change, "work", "request", "retry");
         var work = Id(change, "work", "the work item");
         var request = Guid.TryParse(DashboardWriter.Text(change, "request", 36), out var rq) && rq != Guid.Empty ? rq
@@ -294,6 +311,7 @@ public sealed partial class AgentTeam
             workspace = await GrillWorktree(connection.Id, p, ct);
         }
         if (T3Runtime.HeldLaunch(connection, mode) is { } held) throw new DashboardWriteRefused(held);
+        await CheckGrillTarget(connection,p,target,ct);
         var message = place.Prompt!.Replace("{ticket}", work.ToString("D"), StringComparison.Ordinal);
         AgentAction action;
         try
@@ -326,7 +344,7 @@ public sealed partial class AgentTeam
     // Grill it refuses the grill, and nothing is recorded. Never an action without its grill, so a launch left open by a
     // crash between the two can't block every later grill of the ticket. The lock is work_grill_hold's (migration 115): a
     // row lock needs UPDATE rights, which the engine's own login has on no memory table.
-    async Task<bool> BeginGrill(AgentAction action, Guid work, PickedTarget target, string? mode, JsonObject? workspace, CancellationToken ct)
+    async Task<bool> BeginGrill(AgentAction action, Guid work, PickedTarget target, string? mode, JsonObject? workspace, CancellationToken ct, bool idea = false)
     {
         await using var c = await source.OpenConnectionAsync(ct);
         await using var tx = await c.BeginTransactionAsync(ct);
@@ -336,7 +354,7 @@ public sealed partial class AgentTeam
             await hold.ExecuteScalarAsync(ct);
         }
         string? refused;
-        await using (var check = new NpgsqlCommand("SELECT work_grill_refusal(@t)", c, tx))
+        await using (var check = new NpgsqlCommand(idea ? "SELECT idea_grill_refusal(@t)" : "SELECT work_grill_refusal(@t)", c, tx))
         {
             check.Parameters.AddWithValue("t", work);
             refused = await check.ExecuteScalarAsync(ct) as string;
@@ -375,7 +393,7 @@ public sealed partial class AgentTeam
 
     // A grill launch's outcome in Rhythm's words. T3 refused it, or it failed: refused with T3's reason, and a target whose
     // model options T3 refused is passed over until the pool is saved again (as for a lead's launch).
-    async Task<JsonObject> Answered(AgentAction action, Guid work, (Connection Connection, PickedTarget Target)? sent, CancellationToken ct)
+    async Task<JsonObject> Answered(AgentAction action, Guid work, (Connection Connection, PickedTarget Target)? sent, CancellationToken ct, bool idea = false)
     {
         if (action.State is AgentAction.Refused or AgentAction.Failed)
         {
@@ -392,11 +410,11 @@ public sealed partial class AgentTeam
         {
             AgentAction.Unknown => "T3's answer was lost: Rhythm checks the session within a few minutes and never starts it twice. Press Grill it again to retry.",
             AgentAction.Confirmed => $"Grill started in T3{(sent is { } on ? $" on {on.Target.Name}" : "")}: its questions show under Needs you on Agent Team.",
-            _ => "A grill session is starting on this ticket.",
+            _ => idea ? "A grill session is starting on this idea." : "A grill session is starting on this ticket.",
         };
         return Done("grill", action.State, summary, new JsonObject
         {
-            ["work"] = work.ToString("D"), ["request"] = action.Id.ToString("D"), ["thread"] = thread,
+            [idea ? "idea" : "work"] = work.ToString("D"), ["request"] = action.Id.ToString("D"), ["thread"] = thread,
             ["link"] = thread is not null && c is not null ? T3Runtime.DeepLink(c, thread) : null,
         });
     }
@@ -432,7 +450,8 @@ public sealed partial class AgentTeam
 
 public sealed partial class T3Runtime
 {
-    // A person's launch for a ticket on a model the engine chose (Projects' Grill it, AgentTeamGrill.cs): the session write
+    // A person's launch for a ticket, or for an idea with no work item (an idea's Grill it, AgentTeamIdeas.cs), on a model the
+    // engine chose (Projects' Grill it, AgentTeamGrill.cs): the session write
     // launch's own path (Act) with a model selection and a permission mode. Recorded in agent_actions under the page's
     // request id before it is sent, with the dashboard that asked and the ticket as its work item (so the sessions feed
     // shows the session on it once T3 confirms it), checked as a launch for a work item is (Eligible), and sent once with
@@ -440,7 +459,7 @@ public sealed partial class T3Runtime
     // sends again one whose answer was lost, only under the sign-in it was sent with and only exactly as it was sent. begin
     // records the action (with what goes with it, in one step) before it is sent: false when it was recorded already.
     internal async Task<AgentAction> LaunchWork(Guid principal, Guid? dashboard, int? version, string name, Connection connection, string project, string title,
-        string message, Guid work, Guid request, bool retry, JsonObject model, string? runtimeMode, JsonObject? workspace, IReadOnlySet<string>? readable,
+        string message, Guid? work, Guid request, bool retry, JsonObject model, string? runtimeMode, JsonObject? workspace, IReadOnlySet<string>? readable,
         Func<AgentAction, CancellationToken, Task<bool>> begin, CancellationToken ct)
     {
         if (runtimeMode is not null && !RuntimeModes.Contains(runtimeMode)) throw new ConnectorRefused("Unknown runtime mode.");
@@ -448,7 +467,7 @@ public sealed partial class T3Runtime
         if (!(connection.Settings["projects"]?[project]?["collection"] is JsonValue)) throw new ConnectorRefused("That T3 project isn't mapped to a collection here.");
         if (title.Length is 0 or > MaxTitle || title.Contains('\n')) throw new ConnectorRefused($"A session's name is 1-{MaxTitle} characters on one line.");
         if (message.Trim().Length is 0 or > MaxBrief) throw new ConnectorRefused($"A launch's instructions are 1-{MaxBrief} characters.");
-        var fingerprint = Hash(JsonSerializer.Serialize(new { verb = "launch", target = project, run = (string?)null, message, title, work = (Guid?)work,
+        var fingerprint = Hash(JsonSerializer.Serialize(new { verb = "launch", target = project, run = (string?)null, message, title, work,
             model = model.ToJsonString(), runtimeMode, workspace = workspace?.ToJsonString() }));
         // Nothing asking for Full access is sent under a sign-in below it, a retry included (HeldLaunch).
         var held = HeldLaunch(connection, runtimeMode);

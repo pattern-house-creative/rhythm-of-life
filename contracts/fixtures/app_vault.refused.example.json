@@ -1,0 +1,5 @@
+{
+  "ok": false,
+  "code": "invalid",
+  "reason": "It is in a capsule slot, which AI clients read: take it out of the capsule first"
+}

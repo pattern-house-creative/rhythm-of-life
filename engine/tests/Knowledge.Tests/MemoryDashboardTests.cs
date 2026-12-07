@@ -24,12 +24,15 @@ public sealed class MemoryDashboardTests(DatabaseFixture fixture) : IClassFixtur
             (await Feeds.Read(reader, [new("f", kind, star, Limit: limit ?? (kind == "links" ? 40 : null))], false, default))["feeds"]!["f"]!;
 
         // A dashboard as save_dashboard saves one: its feeds' stars as the caller reads them now, each with its title.
-        public async Task<Guid> Save(Guid author, string title, params string[] stars)
+        public Task<Guid> Save(Guid author, string title, params string[] stars) => Save(author, title, false, stars);
+        // Marked the Household's from the start (household): a person's new dashboard otherwise lands in their Private.
+        public async Task<Guid> Save(Guid author, string title, bool household, params string[] stars)
         {
             var titles = await Feeds.Stars(author, stars, default);
             Assert.Equal(stars.Length, titles.Count);
             var draft = new DashboardDraft(title, "", "<p>DEMO</p>", [.. stars.Select((s, i) => new DashboardFeed($"m{i}", "contents", s))], "DEMO: made");
-            return (await Dashboards.Save(author, null, null, draft, [.. titles.Select(t => new DashboardStar(t.Key, t.Value))], "DEMO: made", default)).Id;
+            return (await Dashboards.Save(author, null, null, draft, [.. titles.Select(t => new DashboardStar(t.Key, t.Value))], "DEMO: made", default,
+                household: household)).Id;
         }
     }
 
@@ -148,8 +151,11 @@ public sealed class MemoryDashboardTests(DatabaseFixture fixture) : IClassFixtur
             Assert.Null(await map.Dashboards.Get(who.Sam, hers, null, false, default));
             Assert.DoesNotContain(hers.ToString(), await map.Dashboards.List(who.Sam, default));
             Assert.Empty(await map.Feeds.Stars(who.Sam, [alexStar], default));
-            // One citing only Family's memory is Family's.
-            var shared = await map.Save(who.Sam, "DEMO Bins", Star(family.Id));
+            // One citing only Family's memory lands in Sam's Private (migration 127); marked the Household's, it is Family's.
+            var his = await map.Save(who.Sam, "DEMO Sam's bins", Star(family.Id));
+            Assert.Equal("sam", await MemoryLogins.Scalar(s, "SELECT subject_id FROM dashboards WHERE id=@id", ("id", his)));
+            Assert.Null(await map.Dashboards.Get(who.Alex, his, null, false, default));
+            var shared = await map.Save(who.Sam, "DEMO Bins", true, Star(family.Id));
             Assert.Equal("household", await MemoryLogins.Scalar(s, "SELECT subject_id FROM dashboards WHERE id=@id", ("id", shared)));
             Assert.NotNull(await map.Dashboards.Get(who.Alex, shared, null, false, default));
 
@@ -157,6 +163,44 @@ public sealed class MemoryDashboardTests(DatabaseFixture fixture) : IClassFixtur
             await Scoped.Execute(s, "DELETE FROM memberships WHERE person_id='sam'");
             Assert.Equal(("unavailable", OffMap), ((string?)(await map.Feed(who.Sam, "contents", Star(family.Id)))["status"],
                 (string?)(await map.Feed(who.Sam, "contents", Star(family.Id)))["reason"]));
+        }
+        finally
+        {
+            await MemoryLogins.Family(s);
+            await Scoped.Mode(s, "off");
+        }
+    }
+
+    // A card's whole-text preview (a contents feed's fullText, dashboard visibility) changes how much of a text its reader
+    // gets, never who gets it: with scopes on, Alex's private fictional plan comes whole in her card's preview, and Sam,
+    // the household view and the app's login are told only that the star isn't on the map, with none of its words.
+    [PostgresFact] public async Task With_scopes_on_a_whole_text_preview_serves_a_private_plan_only_to_its_reader()
+    {
+        var s = fixture.Source;
+        await Scoped.Mode(s, "off");
+        var who = await MemoryLogins.Make(s, "dash-whole");
+        await Scoped.Mode(s, "on");
+        await MemoryLogins.Family(s);
+        try
+        {
+            var plan = await Store.Create(who.Alex, new(FictionalTrainingPlan.Markdown), Mcp, default);
+            Assert.Equal("alex", plan.Subject);
+            using var map = await Rebuilt();
+            DashboardFeed[] card = [new("plan", "contents", Star(plan.Id, "alex"), FullText: true)];
+            async Task<JsonNode> Preview(Guid reader) => (await map.Feeds.Read(reader, card, true, default))["feeds"]!["plan"]!;
+
+            var hers = await Preview(who.Alex);
+            Assert.Equal(("ok", FictionalTrainingPlan.Markdown), ((string?)hers["status"], (string?)hers["text"]));
+            Assert.Null(hers["previewOf"]);
+            Assert.Equal(FictionalTrainingPlan.Weeks, FictionalTrainingPlan.WeekRows((string)hers["text"]!));
+            foreach (var reader in new[] { who.Sam, who.House, who.App })
+            {
+                var feed = await Preview(reader);
+                Assert.Equal(("unavailable", OffMap), ((string?)feed["status"], (string?)feed["reason"]));
+                Assert.Null(feed["text"]);
+                Assert.Null((string?)feed["star"]!["title"]);
+                Assert.DoesNotContain("LAKESIDE", feed.ToJsonString());
+            }
         }
         finally
         {

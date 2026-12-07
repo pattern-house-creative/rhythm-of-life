@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "suggested": true,
+  "id": "6d3c2a10-0000-4000-8000-00000000a145",
+  "revision": 1,
+  "scope": "shared",
+  "owner": "household",
+  "status": "draft",
+  "scopes": "on",
+  "project": null,
+  "changed": [],
+  "unchanged": true,
+  "dropped_tags": [],
+  "held": null,
+  "suggestion": "6d3c2a10-0000-4000-8000-00000000b145",
+  "kind": "fill",
+  "slot": "agent-rules",
+  "replaced": null,
+  "replayed": false,
+  "message": "Not set: the standing rules for agents go into their slot only on the owner's word, and this login is not marked as speaking for them. This memory's words are offered as the standing rules as a suggestion: the owner sees it under Needs you on Agent Team, and applies it word for word with one tap. Tell the person a suggestion waits for them there; don't send it again."
+}

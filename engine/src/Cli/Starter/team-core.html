@@ -1,0 +1,2317 @@
+<meta name="rhythm-launcher-preview" content="1">
+<style>
+  /* Agent Team's shared core (docs/dev/agent-team.md), starter version 31: everything each view of Agent Team draws the
+     same way, kept once here and put into each view's page when the starter assembles it (StarterWorkspace.Draft): the
+     galaxy, the header (summary, Pause dispatch, the View row), the tabs (the view's own picture, Needs you, Pick up where
+     you left off, Models), the levels and timeline under the picture, the agent's view with every action, the card's
+     counts, a view's settings and the robot kit. A view (agents.html is the Sky, tower.html the Tower, planets.html the
+     Planets) gives three parts:
+     its style at "view style" below, its picture's markup at "view picture" and its script at "view script", where it
+     defines VIEW. Its palette follows the app: the night sky when the app shows the page dark, a pale dawn with the same
+     bodies and colours of state when it shows it light (prefers-color-scheme in the page's frame); ALWAYS_DARK in the
+     script keeps the night sky always. style.html is shared by every starter page. */
+  :root { color-scheme: dark; --sky: #0b1828; --sky-a: #173b4e; --sky-b: #2b2a50; --sky-c: #081421; --sky-d: #14203b; --sky-e: #10263c;
+    --ink: #eef4f3; --soft: #9fb4ba; --text-soft: #c7d6d9; --line: rgba(143, 169, 183, .2); --hair: rgba(143, 169, 183, .12); --glass: rgba(24, 40, 52, .55);
+    --well: rgba(10, 20, 28, .55); --card: rgba(12, 24, 32, .55); --mint: #a4daca; --on-mint: #0b1015; --badge: #2b4049; --badge-ink: #d9e6e8;
+    --run: #75d8b9; --limit: #9ccfe0; --wait: #e0b56a; --stuck: #e08a97; --idle: #8fa9b7; --worker: #8fc7bd; --label: #e8f3f6; --label-soft: #9fb4ba;
+    --label-halo: rgba(8, 18, 28, .55); --orbit: #9cc6d6; --core: #f4fbff; --sun: #fffaf0; --toast: #20303b; --toast-line: #435a64; --key: rgba(12, 24, 32, .92);
+    --stars: 1; }
+  @media (prefers-color-scheme: light) {
+    html:not([data-team-theme="dark"]) { color-scheme: light; --sky: #f4f7fa; --sky-a: #dcebf5; --sky-b: #f6efe2; --sky-c: #eef3f7; --sky-d: #f4f7fa;
+      --sky-e: #f8f3ea; --ink: #14202b; --soft: #5a6b78; --text-soft: #34444f; --line: rgba(30, 60, 80, .16); --hair: rgba(30, 60, 80, .1);
+      --glass: rgba(255, 255, 255, .75); --well: rgba(255, 255, 255, .7); --card: rgba(255, 255, 255, .82); --mint: #1f8f74; --on-mint: #ffffff;
+      --badge: #dbe6ec; --badge-ink: #22313c; --run: #1f9f7e; --limit: #2f84a8; --wait: #b57a12; --stuck: #c2415a; --idle: #8797a3; --worker: #3f8f83;
+      --label: #14202b; --label-soft: #5a6b78; --label-halo: rgba(255, 255, 255, .75); --orbit: #2c5a78; --core: #22313c; --sun: #f6b04f;
+      --toast: #22313c; --toast-line: #22313c; --key: rgba(255, 255, 255, .96); --stars: .22; }
+  }
+  html:not([data-mode="card"]) { min-height: 100%; background-color: var(--sky); background-attachment: fixed;
+    background-image: radial-gradient(ellipse at 44% 61%, var(--sky-a), transparent 64%), radial-gradient(ellipse at 94% 90%, var(--sky-b), transparent 62%),
+      linear-gradient(145deg, var(--sky-c), var(--sky-d) 70%, var(--sky-e)); }
+  html:not([data-mode="card"]) body { background: transparent; color: var(--ink); }
+  #teamStars { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1; opacity: var(--stars); }
+  .team { display: flex; flex-direction: column; gap: 16px; position: relative; isolation: isolate; color: var(--ink); }
+  .team-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .team-top h1 { margin: 0; }
+  .team-crumbs { font-size: 13px; color: var(--soft); margin-top: 2px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+  .team-crumbs[hidden] { display: none; }
+  .team-status { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; min-width: 0; font-size: 12.5px; color: var(--text-soft); }
+  .team-status b { font-weight: 650; color: var(--ink); }
+  .team-status button { white-space: nowrap; flex: none; }
+  /* Controls in the sky's own manner: pills with a hairline, a mint pill for the one main action, quiet text links. */
+  .team button, .team select { min-height: 30px; padding: 3px 13px; font-size: 12.5px; border-radius: 999px; background: var(--glass);
+    border: 1px solid var(--line); color: var(--ink); box-shadow: none; }
+  .team button:hover:not(:disabled), .team select:hover:not(:disabled) { border-color: rgba(164, 218, 202, .55); }
+  .team button.primary { background: var(--mint); border-color: var(--mint); color: var(--on-mint); font-weight: 600; }
+  .team input, .team textarea { min-height: 34px; padding: 5px 14px; font-size: 13px; border-radius: 999px; background: var(--well); border: 1px solid var(--line); color: var(--ink); }
+  .team textarea { border-radius: 12px; width: 100%; min-height: 64px; font: inherit; font-size: 13px; resize: vertical; }
+  .team button:disabled, .team select:disabled { opacity: .5; cursor: default; }
+  .team button.team-link, .team-crumbs button { background: none; border: 0; padding: 0 1px; min-height: 0; border-radius: 0; color: var(--mint); font-size: 12.5px;
+    text-decoration: underline; text-decoration-color: rgba(164, 218, 202, .35); text-underline-offset: 3px; }
+  .team button.team-link:disabled { color: var(--soft); text-decoration: none; }
+  .team-links { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--soft); }
+  /* A segmented control: the tabs and the timeline's filters. */
+  .team-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--well); border: 1px solid var(--line); max-width: 100%; overflow-x: auto; }
+  .team .team-seg button { border: 0; background: none; min-height: 28px; padding: 3px 12px; color: var(--soft); display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+  .team .team-seg button[aria-selected="true"], .team .team-seg button[aria-pressed="true"] { background: rgba(164, 218, 202, .16); color: var(--ink); }
+  .team-badge { font-size: 11px; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--badge); color: var(--badge-ink); text-align: center; line-height: 17px; }
+  .team-badge.hot { background: #c1a66d; color: #14110a; }
+  .team-pane { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .team-pane[hidden] { display: none; }
+  .team section > h2, .team-h { font-size: 11.5px; text-transform: uppercase; letter-spacing: .07em; color: var(--soft); margin: 0 0 2px; font-weight: 600; font-family: var(--rhythm-font); }
+  .team section { min-width: 0; }
+  .team-note { font-size: 12px; color: var(--soft); margin: 4px 0 0; overflow-wrap: anywhere; }
+  .team-list { list-style: none; margin: 0; padding: 0; }
+  .team-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--hair); min-width: 0; }
+  .team-row.indent { padding-left: 22px; }
+  .team-row:last-child { border-bottom: 0; }
+  .team-row .q { flex: 1; min-width: 0; font-size: 14px; line-height: 1.35; }
+  .team-row .q .t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .team-row .q small { display: block; color: var(--soft); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .team-row.dim { opacity: .62; }
+  .team-acts { flex: none; display: flex; gap: 10px; align-items: center; flex-wrap: nowrap; }
+  .team .team-go { width: 100%; text-align: start; background: none; border: 0; border-radius: 0; padding: 0; min-height: 0; color: inherit; display: flex; align-items: center; gap: 10px; }
+  .team-go:hover .t { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+  .team-tag { font-size: 11px; color: var(--soft); margin-left: 6px; white-space: nowrap; }
+  .team-state { flex: none; font-size: 12px; color: var(--soft); white-space: nowrap; }
+  /* Compact rows: one line each, the state at the end. */
+  .team-compact .team-row { padding: 6px 0; }
+  .team-compact .team-row .q small { display: inline; margin-left: 6px; }
+  .team-compact .team-row .q .t { display: inline; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; flex: none; }
+  .dot.run { background: var(--run); } .dot.limit { background: var(--limit); } .dot.wait { background: var(--wait); } .dot.stuck { background: var(--stuck); }
+  .dot.idle { background: var(--idle); opacity: .6; } .dot.hollow { background: transparent; border: 2px solid var(--run); width: 9px; height: 9px; }
+  .dot.worker { background: transparent; border: 2px solid var(--worker); width: 9px; height: 9px; }
+  .dot.outside { background: transparent; border: 2px solid var(--idle); width: 9px; height: 9px; }
+  .chip { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--soft); white-space: nowrap; }
+  .chip.warn { color: var(--wait); border-color: var(--wait); } .chip.bad { color: var(--stuck); border-color: var(--stuck); }
+  .chip.good { color: var(--run); border-color: var(--run); } .chip.lim { color: var(--limit); border-color: var(--limit); }
+  /* A question or a check: its parts, each with its options as cards (radios, or check boxes for several choices) and a
+     box for words of one's own, then one Confirm. */
+  .team-decision { padding: 10px 0 12px; border-bottom: 1px solid var(--hair); }
+  .team-part { border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 8px; }
+  .team-part h3 { margin: 0; font-size: 13.5px; font-weight: 650; }
+  .team-part small { display: block; color: var(--soft); font-size: 12px; }
+  .team-decision:last-child { border-bottom: 0; }
+  .team-decision .q { font-size: 14.5px; line-height: 1.35; overflow-wrap: anywhere; }
+  .team-decision .q small { display: block; color: var(--soft); font-size: 12px; margin-top: 1px; }
+  .team-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 8px 0; }
+  .team .team-option { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: start; padding: 9px 12px; min-height: 0;
+    border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--ink); }
+  .team .team-option[aria-checked="true"] { border-color: var(--mint); background: rgba(164, 218, 202, .12); box-shadow: 0 0 0 1px var(--mint) inset; }
+  .team-option .l { display: flex; gap: 8px; align-items: baseline; width: 100%; font-size: 13.5px; font-weight: 600; }
+  .team-option .l .letter { color: var(--soft); font-weight: 600; }
+  .team-option .box { width: 14px; height: 14px; border: 1.5px solid var(--soft); border-radius: 50%; flex: none; }
+  .team-option.multi .box { border-radius: 4px; }
+  .team-option[aria-checked="true"] .box { background: var(--mint); border-color: var(--mint); }
+  .team-option .why { font-size: 12px; color: var(--soft); font-weight: 400; overflow-wrap: anywhere; }
+  .team-confirm { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  /* A charter's words under Needs you: the words before and the words suggested (or left), as stored, line breaks kept. */
+  .team-words { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin: 8px 0; }
+  .team-words div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: var(--card); min-width: 0; }
+  .team-words small { display: block; color: var(--soft); font-size: 12px; margin-bottom: 4px; }
+  .team-words p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.4; max-height: 240px; overflow: auto; }
+  /* Yours to close: its heading apart from what is above it, and the one line Close asks for. */
+  .team-gap { margin-top: 16px; }
+  .team-line { display: block; margin: 6px 0 8px; } .team-line small { display: block; color: var(--soft); font-size: 12px; margin-bottom: 4px; }
+  .team-line input { width: 100%; box-sizing: border-box; }
+  /* The Learn question at a goal's close and under Needs you: its four answers in a row, the one picked marked as a chosen
+     option is. */
+  .team-ask-q { margin: 8px 0 2px; font-size: 13.5px; font-weight: 600; }
+  .team-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+  .team .team-picks button[aria-pressed="true"] { border-color: var(--mint); background: rgba(164, 218, 202, .12); box-shadow: 0 0 0 1px var(--mint) inset; }
+  /* The ask before an archive that ends work: what it ends, then Archive and end its work or Keep it. */
+  .team-ask { margin: 8px 0 4px; } .team-ask p { margin: 0 0 8px; }
+  @media (prefers-reduced-motion: reduce) { .team-toast, .team-card * { animation: none !important; transition: none !important; } }
+  .team-kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; font-size: 13px; margin: 4px 0 8px; }
+  .team-kv span:nth-child(odd) { color: var(--soft); }
+  .team-kv span { overflow-wrap: anywhere; }
+  .team-send { display: flex; gap: 6px; align-items: center; min-width: 0; margin-bottom: 6px; }
+  .team-send input { flex: 1; min-width: 0; }
+  .team-big { font-size: 15px; font-weight: 600; margin: 2px 0 4px; overflow-wrap: anywhere; }
+  .team-tl { list-style: none; margin: 6px 0 0; padding: 0; }
+  .team-tl li { display: grid; grid-template-columns: 58px 12px 1fr; gap: 6px; font-size: 13px; padding: 5px 0; border-bottom: 1px solid var(--hair); }
+  .team-tl li:last-child { border-bottom: 0; }
+  .team-tl time { white-space: nowrap; color: var(--soft); font-family: ui-monospace, monospace; font-size: 11.5px; padding-top: 2px; }
+  .team-tl .who { color: var(--soft); }
+  .team-copy { width: 100%; min-height: 4.5em; font: inherit; font-size: 12px; margin: 0 0 8px; border-radius: 10px; }
+  .team-toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%) translateY(16px); opacity: 0; pointer-events: none; z-index: 5;
+    display: flex; gap: 10px; align-items: center; max-width: calc(100vw - 24px); padding: 8px 14px; border-radius: 14px; font-size: 13px; line-height: 1.35;
+    background: var(--toast); color: #eef4f3; border: 1px solid var(--toast-line); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); transition: opacity .2s, transform .2s; }
+  /* The Models tab: a target's name keeps the whole first line beside its number; its controls sit on the line below. */
+  .team-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; align-items: start; }
+  .team-grid > div { min-width: 0; }
+  .team-pool .team-row { flex-wrap: wrap; }
+  .team-pool .ord { width: 22px; text-align: center; color: var(--soft); font-weight: 700; flex: none; }
+  .team-pool .q { flex: 1 1 calc(100% - 40px); }
+  .team-pool .ctl, .team-pool .ro { margin-left: 32px; }
+  .team-pool .ctl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .team .sq { min-width: 32px; padding: 0; border-radius: 10px; }
+  .team-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .team-form input[type="datetime-local"] { min-width: 0; }
+  .team-switch[aria-checked="true"] { background: var(--mint) !important; border-color: var(--mint) !important; color: var(--on-mint) !important; }
+  .team-card-note { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; background: var(--card); font-size: 12.5px; color: var(--soft); margin-top: 8px; }
+  .team-note.warn { color: var(--wait); }
+  .team-row .q small.bad { color: var(--stuck); white-space: normal; }
+  .team-part textarea, .team-decision > textarea { margin-top: 6px; }
+  .team-pool .q .t { -webkit-line-clamp: 1; }
+  @media (max-width: 760px) { .team-grid { grid-template-columns: 1fr; } }
+  .team-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+  .team-toast.refused { border-color: #e08a97; }
+  /* A toast's words wrap to as many lines as they need: a refusal or the pool's warnings are never cut. */
+  .team-toast span { white-space: normal; overflow-wrap: anywhere; }
+  .team-toast .team-link { color: #a4daca; background: none; border: 0; padding: 0; min-height: 0; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+  @media (max-width: 560px) {
+    body { padding: 8px 10px; }
+    .team { gap: 10px; }
+    .team-pane { gap: 10px; }
+    .team-row { padding: 6px 0; gap: 8px; }
+    .team-row .q { font-size: 13.5px; }
+    .team button, .team select { min-height: 28px; padding: 2px 11px; font-size: 12px; }
+    .team .team-seg button { padding: 3px 9px; font-size: 12.5px; }
+    .team-seg .long { display: none; }
+    .team-options { grid-template-columns: 1fr; gap: 6px; margin: 6px 0; }
+  }
+  /* The card a corner of Home or the launcher shows: the counts first, over a tiny sky. No controls; it never scrolls. */
+  html[data-mode="card"], html[data-mode="card"] body { height: 100%; margin: 0; padding: 0; overflow: hidden; background: transparent; }
+  .team-card { position: relative; height: 100%; overflow: hidden; color: #eef4f3; font-family: var(--rhythm-font); cursor: pointer; }
+  .team-card svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .team-card .mark { position: relative; margin: 0; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; line-height: 1.15; font-size: 13px; color: #c7d6d9; }
+  .team-card .mark b { font-family: var(--rhythm-display); font-size: 26px; font-weight: 650; color: #eef4f3; margin-right: 3px; }
+  .team-card .mark .sep { color: rgba(199, 214, 217, .45); }
+  .team-card .mark .need b { color: #e0b56a; }
+  .team-card .paused { position: absolute; left: 10px; bottom: 8px; margin: 0; font-size: 11.5px; color: #e0b56a; }
+  html[data-shape="tall"] .team-card .mark, html[data-shape="launcher"] .team-card .mark { flex-direction: column; align-items: flex-start; gap: 2px; }
+  html[data-shape="tall"] .team-card .mark .sep, html[data-shape="launcher"] .team-card .mark .sep { display: none; }
+  html[data-shape="launcher"] .team-card .mark b { font-size: 22px; }
+  @media (max-height: 110px) { .team-card .mark b { font-size: 20px; } .team-card .mark { padding: 5px 8px; font-size: 12px; } }
+  /* The View row: the views of Agent Team that are installed, this one marked; a tap opens that view's dashboard in place.
+     Four short names fit one line of a phone 360 pixels wide. */
+  .team-views { display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap; font-size: 12.5px; color: var(--soft); margin-top: -6px; }
+  .team-views[hidden] { display: none; }
+  .team .team-views button, .team-views .cur { min-height: 30px; padding: 3px 11px; font-size: 12.5px; border-radius: 999px; white-space: nowrap; }
+  .team-views .cur { display: inline-flex; align-items: center; background: rgba(164, 218, 202, .16); color: var(--ink); font-weight: 600;
+    box-shadow: inset 0 0 0 1px rgba(164, 218, 202, .55); }
+  @media (max-width: 420px) { .team .team-views button, .team-views .cur { padding: 2px 9px; } .team-views { gap: 4px; } }
+  /* A view's own settings: one switch a row, under the picture's timeline, only when the view has any. */
+  .team-settings[hidden] { display: none; }
+  /* The robot kit: every view that draws robots draws them with it (kit.robot, kit.sol), so a robot is the same robot
+     wherever it is drawn. One pose at a time; the level chosen rings its robot. What moves at rest is only what means
+     something (a hammer at work, an arm waving for you, the "?"), each a small layer the compositor moves with no filter on
+     it; the rest holds still. */
+  .tw-bot { cursor: pointer; }
+  .tw-bot .tw-p { display: none; }
+  .tw-bot[data-pose="down"] .tw-p-down, .tw-bot[data-pose="hammer"] .tw-p-hammer, .tw-bot[data-pose="clip"] .tw-p-clip, .tw-bot[data-pose="wave"] .tw-p-wave, .tw-bot[data-pose="carry"] .tw-p-carry { display: inline; }
+  .tw-bot[data-pose="carry"] .tw-larm { display: none; }
+  .tw-ring { display: none; fill: none; stroke: #b5e7da; stroke-width: 2; filter: drop-shadow(0 0 4px rgba(181, 231, 218, .9)); }
+  .tw-bot[aria-current="true"] > .tw-ring { display: inline; }
+  .tw-e-h { display: none; } .tw-cheer .tw-e-h { display: inline; } .tw-cheer .tw-e-n { display: none; }
+  .tw-swing { animation: tw-swing .72s cubic-bezier(.5, 0, .8, .4) infinite; }
+  @keyframes tw-swing { 0%, 100% { transform: rotate(-28deg); } 45%, 56% { transform: rotate(50deg); } }
+  .tw-outline .tw-swing { animation-duration: 1.4s; }
+  .tw-wavearm { animation: tw-wave .42s ease-in-out infinite alternate; }
+  @keyframes tw-wave { from { transform: rotate(-80deg); } to { transform: rotate(-38deg); } }
+  .tw-walking .tw-bob { animation: tw-bob .3s ease-in-out infinite; }
+  @keyframes tw-bob { 50% { transform: translateY(-1.8px); } }
+  @keyframes tw-hop { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-4px); } }
+  .tw-bot.tw-cheer .tw-bob { animation: tw-hop .36s ease-in-out infinite; }
+  .tw-wheel { stroke-dasharray: 3 1.7; }
+  .tw-walking .tw-wheel { animation: tw-wheel .35s linear infinite; }
+  @keyframes tw-wheel { to { stroke-dashoffset: -9.4; } }
+  .tw-rock { transform: rotate(3deg); }
+  /* Out of the picture until it speaks (not merely see-through, which would lay it over the moving arm below it). */
+  .tw-bub { display: none; pointer-events: none; } .tw-bub.tw-on { display: inline; }
+  .tw-charge { transform-box: fill-box; transform-origin: 50% 100%; transform: scaleY(.6); }
+  .tw-ping { transform-box: fill-box; transform-origin: center; animation: tw-ping 1.6s ease-out infinite; }
+  @keyframes tw-ping { 0% { transform: scale(1); opacity: .8; } 100% { transform: scale(2.1); opacity: 0; } }
+  /* Outside T3: an outline robot, dashed and see-through; red once a claim on its branch ran out with its ticket Active. */
+  .tw-bot.tw-outline .tw-flip * { fill: rgba(156, 207, 224, .07) !important; stroke: rgba(156, 207, 224, .85) !important; stroke-width: 1px; stroke-dasharray: 2.4 1.8; filter: none !important; }
+  .tw-bot.tw-outline.tw-bad .tw-flip * { fill: rgba(224, 138, 151, .1) !important; stroke: rgba(224, 138, 151, .95) !important; }
+  @media (prefers-reduced-motion: reduce) { .tw-bot * { animation: none !important; transition: none !important; } }
+  /* Four tabs and their counts on one line of a phone, down to 360 pixels wide. */
+  @media (max-width: 420px) { .team .team-seg[role="tablist"] button { padding: 3px 6px; gap: 4px; } }
+  @media (max-width: 380px) { .team .team-seg[role="tablist"] { gap: 0; padding: 2px; } .team .team-seg[role="tablist"] button { padding: 3px 5px; gap: 3px; } }
+  /* Controls on a robot's card gives the view it brings into sight the focus; the view is no control, so no ring. */
+  .team #detail:focus { outline: none; }
+  /* view style */
+</style>
+<main class="team" id="team">
+  <div class="team-top">
+    <div><h1>Agent Team</h1><div class="team-crumbs" id="crumbs"></div></div>
+    <div class="team-status"><span id="summary"></span><span id="pause"></span></div>
+  </div>
+  <div class="team-views" id="views" role="group" aria-label="Views of Agent Team" hidden></div>
+  <p class="team-note" id="edits"></p>
+  <div class="team-seg" role="tablist" aria-label="Agent Team">
+    <button type="button" role="tab" id="tabPic" aria-controls="panePic"><span id="picName"></span></button>
+    <button type="button" role="tab" id="tabNeeds" aria-controls="paneNeeds"><span>Needs you</span><span class="team-badge" id="needCount">0</span></button>
+    <button type="button" role="tab" id="tabPick" aria-controls="panePick"><span>Pick up<span class="long"> where you left off</span></span><span class="team-badge" id="pickCount">0</span></button>
+    <button type="button" role="tab" id="tabModels" aria-controls="paneModels"><span>Models</span><span class="team-badge" id="modelsCount">0</span></button>
+  </div>
+  <div class="team-pane" id="panePic" role="tabpanel" aria-labelledby="tabPic">
+<!-- view picture -->
+    <section id="detail"></section>
+    <section>
+      <div class="team-top"><h2 id="tlTitle" class="team-h" style="margin: 0">Timeline</h2><div class="team-seg" id="filters" role="group" aria-label="Show"></div></div>
+      <ul class="team-tl" id="tl"></ul>
+      <div class="team-links" id="tlMore"></div>
+    </section>
+    <section class="team-settings" id="viewSettings" hidden></section>
+  </div>
+  <div class="team-pane" id="paneNeeds" role="tabpanel" aria-labelledby="tabNeeds">
+    <p class="team-note" id="needFilter"></p>
+    <div id="needs"></div>
+  </div>
+  <div class="team-pane" id="panePick" role="tabpanel" aria-labelledby="tabPick">
+    <ul class="team-list" id="handoffs"></ul>
+    <p class="team-note">Conversations that aren't tickets. Continue one with an agent; it's marked picked up so no other session takes it.</p>
+  </div>
+  <div class="team-pane" id="paneModels" role="tabpanel" aria-labelledby="tabModels">
+    <div id="models"></div>
+  </div>
+</main>
+<div class="team-toast" id="toast" role="status" aria-live="polite"></div>
+<canvas id="teamStars" aria-hidden="true"></canvas>
+<svg id="kitPaint" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>
+  <!-- The robot kit's paint: the heads and bodies of each provider's robots, and the orchestrator's sun-head and flame. -->
+  <radialGradient id="twSun"><stop offset="0" stop-color="#fffaf0"/><stop offset=".4" stop-color="#ffe3a3"/><stop offset="1" stop-color="#f3b768"/></radialGradient>
+  <radialGradient id="twCorona"><stop offset="0" stop-color="#f3b768" stop-opacity=".6"/><stop offset="1" stop-color="#f3b768" stop-opacity="0"/></radialGradient>
+  <linearGradient id="twFlame" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f1fff9"/><stop offset=".5" stop-color="#75d8b9" stop-opacity=".8"/><stop offset="1" stop-color="#75d8b9" stop-opacity="0"/></linearGradient>
+  <linearGradient id="twHeadA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbf3e7"/><stop offset="1" stop-color="#d6c5ae"/></linearGradient>
+  <linearGradient id="twBodyA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eddfcc"/><stop offset="1" stop-color="#bba68d"/></linearGradient>
+  <linearGradient id="twHeadB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6eff5"/><stop offset="1" stop-color="#b0c2cf"/></linearGradient>
+  <linearGradient id="twBodyB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c6d5df"/><stop offset="1" stop-color="#8a9fae"/></linearGradient>
+</defs></svg>
+<script>
+  // @source Agent Team's shared core (starter version 31): what needs a person, hand-offs to pick up, the model pool, the levels
+  // under the picture (a project's leads, conflicts, waiting approvals, rules, pipeline and deliveries; one agent's
+  // controls; one timeline scoped to where you are), the View row, a view's settings and the robot kit. The view's own
+  // script (at "view script" below) defines VIEW, its picture: the Sky's solar system or the Tower's robots. Every control
+  // asks through a declared write (docs/dev/agent-team.md) with the revision this page read, so a stale page is refused,
+  // and an action's request id is made once. An answer waits a few seconds, with Undo, before it is sent; every outcome
+  // shows as a small toast. A control the engine would refuse here (page settings off, not a household admin) is drawn
+  // without its control, with the reason and the command for the engine's host.
+  // ALWAYS_DARK: true keeps the night sky whatever the app shows (the palette of version 8); false follows the app.
+  (() => {
+    const ALWAYS_DARK = false;
+    document.documentElement.dataset.teamTheme = ALWAYS_DARK ? "dark" : "auto";
+    const S = (window.__rhythmTeam ||= { view: { level: 0, p: null, a: null }, filter: "all", drafts: {}, pending: {}, copy: {}, grace: {}, answered: {},
+      choice: {}, words: {}, shown: 4, t0: Date.now(), pool: null, mark: {} });
+    // Close, by ticket: the line being written, and each ticket closed from this page (hidden until the feed has it out of
+    // Review).
+    S.close ||= {}; S.closed ||= {};
+    // The Learn question, by goal: the answer picked at Close and the optional line being written (migration 137).
+    S.learn ||= {};
+    let feeds = {}, edits = false, asOf = null;
+    // @source A delivery's words: its four feeds without the times that move on every read and draw nothing here (when the feeds
+    // were read, when T3 was last observed, when a connection was last checked). The words, edits and time of the delivery
+    // drawn last in full.
+    const UNTIMED = new Set(["asOf", "observedAt", "checkedAt"]);
+    const wordsOf = (f) => JSON.stringify([f.team, f.sessions, f.work, f.milestones], (k, v) => (UNTIMED.has(k) ? undefined : v));
+    let delivered = { sig: null, edits: null, at: 0 };
+    // Whether an agent filed a ticket (dispatch's ticket.filed, or the work feed's work.filed; migration 117), in the page's words.
+    const filedMark = (mark, id) => {
+      const f = mark || (id && records(feeds.work).find((m) => m.id === id)?.work?.filed);
+      return !f ? null : f === "auto" || f.auto === true ? "By an agent · approved on its own" : "By an agent";
+    };
+    const $ = (s) => document.querySelector(s);
+    const NS = "http://www.w3.org/2000/svg";
+    // SUN: the orchestrator's place on the sky, a key no collection's slug can be.
+    const HANDOFFS = "agent-handoffs", OUTSIDE = "outside", SUN = "@orchestrator", GRACE = 5000, TIMELINE = 4, MAX_WORDS = 2000;
+    const RUNNING = ["running", "starting", "preparing", "queued"];
+    const word = { run: "running", wait: "needs you", stuck: "stuck", idle: "idle", limit: "usage limit", worker: "waiting on worker" };
+    // The colours of state, as the palette above names them (so the sky follows the theme).
+    const fill = { run: "var(--run)", wait: "var(--wait)", stuck: "var(--stuck)", idle: "var(--idle)", limit: "var(--limit)", worker: "var(--worker)" };
+    const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const raf = window.requestAnimationFrame ? (f) => window.requestAnimationFrame(f) : (f) => setTimeout(() => f(Date.now()), 66);
+    const caf = window.cancelAnimationFrame ? (id) => window.cancelAnimationFrame(id) : (id) => clearTimeout(id);
+    function add(parent, tag, text, cls) { const n = el(tag, text, cls); parent.append(n); return n; }
+    function button(parent, label, fn, cls, disabled) {
+      const b = add(parent, "button", label, cls);
+      b.type = "button";
+      b.disabled = !!disabled;
+      b.addEventListener("click", fn);
+      return b;
+    }
+    const link = (parent, label, fn, disabled, title) => { const b = button(parent, label, fn, "team-link", disabled); if (title) b.title = title; return b; };
+    function svg(parent, tag, attrs, text) {
+      const n = document.createElementNS(NS, tag);
+      // A colour named by the palette is a style (an attribute takes no var()).
+      const style = [];
+      for (const [k, v] of Object.entries(attrs))
+        if (v === undefined || v === null) continue;
+        else if (["fill", "stroke", "stop-color"].includes(k) && String(v).startsWith("var(")) style.push(`${k}:${v}`);
+        else n.setAttribute(k, String(v));
+      if (style.length) n.setAttribute("style", [n.getAttribute("style"), ...style].filter(Boolean).join(";"));
+      if (text !== undefined) n.textContent = text;
+      parent.append(n);
+      return n;
+    }
+    function uuid() {
+      const b = crypto.getRandomValues(new Uint8Array(16));
+      b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+      const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+      return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+    }
+    function clock(t) {
+      if (!t) return "";
+      const d = new Date(t), now = new Date();
+      return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : d.toLocaleDateString([], { weekday: "short" });
+    }
+    function since(t) {
+      if (!t) return "unknown";
+      const m = Math.max(0, Math.round((Date.now() - new Date(t)) / 60000));
+      return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+    }
+    // @source How long the turn running now has worked ("4 min"), from that run's start (the feed's runStartedAt, null between
+    // turns): never the thread's age, which a days-old thread with many turns would show.
+    const turnTime = (x) => (x?.runStartedAt ? since(x.runStartedAt) : null);
+    // When the thread itself started, for its card: the time today, else the day ("Nov 26").
+    function startedDay(t) {
+      if (!t) return "unknown";
+      const d = new Date(t), now = new Date();
+      return d.toDateString() === now.toDateString() ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : d.toLocaleDateString([], { month: "short", day: "numeric" });
+    }
+    function short(text, n) { text = String(text || ""); return text.length > n ? text.slice(0, n - 1) + "…" : text; }
+    // A hand-off's subject, without "OPEN hand-off from <who>:" (the feed strips it too).
+    const subject = (t) => String(t || "").replace(/^(OPEN|DONE)\s+hand-?off(\s+from\s+[^:]{1,120})?\s*:\s*/i, "") || String(t || "");
+    const team = () => (feeds.team?.status === "ok" ? feeds.team : null);
+    // @source Open the ticket: its star, with the Projects board that shows it when the team feed names one, so that the app
+    // opens that board at the ticket, as for Approve: in its own pane where it is open beside this page (Dashboards side
+    // by side), else in this page's place. An app before it drops the board: the ticket's star alone, as before
+    // (docs/dev/screens.md 10.9, Focus).
+    const openTicket = (graphId) => {
+      const b = team()?.board;
+      if (b && typeof b.graphId === "string") window.rhythm.openStar(graphId, { beside: b.graphId });
+      else window.rhythm.openStar(graphId);
+    };
+    const sessionsFeed = () => (feeds.sessions?.status === "ok" ? feeds.sessions : null);
+    const models = () => team()?.models || null;
+    // The targets out of usage now, and a target's words: its name, T3's model label and effort.
+    const outNow = () => (models()?.targets || []).filter((t) => t.limit && new Date(t.limit.until) > new Date());
+    const from = { notice: "T3 said", snooze: "T3 said", words: "from its error", guess: "a guess", owner: "marked by you", carried: "carried over" };
+    // The sessions that hold a key card open in T3 (the team feed's cards): each needs you until the card closes.
+    const keyed = () => new Set((team()?.cards || []).map((c) => c.thread));
+    const leadOf = (thread) => (team()?.leadership || []).flatMap((p) => p.leads.map((l) => ({ ...l, project: p.project }))).find((l) => l.thread === thread);
+
+    // ---- the model: projects, agents and their states ----
+
+    // @source What each agent is doing, by what Rhythm knows (docs/dev/agent-team.md): "needs you" only when its ticket has an
+    // open decision or waits for approval, or T3 holds a request for a person's approval; T3's "waiting" with work of its
+    // own still running (a child session, a background task) is "waiting on worker"; stopped, completed or idle is idle.
+    function agents() {
+      const t = team(), s = sessionsFeed();
+      const list = [];
+      const timeline = t?.timeline || [];
+      const asks = new Set([...(t?.decisions || []).map((d) => d.work), ...(t?.ready || []).map((r) => r.work)]);
+      const carded = keyed();
+      const titles = new Map(records(feeds.work).map((m) => [m.id, firstLine(m)]));
+      const byThread = new Map((s?.sessions || []).map((x) => [x.thread, x]));
+      for (const x of s?.sessions || []) {
+        if (x.goneAt || x.status === "archived") continue;
+        // The orchestrator's own session is the sun, never a moon of the project its T3 thread lives in.
+        const sun = x.dispatch?.role === "orchestrator";
+        const role = sun ? "Orchestrator" : x.dispatch?.role === "lead" ? "Lead" : x.dispatch?.role === "worker" ? "Worker" : "Session";
+        const personal = !sun && x.project?.collection === HANDOFFS;
+        const manual = role === "Session" && !personal && x.createdBy !== "agent";
+        const live = RUNNING.includes(x.status) || x.status === "waiting";
+        // Shown while it runs, or while dispatch follows it; a stopped session started by hand leaves the sky.
+        if (!live && role === "Session" && Date.now() - new Date(x.updatedAt || 0) > 2 * 3600000) continue;
+        const last = timeline.find((e) => e.thread === x.thread && e.kind === "dispatch");
+        const work = (x.work || [])[0] || (x.dispatch?.work ? { id: x.dispatch.work } : null);
+        const led = role === "Lead" ? leadOf(x.thread) : null;
+        const held = x.dispatch?.ticket?.hold || led?.held;
+        const children = (x.children || []).map((c) => byThread.get(c)).filter(Boolean);
+        const busy = (x.backgroundTasks || 0) > 0 || !!x.blockedOnThreadWait || children.some((c) => RUNNING.includes(c.status) || c.status === "waiting");
+        let state = RUNNING.includes(x.status) ? "run" : x.status === "waiting" && busy ? "worker" : "idle";
+        // @source A last run that failed on a usage limit (the feed's limit: Rhythm's reading of T3's own error for that run) is a
+        // pause at the limit, never stuck; any other failure is stuck.
+        // A feed that carries limit says it (null: no usage limit, whatever the timeline's last move said); an older feed
+        // without it leaves the timeline's word.
+        const limited = "limit" in x ? !!x.limit : last?.tone === "limit";
+        if (x.status === "failed" || held) state = limited ? "limit" : "stuck";
+        if (!RUNNING.includes(x.status) && limited) state = "limit";
+        if ((x.pendingRequests || 0) > 0 || carded.has(x.thread) || (work && asks.has(work.id))) state = "wait";
+        // A dispatched worker is known by its ticket; its T3 thread title shows only on its own page.
+        const ticket = (work && titles.get(work.id)) || x.title || "Untitled session";
+        list.push({ id: x.thread, p: sun ? SUN : personal ? HANDOFFS : x.project?.collection || "unmapped", role, manual, personal, state, s: x, ticket, work,
+          projectLead: !!x.dispatch?.projectLead, led, sun });
+      }
+      // @source Outside T3: one moon for each branch a session outside T3 works (red once a claim on it ran out with its ticket
+      // Active), and one for each claim outside dispatch on no such branch.
+      const laned = new Set();
+      for (const l of t?.outsideLanes || []) {
+        for (const x of l.tickets) laned.add(x.work);
+        list.push({ id: `lane:${l.project}:${l.branch}`, p: OUTSIDE, role: "Branch", outside: true, lane: l, state: l.ranOut.length ? "stuck" : "run",
+          ticket: l.branch, work: null });
+      }
+      for (const o of (t?.outside || []).filter((o) => !laned.has(o.work)))
+        list.push({ id: `outside:${o.work}`, p: OUTSIDE, role: o.agent || "Outside T3", outside: true, state: "run", o, ticket: o.title, work: { id: o.work } });
+      return list;
+    }
+    function projects(as) {
+      const t = team(), names = new Map();
+      for (const p of t?.projects || []) names.set(p.slug, p.name);
+      for (const a of as) if (!a.outside && a.p !== HANDOFFS && a.p !== SUN && !names.has(a.p)) names.set(a.p, a.p);
+      const list = [...names].map(([slug, name]) => ({ key: slug, name, label: short(name, 20) }));
+      list.push({ key: HANDOFFS, name: "Personal sessions", label: "Personal", kind: "personal" });
+      list.push({ key: OUTSIDE, name: "Outside T3", label: "Outside T3", kind: "outside" });
+      // The sun: no planet and no row of its own, only the place its view and its agent's view hang from.
+      list.push({ key: SUN, name: "Orchestrator", label: "Orchestrator", kind: "sun" });
+      return list;
+    }
+    // Where an agent is, in words: its project, Personal or the orchestrator.
+    const placeName = (a) => (a.p === HANDOFFS ? "Personal" : a.p === SUN ? "Orchestrator" : a.p);
+    function sunSession(as) {
+      const connection = team()?.dispatch?.connection || sessionsFeed()?.dispatch?.connection;
+      return as.find((a) => a.p === SUN && a.s.connection === connection);
+    }
+    // The sun's words: its session's state, or why there is none.
+    function sunWords(sun) {
+      if (sun) return word[sun.state];
+      return team()?.dispatch?.orchestratorSet ? "its session isn't seen here" : "no orchestrator set";
+    }
+    function pState(key, as) {
+      const mine = as.filter((a) => a.p === key);
+      if ((team()?.decisions || []).some((d) => d.project === key) || mine.some((a) => a.state === "wait")
+        || closable().some((m) => m.project?.slug === key) || learning().some((l) => l.project === key)) return "wait";
+      for (const s of ["stuck", "run", "limit"]) if (mine.some((a) => a.state === s)) return s;
+      return "idle";
+    }
+    // A milestone, as Projects tells one: a feature that depends on other work.
+    const isMilestone = (m) => m.work?.type === "feature" && (m.work.dependencies?.total || 0) > 0;
+    // @source Each ticket in Review that is yours to close (the work feed's work.close.ok, migration 111: no open check, no live
+    // claim, no lead still to verify, no piece still open), milestones included, longest waiting first. Never one a check
+    // under Needs you speaks for (it shows once, as its check), nor one closed from this page, until the feed has it out
+    // of Review.
+    function closable() {
+      const work = records(feeds.work), at = (m) => new Date(m.work.close.since || m.updatedAt || 0).getTime();
+      if (feeds.work?.status === "ok")
+        for (const id of Object.keys(S.closed)) if (!work.some((m) => m.id === id && m.work?.state === "review")) delete S.closed[id];
+      const checked = new Set((team()?.decisions || []).map((d) => d.work));
+      return work.filter((m) => m.work?.state === "review" && m.work.close?.ok && !checked.has(m.id) && !S.closed[m.id]).sort((a, b) => at(a) - at(b));
+    }
+    const counts = (as) => {
+      const t = team(), carded = keyed();
+      return {
+        running: as.filter((a) => a.state === "run" && !a.outside).length,
+        needs: (t?.decisions || []).length + (t?.ready || []).length + as.filter((a) => !a.outside && ((a.s.pendingRequests || 0) > 0 || carded.has(a.id))).length
+          + closable().length + learning().length + charterSuggestions().length + charterNotices().length,
+        limit: models() ? outNow().length : as.filter((a) => a.state === "limit").length,
+        pick: (t?.handoffs || []).filter((h) => h.state === "open").length,
+      };
+    };
+
+    // ---- the toast and the writes ----
+
+    let hide = null;
+    // A small toast at the bottom: an outcome, or an answer waiting to be sent with its Undo. It goes by itself.
+    function toast(text, { undo, refused, ms = 3500 } = {}) {
+      const box = $("#toast");
+      if (!box) return;
+      box.replaceChildren();
+      box.classList.toggle("refused", !!refused);
+      add(box, "span", text);
+      if (undo) button(box, "Undo", () => { undo(); }, "team-link");
+      box.classList.add("show");
+      clearTimeout(hide);
+      hide = setTimeout(() => box.classList.remove("show"), ms);
+    }
+    async function ask(name, change, key, after) {
+      const answer = await window.rhythm.write(name, change);
+      const a = answer.ok ? answer.action : null;
+      const refused = !answer.ok || ["refused", "failed"].includes(a?.state);
+      // The app hands the page {ok, summary, action} (DashboardView), or {ok: false, reason}.
+      const summary = answer.summary || "Done";
+      if (a && a.state !== "unknown") delete S.pending[key];
+      else if (a?.state === "unknown" && S.pending[key]) S.pending[key].unknown = true;
+      toast(!answer.ok ? answer.reason : a?.state === "unknown" ? `${summary}: outcome unknown. ${a.reason || "Try it again to retry."}`
+        : `${summary}${a?.reason ? ` (${a.reason})` : ""}`, { refused, ms: refused ? 7000 : 3500 });
+      if (after && answer.ok && !refused) after(a);
+      draw();
+      return answer;
+    }
+    // @source Archives a session (docs/dev/agent-team.md, The agent's controls): its request id made once, with what the page asked
+    // the person about (ends) when it holds work. Archived from one tap, the toast offers Undo, which unarchives it; one that
+    // held work has no Undo (its work ended).
+    function archive(a, x, ends) {
+      const key = `archive:${x.thread}`;
+      const change = { connection: x.connection, thread: x.thread, request: request(key, ends.join(",")), ...(ends.length ? { ends } : {}),
+        ...(S.pending[key]?.unknown ? { retry: true } : {}) };
+      return ask("archive", change, key, (done) => {
+        if (done?.state !== "confirmed" || ends.length) return;
+        // A lead's archive closed its lead record: Undo brings its session back, and it leads nothing any more.
+        toast(`Archived: ${a.sun ? "the orchestrator" : agentName(a)}${a.role === "Lead" ? ". Undo brings its session back; it no longer leads." : ""}`, { ms: 8000, undo: () => {
+          const ukey = `unarchive:${x.thread}`;
+          ask("archive", { connection: x.connection, thread: x.thread, request: request(ukey, "undo"), undo: true }, ukey);
+        } });
+      });
+    }
+    // @source Archive all finished: every finished session the page lists (idle, holding nothing an archive would end), at most 50
+    // a press, each T3 one write with its own request id; the page asks first and says how many. Sessions the owner started
+    // by hand and Personal ones are left out (each can be archived from its own card), and the ask says how many.
+    const finishedAll = (as) => as.filter((a) => !a.outside && !a.sun && a.state === "idle" && a.s?.status !== "failed" && a.s?.controls?.archive?.ok
+      && !(a.s.controls.archive.ends || []).length);
+    const finished = (as) => finishedAll(as).filter((a) => !a.manual && !a.personal);
+    function archiveAll(list) {
+      const by = new Map();
+      for (const a of list.slice(0, 50)) by.set(a.s.connection, [...(by.get(a.s.connection) || []), a.s.thread]);
+      for (const [connection, threads] of by) {
+        const key = `archiveAll:${connection}`;
+        ask("archive", { connection, threads, request: request(key, threads.join(",")) }, key);
+      }
+    }
+    // One request id per action, kept while its outcome is open, so a second click is the same action.
+    function request(key, payload) {
+      const held = S.pending[key];
+      const id = held && held.payload === payload ? held.request : uuid();
+      S.pending[key] = { ...(held && held.payload === payload ? held : {}), request: id, payload };
+      return id;
+    }
+    // A check is answered after a few seconds, so Undo takes it back before anything is written: A Completed, B Didn't work.
+    function answer(d, letter) {
+      const key = `answer:${d.work}:${d.key}`;
+      if (S.grace[key]) return;
+      const change = { work: d.work, decision: d.key, choice: letter, revision: d.revision };
+      S.grace[key] = { letter, timer: setTimeout(async () => {
+        delete S.grace[key];
+        const sent = await ask("answer", change, key);
+        if (sent.ok && !["refused", "failed"].includes(sent.action?.state)) S.answered[key] = true;
+        draw();
+      }, GRACE) };
+      draw();
+      toast(`Recording “${letter === "A" ? "Completed" : "Didn't work"}”`, { ms: GRACE, undo: () => {
+        clearTimeout(S.grace[key]?.timer);
+        delete S.grace[key];
+        draw();
+        toast("Not answered", { ms: 2000 });
+      } });
+    }
+    // A project's charter under Needs you: the suggestions waiting and the changes not yet seen, less those answered here.
+    const charterSuggestions = () => (team()?.charters?.suggestions || []).filter((s) => !S.answered[`charter:suggestion:${s.id}`]);
+    const charterNotices = () => (team()?.charters?.notices || []).filter((n) => !S.answered[`charter:notice:${n.id}`]);
+    // @source Each Done goal whose Learn question waits (the team feed's learn, migration 137): closed without an answer, or a "too
+    // soon to tell" whose day has come; less those answered here, until the feed no longer lists them.
+    function learning() {
+      const list = team()?.learn || [];
+      if (feeds.team?.status === "ok")
+        for (const k of Object.keys(S.answered)) if (k.startsWith("learn:") && !list.some((l) => `learn:${l.work}` === k)) delete S.answered[k];
+      return list.filter((l) => !S.answered[`learn:${l.work}`]);
+    }
+    // @source Who made a change or a suggestion: a chat on a login (with the client's label, the client's own word), the app, or
+    // the terminal; in the middle of a sentence, or with a capital to start one.
+    function byWho(by, start = false) {
+      const who = !by ? "someone"
+        : by.channel === "app" || by.role === "app" ? (by.person ? `${by.person}, on the app,` : "someone on the app")
+        : by.channel === "cli" ? `${by.person || by.login || "someone"}, at the terminal,`
+        : `a chat on ${by.login || "an AI client's login"}${by.client ? ` (client ${by.client})` : ""}`;
+      return start ? who[0].toUpperCase() + who.slice(1) : who;
+    }
+    // The words before and after, as stored, line breaks kept; a reader the feed gives no words says where they show.
+    function charterWords(block, before, after, label) {
+      if (after == null && before == null) { add(block, "small", "The words show to a person on the app.", "team-note"); return; }
+      const words = add(block, "div", undefined, "team-words");
+      if (before != null) { const d = add(words, "div"); add(d, "small", "Before"); add(d, "p", before); }
+      if (after != null) { const d = add(words, "div"); add(d, "small", label); add(d, "p", after); }
+    }
+    // @source A tap on a charter's card, sent after the same few seconds with Undo as an answer: the answer write's {suggestion,
+    // choice} or {notice, choice}. Only a confirmed one hides the card.
+    function charterTap(key, change, saying) {
+      if (S.grace[key]) return;
+      S.grace[key] = { choice: change.choice, timer: setTimeout(async () => {
+        delete S.grace[key];
+        const sent = await ask("answer", change, key);
+        if (sent.ok && !["refused", "failed"].includes(sent.action?.state)) S.answered[key] = true;
+        draw();
+      }, GRACE) };
+      draw();
+      toast(saying, { ms: GRACE, undo: () => {
+        clearTimeout(S.grace[key]?.timer);
+        delete S.grace[key];
+        draw();
+        toast("Not sent", { ms: 2000 });
+      } });
+    }
+    // @source A question T3 holds, answered part by part (one choice, several choices, or words of one's own): sent back to the
+    // thread that asked after the same few seconds with Undo, under one request id per question and its answers. Only a
+    // confirmed answer hides it.
+    const qkey = (q) => `question:${q.connection}:${q.thread}:${q.request}`;
+    // Each part's answer as the page holds it, or null while one is missing.
+    function partAnswers(q) {
+      const key = qkey(q), chosen = S.choice[key] || {}, words = S.words[key] || {};
+      const answers = [];
+      for (const [i, item] of (q.items || []).entries()) {
+        // A tab pasted into the words is a space (T3 takes no control character in an answer).
+        const text = (words[i] || "").replace(/\t/g, " ").trim();
+        if (text) answers.push({ text: text.slice(0, MAX_WORDS) });
+        else if (item.multiSelect && (chosen[i] || []).length) answers.push({ choices: [...chosen[i]].sort((a, b) => a - b) });
+        else if (!item.multiSelect && chosen[i] !== undefined) answers.push({ choice: chosen[i] });
+        else return null;
+      }
+      return answers;
+    }
+    function answerQuestion(q) {
+      const key = qkey(q), answers = partAnswers(q);
+      if (S.grace[key] || !answers) return;
+      // An earlier attempt that ended refused or failed (a lost answer read back as not delivered) is over: a new action.
+      const held = S.pending[key], session = (sessionsFeed()?.sessions || []).find((x) => x.thread === q.thread && x.connection === q.connection);
+      if (held && (session?.actions || []).some((a) => a.request === held.request && ["refused", "failed"].includes(a.state))) delete S.pending[key];
+      const change = { connection: q.connection, thread: q.thread, question: q.request, answers, request: request(key, JSON.stringify(answers)) };
+      S.grace[key] = { timer: setTimeout(async () => {
+        delete S.grace[key];
+        const sent = await ask("answer", change, key);
+        if (sent.ok && sent.action?.state === "confirmed") S.answered[key] = true;
+        draw();
+      }, GRACE) };
+      draw();
+      const parts = q.items.length, one = parts === 1 && answers[0].choice !== undefined ? q.items[0].options[answers[0].choice]?.label : null;
+      toast(parts > 1 ? `Answering all ${parts} parts` : one ? `Answering “${one}”` : "Answering", { ms: GRACE, undo: () => {
+        clearTimeout(S.grace[key]?.timer);
+        delete S.grace[key];
+        draw();
+        toast("Not answered", { ms: 2000 });
+      } });
+    }
+
+    // ---- drawing ----
+
+    // A level under the picture, on the view's picture tab: every view draws the same levels under its picture.
+    function go(level, p, a) { S.view = { level, p: level ? p : null, a: level === 2 ? a : null }; S.tab = VIEW.key; S.shown = TIMELINE; draw(); }
+    function row(parent, cls) { return add(parent, "li", undefined, `team-row${cls ? " " + cls : ""}`); }
+    function text(parent, title, meta, tag) {
+      const q = add(parent, "div", undefined, "q");
+      const t = add(q, "div", title, "t");
+      if (tag) add(t, "span", tag, "team-tag");
+      if (meta) add(q, "small", meta);
+      return q;
+    }
+
+    function drawSummary(as) {
+      const t = team(), k = t?.dispatch, n = counts(as);
+      const chip = $("#summary");
+      chip.replaceChildren();
+      const paused = k?.mode === "paused";
+      $("#team").classList.toggle("paused", paused);
+      if (paused) {
+        add(chip, "i", undefined, "dot wait");
+        add(chip, "b", "Dispatch paused");
+      } else {
+        add(chip, "i", undefined, "dot run");
+        for (const [v, w, last] of [[n.running, " running · "], [n.needs, " need you · "], [n.limit, " at a limit · "], [n.pick, " to pick up", true]]) {
+          add(chip, "b", String(v)); chip.append(w);
+          if (last) break;
+        }
+      }
+      const pause = $("#pause");
+      pause.replaceChildren();
+      if (k) {
+        const reason = k.pause?.ok ? null : k.pause?.reason;
+        const b = button(pause, paused ? "▶ Resume dispatch" : "⏸ Pause dispatch", () =>
+          ask("dispatch", { mode: paused ? "on" : "paused", connection: k.connection }, "dispatch"), "", !edits || !!reason);
+        b.title = reason || (paused ? "Resume dispatch for every project" : "Pause dispatch: running work continues, nothing new starts");
+      }
+      $("#edits").textContent = edits ? "" : "Edits are off for this page, so its controls are shown but not used. Turn on Allow edits to answer, pause, steer, change models or pick up.";
+      $("#edits").hidden = edits;
+    }
+
+    const NUMBER = ["", "one", "two", "three", "four"];
+    function drawNeeds() {
+      const t = team(), box = $("#needs");
+      box.replaceChildren();
+      if (!t) { add(box, "p", feeds.team?.reason || "Waiting for data…", "team-note"); return; }
+      const only = S.needProject;
+      const decisions = t.decisions.filter((d) => !S.answered[`answer:${d.work}:${d.key}`]);
+      const questions = (t.questions || []).filter((q) => !S.answered[qkey(q)]);
+      const cards = t.cards || [];
+      // A session's requests T3 holds beyond the questions and key cards the feed lists (a permission approval, any other
+      // kind).
+      const listed = new Map();
+      for (const q of [...(t.questions || []), ...cards]) listed.set(q.thread, (listed.get(q.thread) || 0) + 1);
+      const asking = agents().filter((a) => !a.outside && (a.s.pendingRequests || 0) > (listed.get(a.id) || 0));
+      const closing = closable();
+      const suggestions = charterSuggestions(), notices = charterNotices(), learns = learning();
+      const open = questions.length + cards.length + decisions.length + t.ready.length + asking.length + closing.length + suggestions.length + notices.length
+        + learns.length;
+      $("#needCount").textContent = String(open);
+      $("#needCount").classList.toggle("hot", open > 0);
+      // Filtered to one project from its page: say so, with the way back to everything.
+      const filter = $("#needFilter");
+      filter.replaceChildren();
+      filter.hidden = !only;
+      if (only) {
+        filter.append(`Only ${(projects(agents()).find((p) => p.key === only) || {}).name || only} · `);
+        link(filter, "Show all", () => { S.needProject = null; draw(); });
+      }
+      const mine = (project) => !only || project === only;
+      // @source Each question an agent asked in its thread, longest waiting first: who asks, then each part of it (its options as
+      // cards: radios for one choice, check boxes for several; a box for words of one's own where T3 takes them), one
+      // Confirm once every part has an answer, and Open in T3 always.
+      const ROLE = { lead: "Lead", worker: "Worker", orchestrator: "Orchestrator", personal: "Personal session", session: "Session" };
+      for (const q of questions.filter((q) => mine(q.project))) {
+        const key = qkey(q), waiting = S.grace[key], items = q.items || [];
+        const chosen = (S.choice[key] ||= {}), words = (S.words[key] ||= {});
+        const who = q.role === "lead" && leadOf(q.thread)?.projectLead ? "Project lead" : ROLE[q.role] || "Session";
+        const block = add(box, "div", undefined, "team-decision");
+        const one = items.length === 1 ? items[0] : null;
+        const head = add(block, "div", `${q.project ? q.project + ": " : ""}${one ? one.question : items.length ? `${NUMBER[items.length] || items.length} questions` : "A question waits in T3"}`, "q");
+        add(head, "small", waiting ? "Answering · Undo in the toast" : [short(q.title, 70), who, `waiting ${since(q.since)}`,
+          q.ticketsBehind ? `${q.ticketsBehind} ticket${q.ticketsBehind === 1 ? "" : "s"} wait${q.ticketsBehind === 1 ? "s" : ""} behind this question` : null].filter(Boolean).join(" · "));
+        if (q.role === "worker") add(head, "small", "Its lead may answer it first.");
+        if (!q.answerable && q.reason) add(head, "small", q.reason);
+        const can = q.answerable && edits && !waiting;
+        let confirm = null;
+        const ready = () => { if (confirm) confirm.disabled = !can || !partAnswers(q); };
+        items.forEach((item, i) => {
+          const part = one ? block : add(block, "div", undefined, "team-part");
+          if (!one) {
+            add(part, "h3", item.header || `Part ${i + 1}`);
+            add(part, "small", item.question);
+          }
+          // A question this page can't answer shows its words, the reason and Open in T3, and no controls.
+          if (!q.answerable) return;
+          const cards = [];
+          if (item.options.length) {
+            const options = add(part, "div", undefined, "team-options");
+            options.setAttribute("role", item.multiSelect ? "group" : "radiogroup");
+            options.setAttribute("aria-label", item.header || item.question);
+            item.options.forEach((o, n) => {
+              const picked = item.multiSelect ? (chosen[i] || []).includes(n) : chosen[i] === n;
+              const card = button(options, "", () => {
+                if (item.multiSelect) {
+                  const set = new Set(chosen[i] || []);
+                  if (set.has(n)) set.delete(n); else set.add(n);
+                  chosen[i] = [...set];
+                } else chosen[i] = n;
+                delete words[i];
+                draw();
+              }, `team-option${item.multiSelect ? " multi" : ""}`, !can);
+              card.setAttribute("role", item.multiSelect ? "checkbox" : "radio");
+              card.setAttribute("aria-checked", String(picked && !words[i]));
+              const l = add(card, "span", undefined, "l");
+              add(l, "span", undefined, "box");
+              add(l, "span", o.label);
+              if (o.description) add(card, "span", o.description, "why");
+              cards.push(card);
+            });
+          }
+          // @source Words of one's own, where T3 takes them: under the cards, or alone for a part with no options. Typing clears
+          // the part's choice; choosing clears the words.
+          if (item.allowsText) {
+            const box2 = add(part, "textarea");
+            box2.placeholder = item.options.length ? "Or answer in your own words" : "Answer in your own words";
+            box2.setAttribute("aria-label", `${item.header || item.question}: your own words`);
+            box2.maxLength = MAX_WORDS;
+            box2.rows = 2;
+            box2.dataset.keep = `${key}:${i}`;
+            box2.value = words[i] || "";
+            box2.disabled = !can;
+            box2.addEventListener("input", () => {
+              words[i] = box2.value;
+              if (box2.value.trim()) { delete chosen[i]; for (const c of cards) c.setAttribute("aria-checked", "false"); }
+              ready();
+            });
+          }
+        });
+        const acts = add(block, "div", undefined, "team-confirm");
+        if (q.answerable && items.length) {
+          confirm = button(acts, items.length === 2 ? "Confirm both" : items.length > 2 ? `Confirm all ${NUMBER[items.length] || items.length}` : "Confirm",
+            () => answerQuestion(q), "primary", true);
+          ready();
+        }
+        if (q.link) link(acts, "Open in T3 ↗", () => window.rhythm.openLink(q.link));
+        else add(acts, "small", "Answer it in T3.");
+        if (q.graphId) link(acts, "Open the ticket", () => openTicket(q.graphId));
+      }
+      // @source Each key card an agent opened in its thread (T3's request_secret), longest waiting first: who asks, the card's
+      // label and Open in T3. Never answered here: a key goes into T3's card and nowhere else.
+      for (const c of cards.filter((c) => mine(c.project))) {
+        const who = c.role === "lead" && leadOf(c.thread)?.projectLead ? "Project lead" : ROLE[c.role] || "Session";
+        const block = add(box, "div", undefined, "team-decision");
+        const head = add(block, "div", `${c.project ? c.project + ": " : ""}${c.label || "A key card waits in T3"}`, "q");
+        add(head, "small", ["A key card waits in T3", short(c.title, 70), who, `waiting ${since(c.since)}`,
+          c.ticketsBehind ? `${c.ticketsBehind} ticket${c.ticketsBehind === 1 ? "" : "s"} wait${c.ticketsBehind === 1 ? "s" : ""} behind this card` : null].filter(Boolean).join(" · "));
+        add(head, "small", "Fill it in T3: a key goes into T3's card and nowhere else. The card closes by itself at its time limit.");
+        const acts = add(block, "div", undefined, "team-confirm");
+        if (c.link) button(acts, "Open in T3 ↗", () => window.rhythm.openLink(c.link), "primary");
+        else add(acts, "small", "Open it in T3.");
+        if (c.graphId) link(acts, "Open the ticket", () => openTicket(c.graphId));
+      }
+      // @source Each check a person runs: the ship check, a lead's check and the check of outside work look alike. Mark completed
+      // answers A, Didn't work answers B; each waits five seconds with Undo.
+      for (const d of decisions.filter((d) => mine(d.project))) {
+        const key = `answer:${d.work}:${d.key}`, waiting = S.grace[key];
+        const block = add(box, "div", undefined, "team-decision");
+        const q = add(block, "div", `${d.project ? d.project + ": " : ""}${d.question}`, "q");
+        add(q, "small", waiting ? `Recording “${waiting.letter === "A" ? "Completed" : "Didn't work"}” · Undo in the toast`
+          : [short(d.title, 70), d.source === "outside" ? null : d.owner, d.reason].filter(Boolean).join(" · "));
+        if (d.resumes) add(q, "small", `Afterward · ${d.resumes}`);
+        // One this reader may not answer says who can, in the feed's words (an engine before them: the named person).
+        if (!d.canAnswer) add(q, "small", d.whoAnswers || `Sign in as ${d.owner} to confirm completion.`);
+        if (d.commitment) link(block, "Open the commitment", () => window.rhythm.openStar(d.commitment));
+        const acts = add(block, "div", undefined, "team-confirm");
+        if (d.canAnswer) {
+          button(acts, waiting?.letter === "A" ? "Recording…" : "Mark completed", () => answer(d, "A"), "primary", !edits || !!waiting);
+          button(acts, waiting?.letter === "B" ? "Recording…" : "Didn't work", () => answer(d, "B"), "", !edits || !!waiting);
+        }
+        link(acts, "Open the ticket", () => openTicket(d.graphId));
+      }
+      // @source A project's charter (docs/dev/agent-team.md, A charter's suggestions and changes): new words an AI client suggested
+      // from a login not marked as speaking for you, beside the words now, with Apply (the stored words, exactly) and Not now;
+      // and a change a chat made from a marked login, with Undo (the version before) and Seen. Each waits five seconds with
+      // Undo, as an answer does. The standing rules for agents (migration 145: slot agent-rules, no project) are suggested,
+      // shown and applied the same way, on every project's view.
+      for (const s of suggestions.filter((s) => s.slot === "agent-rules" || mine(s.project?.slug))) {
+        const key = `charter:suggestion:${s.id}`, waiting = S.grace[key], rules = s.slot === "agent-rules";
+        const block = add(box, "div", undefined, "team-decision");
+        const q = add(block, "div", rules ? `Standing rules for agents: ${s.kind === "fill" ? "words offered for them" : "new words suggested for them"}`
+          : `${s.project.slug}: ${s.kind === "fill" ? "a memory offered as its charter" : "new words suggested for its charter"}`, "q");
+        add(q, "small", waiting ? `${waiting.choice === "apply" ? "Applying" : "Letting it go"} · Undo in the toast`
+          : [`From ${byWho(s.by)}`, since(s.at)].join(" · "));
+        if (!s.current) add(q, "small", `The ${rules ? "standing rules" : "charter"} changed since this was suggested, so it can't land as it was read: let it go, and ask for new words.`);
+        charterWords(block, s.kind === "fill" ? null : s.before, s.words, s.kind === "fill" ? "Its words" : "Suggested");
+        const acts = add(block, "div", undefined, "team-confirm");
+        button(acts, waiting?.choice === "apply" ? "Applying…" : "Apply", () => charterTap(key, { suggestion: s.id, choice: "apply" }, "Applying the suggested words"),
+          "primary", !edits || !!waiting || !s.current || s.words == null);
+        button(acts, waiting?.choice === "dismiss" ? "Letting go…" : "Not now", () => charterTap(key, { suggestion: s.id, choice: "dismiss" }, "Letting it go"),
+          "", !edits || !!waiting);
+        link(acts, rules ? "Open the memory" : "Open the charter", () => window.rhythm.openStar(s.graphId));
+      }
+      for (const n of notices.filter((n) => mine(n.project?.slug))) {
+        const key = `charter:notice:${n.id}`, waiting = S.grace[key];
+        const block = add(box, "div", undefined, "team-decision");
+        const q = add(block, "div", `${n.project?.slug ? n.project.slug + ": " : ""}${byWho(n.by, true)} ${n.what}`, "q");
+        add(q, "small", waiting ? `${waiting.choice === "undo" ? "Undoing" : "Marking seen"} · Undo in the toast`
+          : [since(n.at), n.canUndo ? "Undo puts back the version before" : "Changed again since: the charter's page on Projects has every version"].join(" · "));
+        charterWords(block, n.before, n.after, "Now");
+        const acts = add(block, "div", undefined, "team-confirm");
+        if (n.canUndo) button(acts, waiting?.choice === "undo" ? "Undoing…" : "Undo", () => charterTap(key, { notice: n.id, choice: "undo" }, "Undoing the change"),
+          "primary", !edits || !!waiting);
+        button(acts, waiting?.choice === "seen" ? "Marking…" : "Seen", () => charterTap(key, { notice: n.id, choice: "seen" }, "Marking it seen"), "", !edits || !!waiting);
+        link(acts, "Open the charter", () => window.rhythm.openStar(n.graphId));
+      }
+      // @source Each Done goal whose Learn question waits (docs/dev/agent-team.md, Closing a goal and Learn): the question, the
+      // optional line and the four answers; one press answers it with {work, learn, line}, after five seconds with Undo.
+      for (const l of learns.filter((l) => mine(l.project))) {
+        const key = `learn:${l.work}`, waiting = S.grace[key];
+        const block = add(box, "div", undefined, "team-decision");
+        const q = add(block, "div", `${l.project ? l.project + ": " : ""}${l.title}`, "q");
+        add(q, "small", waiting ? `Recording “${learnWord(waiting.pick)}” · Undo in the toast`
+          : l.learn?.answer === "later" ? "Its day has come: you said it was too soon to tell." : "You closed this goal without answering its Learn question.");
+        add(block, "p", LEARN_Q, "team-ask-q");
+        learnLine(block, l.work, !edits || !!waiting, "Anything to add? One optional line, sent with your answer.");
+        learnPicks(block, l.work, undefined, (k) => learnTap(l, k), !edits || !!waiting);
+        add(block, "small", LEARN_SAYS, "team-note");
+        const acts = add(block, "div", undefined, "team-confirm");
+        link(acts, "Open the ticket", () => openTicket(l.graphId));
+      }
+      const list = add(box, "ul", undefined, "team-list");
+      for (const x of t.ready.filter((x) => mine(x.project))) {
+        const r = row(list);
+        text(r, `${x.project}: ${x.title}`, t.board ? "Ready · waiting for your approval on Projects"
+          : "Ready · Good to go is given on the Projects board, and no board is set: rhythm dispatch configure --board <id> on the engine's host.");
+        const acts = add(r, "div", undefined, "team-acts");
+        link(acts, "Ticket", () => openTicket(x.graphId));
+        if (t.board) button(acts, "Approve", () => actions.approve(x.graphId), "primary").title = "Opens the Projects board at this ticket, where approvals are kept";
+      }
+      // A session T3 holds a request of that Rhythm can't list or answer (a permission approval): answered in T3 itself.
+      for (const a of asking.filter((a) => mine(a.p))) {
+        const r = row(list);
+        text(r, `${placeName(a)}: ${a.ticket}`, `${a.role} · T3 holds a request Rhythm can't answer here (${a.s.pendingRequests - (listed.get(a.id) || 0)})`);
+        const acts = add(r, "div", undefined, "team-acts");
+        link(acts, "Show its view", () => go(2, a.p, a.id));
+        if (a.s.link) button(acts, "Open in T3 ↗", () => window.rhythm.openLink(a.s.link), "primary");
+      }
+      // Each ticket in Review that is yours to close, under a heading of its own.
+      const yours = closing.filter((m) => mine(m.project?.slug));
+      if (yours.length) {
+        add(box, "h2", `Yours to close (${yours.length})`, "team-h team-gap");
+        for (const m of yours) closeBlock(box, m);
+      }
+      if (!box.querySelector(".team-decision") && !list.children.length)
+        add(box, "p", only ? "Nothing in this project is waiting for you." : "Nothing is waiting for you.", "team-note");
+      else add(box, "p", "An answer waits five seconds with Undo before it is sent. A permission request and a key card are answered in T3.", "team-note");
+    }
+
+    // @source A ticket in Review that is yours to close: its project and title, how long it has waited in Review, and what it waits
+    // for in the Projects card's words. Close asks for one line on what it delivered (kept as its summary); Close it waits
+    // five seconds with Undo, then sends the team write close with the revision the page read, as Projects' Close does.
+    const SUMMARY = 280;
+    // How long it has waited, in days once it is a day or more: a milestone can wait a while.
+    function waited(t) {
+      const h = Math.floor((Date.now() - new Date(t)) / 3600000);
+      return h >= 24 ? `${Math.floor(h / 24)} day${h >= 48 ? "s" : ""}` : since(t);
+    }
+    // @source A goal whose project has a charter (work.goal.learn.charter, migration 137) asks the Learn question at Close too:
+    // Close it waits for an answer, and Undo keeps it. Any other ticket closes as before.
+    const asksLearn = (m) => !!m.work?.goal?.learn?.charter;
+    function closeBlock(box, m) {
+      const key = `close:${m.id}`, held = S.grace[key], goal = asksLearn(m);
+      const block = add(box, "div", undefined, "team-decision");
+      const q = add(block, "div", `${m.project?.slug ? m.project.slug + ": " : ""}${firstLine(m)}`, "q");
+      add(q, "small", held ? `Closing: “${held.summary}”${held.learn ? ` · ${learnWord(held.learn)}` : ""} · Undo in the toast`
+        : `waiting ${waited(m.work.close.since || m.updatedAt)} · ${isMilestone(m) ? `Every piece is done: close it with one line on what it delivered${goal ? ", and say whether it moved you toward the vision" : ""}.`
+          : "It waits in Review for you to close."}`);
+      const writing = !held && S.close[m.id] !== undefined;
+      const ready = () => !!String(S.close[m.id] ?? "").trim() && (!goal || !!S.learn[m.id]?.pick);
+      let go = null;
+      if (writing) {
+        const label = add(block, "label", undefined, "team-line");
+        add(label, "small", "What did it deliver? One line, kept as its summary.");
+        const input = add(label, "input");
+        input.type = "text";
+        input.maxLength = SUMMARY;
+        input.setAttribute("enterkeyhint", "done");
+        input.dataset.keep = key;
+        input.value = S.close[m.id];
+        input.disabled = !edits;
+        input.addEventListener("input", () => { S.close[m.id] = input.value; if (go) go.disabled = !edits || !ready(); });
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && go && !go.disabled) closeTicket(m, input.value);
+          if (e.key === "Escape") { delete S.close[m.id]; draw(); }
+        });
+        if (goal) {
+          add(block, "p", LEARN_Q, "team-ask-q");
+          learnPicks(block, m.id, S.learn[m.id]?.pick ?? null, (k) => { (S.learn[m.id] ||= {}).pick = k; draw(); }, !edits);
+          learnLine(block, m.id, !edits, "Anything to add? One optional line.");
+          add(block, "small", LEARN_SAYS, "team-note");
+        }
+      }
+      const acts = add(block, "div", undefined, "team-confirm");
+      if (writing) {
+        go = button(acts, "Close it", () => closeTicket(m, S.close[m.id]), "primary", !edits || !ready());
+        link(acts, "Cancel", () => { delete S.close[m.id]; draw(); });
+      } else button(acts, held ? "Closing…" : "Close", () => {
+        S.close[m.id] = "";
+        draw();
+        [...document.querySelectorAll("[data-keep]")].find((n) => n.dataset.keep === key)?.focus();
+      }, "primary", !edits || !!held);
+      link(acts, "Open the ticket", () => openTicket(m.graphId));
+    }
+    function closeTicket(m, text) {
+      const key = `close:${m.id}`, summary = String(text || "").trim().slice(0, SUMMARY);
+      const goal = asksLearn(m), pick = goal ? S.learn[m.id]?.pick : null;
+      if (!edits || !summary || S.grace[key] || goal && !pick) return;
+      const line = goal ? String(S.learn[m.id]?.line || "").trim().slice(0, LEARN_LINE) : "";
+      const change = { work: m.id, revision: m.work.close.revision, summary, ...(goal ? { learn: pick, ...(line ? { line } : {}) } : {}) };
+      delete S.close[m.id];
+      S.grace[key] = { summary, learn: pick, timer: setTimeout(async () => {
+        delete S.grace[key];
+        const sent = await ask("close", change, key, () => { S.closed[m.id] = true; delete S.learn[m.id]; });
+        // Refused: the line comes back, so it can be sent again once the page has read the ticket afresh.
+        if (!sent.ok || ["refused", "failed"].includes(sent.action?.state)) { S.close[m.id] = summary; draw(); }
+      }, GRACE) };
+      draw();
+      toast(`Closing “${short(firstLine(m), 60)}”`, { ms: GRACE, undo: () => {
+        clearTimeout(S.grace[key]?.timer);
+        delete S.grace[key];
+        S.close[m.id] = summary;
+        draw();
+        toast("Not closed", { ms: 2000 });
+      } });
+    }
+
+    // @source The Learn question (migration 137; docs/dev/goals.md, Closing a goal: Learn): its four answers, the write's word for
+    // each first, and what a no or a partly does.
+    const LEARN = [["yes", "Yes"], ["partly", "Partly"], ["no", "No"], ["later", "Too soon to tell"]];
+    const LEARN_Q = "Did this move you toward the vision?", LEARN_LINE = 280;
+    const LEARN_SAYS = "A no or a partly becomes a suggested change of the project's charter, here under Needs you: it goes in only when you tap Apply.";
+    const learnWord = (pick) => (LEARN.find(([k]) => k === pick) || [])[1] || pick;
+    // @source The four answers as buttons; at Close the one picked is pressed (picked null: none yet; undefined: a press sends, so
+    // none is marked). Each keeps the focus across a redraw.
+    function learnPicks(parent, id, picked, fn, disabled) {
+      const row = add(parent, "div", undefined, "team-picks");
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", LEARN_Q);
+      for (const [k, label] of LEARN) {
+        const b = button(row, label, () => fn(k), "", disabled);
+        b.dataset.pick = `${id}:${k}`;
+        b.dataset.keep = `learn:${id}:${k}`;
+        if (picked !== undefined) b.setAttribute("aria-pressed", String(picked === k));
+      }
+      return row;
+    }
+    // The optional line sent with the answer, kept while the page is open.
+    function learnLine(parent, id, disabled, words) {
+      const label = add(parent, "label", undefined, "team-line");
+      add(label, "small", words);
+      const input = add(label, "input");
+      input.type = "text";
+      input.maxLength = LEARN_LINE;
+      input.dataset.learn = id;
+      input.dataset.keep = `learn-line:${id}`;
+      input.value = S.learn[id]?.line || "";
+      input.disabled = disabled;
+      input.addEventListener("input", () => { (S.learn[id] ||= {}).line = input.value; });
+      return input;
+    }
+    // @source A Done goal's waiting question answered under Needs you: the close write {work, learn, line}, after five seconds with
+    // Undo, as a check's answer is.
+    function learnTap(l, pick) {
+      const key = `learn:${l.work}`;
+      if (!edits || S.grace[key]) return;
+      const line = String(S.learn[l.work]?.line || "").trim().slice(0, LEARN_LINE);
+      const change = { work: l.work, learn: pick, ...(line ? { line } : {}) };
+      S.grace[key] = { pick, timer: setTimeout(async () => {
+        delete S.grace[key];
+        const sent = await ask("close", change, key);
+        if (sent.ok && !["refused", "failed"].includes(sent.action?.state)) { S.answered[key] = true; delete S.learn[l.work]; }
+        draw();
+      }, GRACE) };
+      draw();
+      toast(`Recording “${learnWord(pick)}”`, { ms: GRACE, undo: () => {
+        clearTimeout(S.grace[key]?.timer);
+        delete S.grace[key];
+        draw();
+        toast("Not answered", { ms: 2000 });
+      } });
+    }
+
+    function drawHandoffs() {
+      const t = team(), box = $("#handoffs");
+      box.replaceChildren();
+      if (!t) return;
+      const personal = t.personal || {};
+      $("#pickCount").textContent = String(t.handoffs.filter((h) => h.state === "open").length);
+      if (!t.handoffs.length) add(row(box), "p", "No hand-offs yet.", "team-note");
+      for (const h of t.handoffs) {
+        const key = `handoff:${h.id}`;
+        const r = row(box, h.state === "open" ? "" : "dim");
+        text(r, `${h.private ? "🔒 " : ""}${subject(h.title)}`, h.state === "done" ? "Done" : h.state === "picked_up"
+          ? `Picked up by ${h.by || "someone"} · ${h.how === "t3" ? "T3 session" : "copied"} · ${clock(h.pickedAt)}`
+          : `${h.from || "an agent"} · ${clock(h.updatedAt)}`, h.kind);
+        const acts = add(r, "div", undefined, "team-acts");
+        const done = () => ask("handoff", { note: h.id, revision: h.revision, how: "done" }, key);
+        if (h.state === "open") {
+          link(acts, "Copy", async () => {
+            let copied = false;
+            try { await navigator.clipboard.writeText(h.text); copied = true; } catch { copied = false; }
+            S.copy[h.id] = !copied;
+            ask("handoff", { note: h.id, revision: h.revision, how: "copy" }, key);
+          }, !edits, "Copy for another app: marks it picked up by you");
+          link(acts, "Done", done, !edits);
+          const b = button(acts, "Continue in T3", () => {
+            const payload = JSON.stringify({ note: h.id, revision: h.revision });
+            ask("handoff", { note: h.id, revision: h.revision, how: "t3", request: request(key, payload) }, key);
+          }, "primary", !edits || !personal.ok);
+          b.title = personal.ok ? "Start a T3 session with this hand-off as its context" : personal.reason || "";
+        } else if (h.state === "picked_up") {
+          if (h.thread) link(acts, "View", () => go(2, HANDOFFS, h.thread));
+          link(acts, "Done", done, !edits);
+        }
+        // A reader that won't let this page copy shows the words to copy by hand, selected, under the row.
+        if (S.copy[h.id]) {
+          const li = add(box, "li");
+          const area = add(li, "textarea", undefined, "team-copy");
+          area.readOnly = true;
+          area.value = h.text;
+          area.setAttribute("aria-label", "The hand-off's context, to copy");
+          setTimeout(() => area.select(), 0);
+          link(li, "Close", () => { delete S.copy[h.id]; draw(); });
+        }
+        if (h.state === "open" && !personal.ok && personal.reason) add(r.querySelector(".q"), "small", personal.reason);
+      }
+    }
+
+
+    // The galaxy's faint fixed stars, painted once for the window's size.
+    function paintStars() {
+      const canvas = document.getElementById("teamStars");
+      if (!canvas || document.documentElement.dataset.mode === "card") return;
+      const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight, scale = Math.min(2, devicePixelRatio || 1);
+      canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+      const ctx = canvas.getContext && canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.scale(scale, scale);
+      let seed = 593;
+      const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+      for (let i = 0; i < (w * h) / 1020; i++) {
+        const x = random() * w, y = random() * h, radius = 0.25 + random() * 0.7, alpha = 0.16 + random() * 0.46;
+        ctx.fillStyle = `rgba(196,226,252,${alpha})`;
+        ctx.beginPath(); ctx.arc(x, y, radius, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    function crumbs(as, ps) {
+      const box = $("#crumbs");
+      box.replaceChildren();
+      const part = (label, level) => level === undefined ? add(box, "span", label) : button(box, label, () => go(level, S.view.p));
+      part("Everything", S.view.level ? 0 : undefined);
+      box.hidden = (S.tab || VIEW.key) !== VIEW.key;
+      const p = ps.find((x) => x.key === S.view.p);
+      if (p) { add(box, "span", "›"); part(p.name, S.view.level === 2 ? 1 : undefined); }
+      const a = as.find((x) => x.id === S.view.a);
+      if (a) { add(box, "span", "›"); part(`${nameOf(a)}: ${short(a.ticket, 26)}`); }
+    }
+
+    // A target's words: its name, T3's label for its model and its effort ("alpha · Model One · xhigh").
+    function targetWords(name) {
+      const x = (models()?.targets || []).find((t) => t.name === name);
+      return x ? [x.name, x.modelLabel || x.model, x.effort].filter(Boolean).join(" · ") : name || null;
+    }
+    // The outer ring's words for Outside T3: its branches and how many claims on them ran out.
+    function outsideWords(as) {
+      const lanes = as.filter((a) => a.lane), claims = as.filter((a) => a.p === OUTSIDE && !a.lane).length;
+      const out = lanes.reduce((n, a) => n + a.lane.ranOut.length, 0);
+      const parts = [lanes.length ? `${lanes.length} branch${lanes.length === 1 ? "" : "es"}` : null, claims ? `${claims} claim${claims === 1 ? "" : "s"}` : null,
+        out ? `${out} claim${out === 1 ? "" : "s"} ran out` : null].filter(Boolean);
+      return parts.length ? parts.join(" · ") : "none now";
+    }
+    // How many tickets wait behind a project's lead questions and key cards to you.
+    const behind = (project) => [...(team()?.questions || []), ...(team()?.cards || [])].filter((q) => q.project === project)
+      .reduce((n, q) => n + (q.ticketsBehind || 0), 0);
+    // A lead's line of state, from the leadership feed.
+    function leadState(l) {
+      if (l.held) return `held: ${l.heldWhy || "waits for a person"}`;
+      if (l.waitingUntil) return `waiting for a model until ${clock(l.waitingUntil)}`;
+      if (l.asksOwner) return keyed().has(l.thread) && !(team()?.questions || []).some((q) => q.thread === l.thread)
+        ? `waiting for a key from you for ${since(l.asksOwnerSince)}` : `asking you a question for ${since(l.asksOwnerSince)}`;
+      return l.state;
+    }
+
+    // One agent as a row that opens it: its role, ticket and one line of model, permissions, time and claim.
+    function agentRow(list, a, cls) {
+      const li = add(list, "li", undefined, `team-row${cls ? " " + cls : ""}`);
+      const go2 = button(li, "", () => go(2, a.p, a.id), "team-go");
+      add(go2, "i", undefined, `dot ${a.manual ? "hollow" : a.outside ? "outside" : a.state}`);
+      text(go2, `${nameOf(a)} · ${a.role}${a.manual ? " · started by you" : ""} · ${a.ticket}`, a.outside ? `${since(a.o.claimedAt)} · claim until ${clock(a.o.expiresAt)} · read-only`
+        : [a.s.observedModel || a.s.model || "model unknown", a.s.runtimeMode || "mode unknown", turnTime(a.s) ? `working ${turnTime(a.s)}` : null,
+          a.work?.claim ? `claim until ${clock(a.work.claim.expiresAt)}` : a.manual ? "no ticket" : a.sun ? null : "no claim"].filter(Boolean).join(" · "));
+      add(go2, "span", a.outside ? "read-only" : word[a.state], "team-state");
+    }
+
+    // @source A rule of a project: its value, and its control where the engine takes it from this page; else the reason and the
+    // command for the engine's host.
+    function drawRules(d, p, info) {
+      const rules = info?.rules;
+      add(d, "h2", "Rules").style.marginTop = "12px";
+      if (!rules) { add(d, "p", "No rules: dispatch isn't set up for this project.", "team-note"); return; }
+      const ok = rules.editable?.ok, list = add(d, "ul", undefined, "team-list");
+      const ship = row(list);
+      text(ship, "Lead may merge and deploy without asking", rules.ship ? "On: its lead merges and deploys once its checks pass." : "Off: you merge and deploy; its lead asks you.");
+      if (ok) {
+        const sw = button(ship, rules.ship ? "On" : "Off", () => ask("rules", { project: p.key, ship: !rules.ship }, `rules:${p.key}:ship`), "team-switch", !edits);
+        sw.setAttribute("role", "switch");
+        sw.setAttribute("aria-checked", String(!!rules.ship));
+        sw.setAttribute("aria-label", "Lead may merge and deploy without asking");
+      } else {
+        add(ship, "span", rules.ship ? "on" : "off", "team-state").title = `rhythm dispatch rules ${p.key} --ship ${rules.ship ? "off" : "on"}`;
+      }
+      // The pin of its leads, and of its workers (for its tickets with no pin of their own: a ticket's own pin comes first).
+      if (rules.routing) {
+        for (const [key,title] of [["lead","Lead"],["worker","Workers"]])
+          accountRoleControls(d,title,key,rules.routing,roleCatalog(rules.routing.accounts),rules[key+"Route"],ok && edits,
+            policy => ask("rules",{project:p.key,role:key,policy,revision:rules.routing.revision},"role:"+p.key+key), p.key);
+      } else for (const [key, label] of [["lead", "Its leads run on"], ["worker", "Its workers run on"]]) {
+        const pinRow = row(list);
+        const pinned = (rules[key] || "").match(/^model(-require)?:(.+)$/);
+        const pinWords = pinned ? `${pinned[2]}${pinned[1] ? " only (waits)" : " (falls back)"}` : "the pool's order";
+        text(pinRow, label, key === "worker" && pinned ? `${pinWords} · a ticket's own pin comes first` : pinWords);
+        if (ok) {
+          const sel = add(pinRow, "select");
+          sel.setAttribute("aria-label", label);
+          add(sel, "option", "the pool's order").value = "";
+          for (const name of rules.targets || []) {
+            add(sel, "option", `${name} (falls back)`).value = `model:${name}`;
+            add(sel, "option", `${name} only (waits)`).value = `model-require:${name}`;
+          }
+          // A saved pin that is no option here (a family, a target since removed) shows as itself, and stays unless changed.
+          if (rules[key] && ![...sel.options].some((o) => o.value === rules[key])) add(sel, "option", pinWords).value = rules[key];
+          sel.value = rules[key] || "";
+          sel.disabled = !edits;
+          sel.addEventListener("change", () => ask("rules", { project: p.key, [key]: sel.value }, `rules:${p.key}:${key}`));
+        } else add(pinRow, "span", pinWords, "team-state").title = `rhythm dispatch rules ${p.key} --${key} <pin>|none`;
+      }
+      const auto = row(list);
+      text(auto, "Approved in advance", `${(rules.autoApprove || []).length ? rules.autoApprove.join(", ") : "none"} · set on the engine's host`);
+      auto.title = `rhythm dispatch rules ${p.key} --auto-approve <type,..>|none`;
+      const mode = row(list);
+      text(mode, "Permission for its leads", `${rules.mode || "default"} · set on the engine's host`);
+      mode.title = `rhythm dispatch rules ${p.key} --mode <mode>|default`;
+      if (!ok && rules.editable?.reason)
+        add(d, "p", /rhythm dispatch rules/.test(rules.editable.reason) ? sentence(rules.editable.reason)
+          : `${sentence(rules.editable.reason)} On the engine's host: rhythm dispatch rules ${p.key} --ship ${rules.ship ? "off" : "on"}`, "team-note");
+    }
+
+    // @source The sessions on the sky that list one of a branch's tickets as their work: a branch dispatch doesn't work that a T3
+    // session a person started works (Rhythm can't tie a plain claim to a thread, so the branch is listed here too).
+    const inT3 = (lane, as) => as.filter((a) => !a.outside && (a.s.work || []).some((w) => lane.tickets.some((x) => x.work === w.id)));
+    // A session in words: its name (the same on every view), its role and its ticket.
+    const agentName = (a) => `${nameOf(a)} · ${a.projectLead ? "Project lead" : a.role}${a.manual ? " · started by you" : ""} · ${a.ticket}`;
+
+    // Outside T3: each branch a session outside T3 works, its tickets and its claims, then the claims on no such branch.
+    function drawOutside(d, as) {
+      const t = team();
+      add(d, "h2", "Outside T3 · read-only");
+      const list = add(d, "ul", undefined, "team-list");
+      for (const a of as.filter((x) => x.lane)) {
+        const l = a.lane, claim = l.claims[0];
+        const li = add(list, "li", undefined, "team-row");
+        const g = button(li, "", () => go(2, OUTSIDE, a.id), "team-go");
+        add(g, "i", undefined, `dot ${l.ranOut.length ? "stuck" : "outside"}`);
+        const t3s = inT3(l, as);
+        text(g, `${l.branch} · ${l.project}`, [claim ? claim.label : "no live claim", t3s.length ? "a session in T3 works it" : null,
+          `${l.tickets.length} ticket${l.tickets.length === 1 ? "" : "s"}`, `${l.receipts} receipt${l.receipts === 1 ? "" : "s"}`,
+          l.lastReceiptAt ? `last ${clock(l.lastReceiptAt)}` : null].filter(Boolean).join(" · "));
+        add(g, "span", l.ranOut.length ? "stuck" : "working", "team-state");
+        for (const x of l.tickets) laneTicket(list, l, x);
+      }
+      for (const a of as.filter((x) => x.p === OUTSIDE && !x.lane)) agentRow(list, a);
+      if (!list.children.length) add(d, "p", "Nothing outside T3 holds a ticket now.", "team-note");
+      add(d, "p", "Rhythm sees sessions outside T3 through the claims they hold and the receipts they leave, and can't message or stop them.", "team-note");
+      if ((t?.outsideStopped || []).length) add(d, "p", `${t.outsideStopped.length} claim${t.outsideStopped.length === 1 ? "" : "s"} outside T3 ran out with the ticket Active.`, "team-note");
+    }
+    // A ticket on a branch outside T3: its state and claim, the person's check of it, or the claim that ran out (in red).
+    function laneTicket(list, l, x) {
+      const r = row(list, "indent");
+      const out = l.ranOut.find((o) => o.work === x.work);
+      const state = { ready: "Ready", active: "Active", review: "Review", done: "Done", backlog: "Backlog" }[x.state] || x.state;
+      const meta = out ? `its claim ran out at ${clock(out.at)} with the ticket Active · a session on this branch can claim it again`
+        : [state, x.claimedUntil ? `claimed until ${clock(x.claimedUntil)}` : null, x.check === "open" ? "waiting for your check" : x.check === "notWorking" ? "you marked it as not working" : null]
+          .filter(Boolean).join(" · ");
+      const q = text(r, x.title, meta);
+      if (out) q.querySelector("small").classList.add("bad");
+      link(add(r, "div", undefined, "team-acts"), "Ticket", () => openTicket(x.graphId));
+    }
+
+    // @source The orchestrator's periodic reviews and automatic archive of finished managed sessions (docs/dev/dispatch.md,
+    // Proactive supervision), drawn whenever dispatch is set up, both off included: each a switch, and the review interval
+    // and the archive grace as a choice of whole minutes, the one saved kept as itself. Each sends the dispatch write's
+    // change, the value wanted as rhythm dispatch supervision takes it, where page settings allow it; else its state, why,
+    // and the command for the engine's host. One exact session's archive is set on the host: the page says it is on for one
+    // session, and its switch turns it off.
+    const REVIEW_EVERY = [10, 15, 30, 60, 120, 240, 720, 1440, 10080], ARCHIVE_AFTER = [1440, 2880, 4320, 10080, 20160, 43200];
+    function span(m) {
+      const [n, unit] = m % 1440 === 0 ? [m / 1440, "day"] : m % 60 === 0 ? [m / 60, "hour"] : [m, "minute"];
+      return `${n} ${unit}${n === 1 ? "" : "s"}`;
+    }
+    function drawSupervision(d, k, sv) {
+      add(d, "h3", "Supervision settings");
+      const ok = !!sv.editable?.ok, list = add(d, "ul", undefined, "team-list");
+      const send = (key, change) => ask("dispatch", { connection: k.connection, ...change }, `supervision:${key}`);
+      const toggle = (r, label, on, key, change, command) => {
+        if (!ok) { add(r, "span", on ? "on" : "off", "team-state").title = command; return; }
+        const sw = button(r, on ? "On" : "Off", () => send(key, change), "team-switch", !edits);
+        sw.setAttribute("role", "switch");
+        sw.setAttribute("aria-checked", String(on));
+        sw.setAttribute("aria-label", label);
+      };
+      const choose = (label, words, value, presets, key, member) => {
+        if (!ok) return;
+        const r = row(list, "indent");
+        text(r, label, words);
+        const sel = add(r, "select");
+        sel.setAttribute("aria-label", label);
+        for (const m of presets) add(sel, "option", span(m)).value = String(m);
+        if (!presets.includes(value)) add(sel, "option", span(value)).value = String(value);
+        sel.value = String(value);
+        sel.disabled = !edits;
+        sel.addEventListener("change", () => send(key, { [member]: Number(sel.value) }));
+      };
+      const reviews = row(list);
+      text(reviews, "Reviews", sv.enabled ? `On · the orchestrator is asked to review active work every ${span(sv.minutes)}`
+        : "Off · the orchestrator isn't asked to review active work");
+      toggle(reviews, "Reviews", sv.enabled, "review", { review: !sv.enabled }, `rhythm dispatch supervision --review ${sv.enabled ? "off" : "on"}`);
+      choose("Review every", "10 minutes to 7 days", sv.minutes, REVIEW_EVERY, "minutes", "minutes");
+      const archive = row(list);
+      text(archive, "Automatic archive", !sv.archive ? "Off · finished managed sessions stay until you archive them"
+        : sv.archiveOne ? `On for one session, set on the engine's host · after ${span(sv.grace)}`
+        : `On · finished managed sessions are archived after ${span(sv.grace)}`);
+      toggle(archive, "Automatic archive", sv.archive, "archive", { archive: !sv.archive }, `rhythm dispatch supervision --archive ${sv.archive ? "off" : "all"}`);
+      choose("Archive after", "at least 1 day for all managed sessions", sv.grace, ARCHIVE_AFTER, "grace", "graceMinutes");
+      if (!ok && sv.editable?.reason)
+        add(d, "p", `${sentence(sv.editable.reason)} On the engine's host: rhythm dispatch supervision --review on|off --minutes N --archive all|off --grace-minutes N`, "team-note");
+    }
+
+    // @source The sun's own view: the orchestrator's state and dispatch's, the target it runs on, and its session as a row that
+    // opens it; or why there is none to open.
+    function drawSun(d, as) {
+      const t = team(), k = t?.dispatch, sun = sunSession(as);
+      add(d, "h2", `Orchestrator · ${sunWords(sun)}`);
+      const kv = add(d, "div", undefined, "team-kv");
+      for (const [key, v] of [["Dispatch", !k ? "unknown" : `${k.mode} · ${k.leads} lead${k.leads === 1 ? "" : "s"} open${k.held ? ` · ${k.held} held` : ""}`],
+        ["Waiting for a lead", String(k?.waiting ?? 0)]]) { add(kv, "span", key); add(kv, "span", v); }
+      const review = k?.supervision;
+      if (review) {
+        add(kv, "span", "Supervision");
+        add(kv, "span", review.reviewed ? `Last reviewed ${since(review.reviewed)} ago · ${review.finding}`
+          : review.sent ? `Review sent ${since(review.sent)} ago · awaiting an assessment` : "No review recorded");
+        add(kv, "span", "Next review");
+        add(kv, "span", k.mode !== "on" ? "Dispatch paused" : !review.enabled ? "Off" : review.pending ? "Waiting for an eligible orchestrator turn"
+          : review.next ? new Date(review.next).toLocaleString() : "When authorized work is active");
+        drawSupervision(d, k, review);
+      }
+      if (k?.hygiene?.length) {
+        add(d, "h3", "Session hygiene");
+        for (const row of k.hygiene) {
+          const line = add(d, "p", `${row.thread} · ${row.reason}${row.state ? " · " + row.state : ""}`);
+          if (row.undo) button(line, "Undo archive", () => {
+            const key = `unarchive:${row.thread}`;
+            ask("archive", { connection: k.connection, thread: row.thread, request: request(key, "undo"), undo: true }, key);
+          }, "team-link", !edits);
+        }
+      }
+      if (sun) {
+        add(kv, "span", "Runs on"); add(kv, "span", sun.s.observedModel || sun.s.model || "model unknown");
+        const list = add(d, "ul", undefined, "team-list");
+        agentRow(list, sun);
+        add(d, "p", "The orchestrator hands approved tickets to leads and settles conflicts across projects. Its session has the same controls as any other.", "team-note");
+        return;
+      }
+      add(d, "p", k?.orchestratorSet ? "The orchestrator's session isn't seen here: map its T3 project to a collection in Sources & settings, Connections."
+        : "No orchestrator is set: approvals no lead can take wait. On the engine's host: rhythm dispatch orchestrator <thread>.", "team-note");
+    }
+
+    function drawDetail(as, ps) {
+      const d = $("#detail"), t = team();
+      d.replaceChildren();
+      if (S.view.level === 0) {
+        add(d, "h2", "Projects");
+        const list = add(d, "ul", undefined, "team-list team-compact");
+        for (const p of ps.filter((x) => x.kind !== "personal" && x.kind !== "sun")) {
+          const mine = as.filter((a) => a.p === p.key), s = p.kind ? null : pState(p.key, as);
+          const li = add(list, "li", undefined, "team-row");
+          const g = button(li, "", () => go(1, p.key), "team-go");
+          add(g, "i", undefined, `dot ${s || "outside"}`);
+          const pipe = (t?.projects || []).find((x) => x.slug === p.key)?.pipeline || {}, waits = p.kind ? 0 : behind(p.key);
+          text(g, p.name, p.kind === "outside" ? outsideWords(as) : [mine.length ? `${mine.length} agent${mine.length > 1 ? "s" : ""}` : `idle${pipe.ready ? ` · ${pipe.ready.count} Ready` : ""}`,
+            waits ? `${waits} ticket${waits === 1 ? "" : "s"} wait behind its project lead's question` : null].filter(Boolean).join(" · "));
+          add(g, "span", s ? word[s] : "read-only", "team-state");
+        }
+        // Archive all finished: the finished sessions listed here (idle, holding nothing), archived once the page asked.
+        const done = finished(as), n = Math.min(done.length, 50), mine = finishedAll(as).length - done.length;
+        if (n) {
+          const box = add(d, "div", undefined, "team-confirm");
+          if (S.askAll) {
+            add(box, "span", `Archive ${n === 1 ? "the finished session" : `${done.length > 50 ? "the first 50 of" : "these"} ${done.length > 50 ? done.length : n} finished sessions`}? `
+              + "They leave Agent Team and T3's list; T3 keeps each in its archive."
+              + (mine ? ` ${mine === 1 ? "One you started by hand or in Personal is left: archive it" : `${mine} you started by hand or in Personal are left: archive each`} from its own card.` : ""),
+              "team-note");
+            button(box, n === 1 ? "Archive it" : `Archive ${n}`, () => { delete S.askAll; archiveAll(done); }, "primary", !edits);
+            link(box, "Keep them", () => { delete S.askAll; draw(); });
+          } else link(box, `Archive all finished (${n})`, () => { S.askAll = true; draw(); }, !edits, "Archives every finished session listed here, after it asks");
+        }
+        add(d, "p", `Done this week: ${t?.doneThisWeek ?? 0} ticket${t?.doneThisWeek === 1 ? "" : "s"}.`, "team-note");
+        return;
+      }
+      const p = ps.find((x) => x.key === S.view.p);
+      if (!p) { go(0); return; }
+      if (S.view.level === 1) {
+        if (p.kind === "outside") { drawOutside(d, as); return; }
+        if (p.kind === "sun") { drawSun(d, as); return; }
+        const mine = as.filter((a) => a.p === p.key);
+        add(d, "h2", `${p.name}${p.kind ? "" : " · leads"}`);
+        const waiting = (t?.decisions || []).filter((x) => x.project === p.key).length + (t?.ready || []).filter((x) => x.project === p.key).length
+          + (t?.questions || []).filter((x) => x.project === p.key).length + (t?.cards || []).filter((x) => x.project === p.key).length
+          + closable().filter((m) => m.project?.slug === p.key).length + learning().filter((l) => l.project === p.key).length;
+        const waits = p.kind ? 0 : behind(p.key);
+        if (waiting) {
+          const line = add(d, "p", undefined, "team-note");
+          add(line, "i", undefined, "dot wait");
+          link(line, `${waiting} need${waiting === 1 ? "s" : ""} you`, () => { S.needProject = p.key; S.tab = "needs"; draw(); });
+          if (waits) line.append(` · ${waits} ticket${waits === 1 ? "" : "s"} wait behind the project lead's question to you`);
+        }
+        const list = add(d, "ul", undefined, "team-list");
+        // The project lead first, then each lead that answers to it (indented), then the rest of its agents.
+        const led = (t?.leadership || []).find((x) => x.project === p.key);
+        const leads = [...(led?.leads || [])].sort((a, b) => (b.projectLead ? 1 : 0) - (a.projectLead ? 1 : 0));
+        const shown = new Set();
+        for (const l of leads) {
+          const a = as.find((x) => x.id === l.thread);
+          if (a) shown.add(a.id);
+          const li = add(list, "li", undefined, `team-row${l.projectLead ? "" : " indent"}`);
+          const g = button(li, "", () => (a ? go(2, p.key, a.id) : l.ticket && openTicket(l.ticket.graphId)), "team-go");
+          const st = l.held ? "stuck" : l.asksOwner ? "wait" : a?.state || "idle";
+          add(g, "i", undefined, `dot ${st}`);
+          text(g, `${a ? `${nameOf(a)} · ` : ""}${l.projectLead ? "Project lead" : "Lead"} · ${l.ticket?.title || l.title}`, [l.projectLead ? null : l.reportsTo ? "answers to the project lead" : "answers to the orchestrator",
+            targetWords(l.target), leadState(l)].filter(Boolean).join(" · "));
+          add(g, "span", word[st], "team-state");
+        }
+        for (const a of mine.filter((x) => !shown.has(x.id))) agentRow(list, a, a.role === "Worker" ? "indent" : "");
+        if (!list.children.length) add(d, "p", p.kind === "personal" ? "No personal sessions running. Continue a hand-off to start one."
+          : "No agents running. A Ready ticket starts once it is approved.", "team-note");
+        if (p.kind) {
+          add(d, "p", "Personal sessions run in the T3 project mapped to agent-handoffs.", "team-note");
+          return;
+        }
+        add(d, "p", "End or appoint a lead on the engine's host: rhythm dispatch end, rhythm dispatch appoint.", "team-note");
+        // Conflicts of the last week, in Rhythm's words only.
+        if ((led?.escalations || []).length) {
+          add(d, "h2", "Conflicts").style.marginTop = "12px";
+          const cl = add(d, "ul", undefined, "team-list");
+          for (const e of led.escalations) {
+            const r = row(cl);
+            const by = e.settledBy === "orchestrator" ? "the orchestrator" : "the project lead";
+            const where = e.state === "settled" ? `settled by ${by} · ${e.told} lead${e.told === 1 ? "" : "s"} told` : e.with;
+            text(r, e.about === "release" ? "Release step" : `Conflict: ${e.fromTitle || "a lead"}${e.otherTitle ? ` with ${e.otherTitle}` : ""}`,
+              [e.about === "release" ? e.with : where, since(e.at)].join(" · "));
+            add(r, "span", e.state, `chip${e.state === "open" ? " warn" : ""}`);
+          }
+          add(d, "p", "The project lead settles a conflict inside its project; the orchestrator settles one across projects.", "team-note");
+        }
+        // Approvals waiting for a lead or a model.
+        if ((led?.waiting || []).length || waits) {
+          add(d, "h2", "Waiting").style.marginTop = "12px";
+          const wl = add(d, "ul", undefined, "team-list");
+          for (const x of led?.waiting || []) {
+            const r = row(wl);
+            text(r, x.title, x.why === "waits for a model" ? `approved · waits for a model${x.untilText ? ` until ${x.untilText}` : ""}` : `approved ${since(x.since)} ago · no lead yet`);
+            link(add(r, "div", undefined, "team-acts"), "Ticket", () => openTicket(x.graphId));
+          }
+          if (waits) {
+            const r = row(wl);
+            text(r, `${waits} ticket${waits === 1 ? "" : "s"} wait behind the project lead's question to you`);
+            button(add(r, "div", undefined, "team-acts"), "Answer it", () => { S.needProject = p.key; S.tab = "needs"; draw(); }, "primary");
+          }
+        }
+        const info = (t?.projects || []).find((x) => x.slug === p.key);
+        drawRules(d, p, info);
+        add(d, "h2", "Dispatch pipeline").style.marginTop = "12px";
+        const pipe = add(d, "ul", undefined, "team-list team-compact");
+        for (const [state, label] of [["ready", "Ready"], ["active", "Active"], ["review", "Review"], ["done", "Done this week"]]) {
+          const x = info?.pipeline?.[state];
+          text(row(pipe), `${label} · ${x ? x.count : 0}`, x ? x.newest : "—");
+        }
+        add(d, "h2", "Latest delivery").style.marginTop = "12px";
+        add(d, "p", info?.delivery ? `${info.delivery.checks.map((c) => `${c} ✓`).join(" · ")} — ${info.delivery.evidence || ""} · ${clock(info.delivery.at)}`
+          : "No verified delivery yet.", "team-note");
+        return;
+      }
+      const a = as.find((x) => x.id === S.view.a);
+      if (!a) { go(1, S.view.p); return; }
+      if (a.lane) {
+        // @source A branch dispatch doesn't work: its session, tickets and receipts, the person's check of it, and no controls; or,
+        // where a session in T3 works it, that session by its name on the sky, whose own view has its controls.
+        const l = a.lane, t3s = inT3(l, as);
+        add(d, "h2", `${l.branch} · ${t3s.length ? "worked in T3" : "outside T3 · read-only"}`);
+        add(d, "div", `Branch ${l.branch}, ${l.project}`, "team-big");
+        const kv = add(d, "div", undefined, "team-kv");
+        const states = {};
+        for (const x of l.tickets) states[x.state] = (states[x.state] || 0) + 1;
+        for (const [k, v] of [["Session", l.claims.map((c) => c.label).join(", ") || "no live claim"],
+          ["Tickets", `${l.tickets.length}${l.tickets.length ? ` (${Object.entries(states).map(([s, n]) => `${n} ${s === "review" ? "in Review" : s[0].toUpperCase() + s.slice(1)}`).join(", ")})` : ""}`],
+          ["Receipts", `${l.receipts}${l.lastReceiptAt ? ` · last ${clock(l.lastReceiptAt)}` : ""}`],
+          t3s.length ? ["In T3", `A session in T3 works this branch: ${t3s.map(agentName).join(", ")}. Its controls are on its own view.`]
+            : ["Controls", "None. Rhythm can't reach a session outside T3."]]) { add(kv, "span", k); add(kv, "span", v); }
+        for (const s of t3s) link(d, `Show ${agentName(s)}`, () => go(2, s.p, s.id));
+        const list = add(d, "ul", undefined, "team-list");
+        for (const x of l.tickets) laneTicket(list, l, x);
+        const checks = l.tickets.filter((x) => x.check === "open");
+        add(d, "h2", "Your check of this branch").style.marginTop = "12px";
+        add(d, "p", checks.length ? `Waiting for you to check the work on ${l.branch} · ${checks.map((x) => x.title).join(", ")}`
+          : l.tickets.some((x) => x.check === "notWorking") ? "You marked it as not working: a new closing report asks again." : "No check is waiting.", "team-note");
+        if (checks.length) link(d, "Go to the check under Needs you", () => { S.needProject = l.project; S.tab = "needs"; draw(); });
+        return;
+      }
+      if (a.outside) {
+        add(d, "h2", `${nameOf(a)} · ${a.role} · outside T3 · read-only`);
+        add(d, "div", a.ticket, "team-big");
+        const kv = add(d, "div", undefined, "team-kv");
+        for (const [k, v] of [["Holding", `${a.o.project || ""} · ${a.o.state} · claim until ${clock(a.o.expiresAt)}`], ["Session", a.o.session || a.o.label || "—"],
+          ["Active for", since(a.o.claimedAt)], ["Controls", "None. Rhythm can't reach a session outside T3."]]) { add(kv, "span", k); add(kv, "span", v); }
+        link(d, "Open the ticket", () => openTicket(a.o.graphId));
+        return;
+      }
+      const x = a.s, c = x.controls || {}, base = { connection: x.connection, thread: x.thread };
+      add(d, "h2", a.sun ? `${nameOf(a)} · Orchestrator · ${word[a.state]}`
+        : `${nameOf(a)} · ${a.projectLead ? "Project lead" : a.role}${a.manual ? " · started by you" : a.personal ? " · personal" : ""} · ${p.name} · ${word[a.state]}`);
+      add(d, "div", a.ticket, "team-big");
+      // A lead answers to its project's lead (or, from before project leads, to the orchestrator).
+      if (a.role === "Lead" && !a.projectLead) {
+        const top = (t?.leadership || []).flatMap((e) => e.leads).find((l) => l.id === a.led?.reportsTo);
+        add(d, "p", top ? `Answers to ${top.ticket?.title || top.title}` : "Answers to the orchestrator", "team-note");
+      }
+      const kv = add(d, "div", undefined, "team-kv");
+      const w = a.work;
+      const k0 = t?.dispatch;
+      for (const [k, v] of [a.sun ? ["Dispatch", k0 ? `${k0.mode} · ${k0.leads} lead${k0.leads === 1 ? "" : "s"} open` : "unknown"]
+        : ["Ticket", w ? `${w.state}${w.claim ? "" : " · no claim"}` : a.personal ? "Hand-off" : "None"],
+        ["Model", `${x.observedModel || x.model || "unknown"}${x.provider ? ` · ${x.provider}` : ""}`], ...(x.routing ? [["Account",x.routing.account || x.provider || "unknown"],["Selected effort",x.routing.effort || "unreported"],
+          ...(x.routing.reason ? [["Selection",x.routing.reason]] : []),...(x.routing.wait ? [["Waiting",x.routing.wait]] : [])] : []),
+        ["Permissions", x.runtimeMode || "unknown"],
+        // This turn's time, from its own start; the thread's age is its own line.
+        ["This turn", turnTime(x) ? `working ${turnTime(x)}` : "between turns"], ["Started", startedDay(x.createdAt)],
+        ...(x.limit ? [["Usage limit", x.limit.untilText ? `its account or model is out of usage: back ${x.limit.untilText}` : "its account or model is out of usage: back when its limit resets"]] : []),
+        ["Claim", w?.claim ? `${w.claim.label} · until ${clock(w.claim.expiresAt)}` : "none"],
+        ...(a.led ? [["State", leadState(a.led)]] : []),
+        ["T3 thread", x.title || "untitled"],
+        ...(x.dispatch?.ticket?.next ? [["Next", x.dispatch.ticket.next]] : []),
+        // A ticket the orchestrator or a lead filed (migration 117): by an agent, and whether it was approved on its own.
+        ...(filedMark(x.dispatch?.ticket?.filed, w?.id) ? [["Filed", filedMark(x.dispatch?.ticket?.filed, w?.id)]] : [])]) { add(kv, "span", k); add(kv, "span", v); }
+      // Message (steer): queued, then delivered once T3 shows it. The rest are quiet links under it.
+      const mkey = `steer:${x.thread}`;
+      const form = add(d, "form", undefined, "team-send");
+      const input = add(form, "input");
+      input.placeholder = `Message this ${a.role.toLowerCase()}…`;
+      input.maxLength = 4000;
+      input.value = S.drafts[mkey] || "";
+      input.dataset.keep = mkey;
+      input.setAttribute("aria-label", "Message");
+      input.addEventListener("input", () => (S.drafts[mkey] = input.value));
+      const send = add(form, "button", "Send", "primary");
+      send.type = "submit";
+      send.disabled = !edits || !c.steer?.ok;
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const message = input.value.trim();
+        if (!message || send.disabled) return;
+        const id = request(mkey, message);
+        ask("steer", { ...base, message, request: id, ...(S.pending[mkey]?.unknown ? { retry: true } : {}) }, mkey, () => delete S.drafts[mkey]);
+      });
+      const mkey2 = `model:${x.thread}`, fkey = `finish:${x.thread}`;
+      const links = add(d, "div", undefined, "team-links");
+      link(links, "Interrupt", () => interrupt(a),
+        !edits || !c.interrupt?.ok, c.interrupt?.reason || "Stops the current run only; the ticket and claim stay");
+      if (x.link) link(links, "Open in T3 ↗", () => window.rhythm.openLink(x.link));
+      // Switch model: each target by its label (name, T3's model label, effort), marked reserve or out until when.
+      const model = add(links, "select");
+      model.setAttribute("aria-label", "Switch model");
+      add(model, "option", "Switch model…").value = "";
+      for (const m of x.routing?.models || sessionsFeed()?.models || [])
+        add(model, "option", `${m.label}${m.reserve ? " · reserve" : ""}${m.limitedUntil && new Date(m.limitedUntil) > new Date() ? ` · out until ${clock(m.limitedUntil)}` : ""}`).value = m.target;
+      model.disabled = !edits || !c.model?.ok;
+      if (c.model?.reason) model.title = c.model.reason;
+      model.addEventListener("change", () => { if (model.value) ask("model", { ...base, target: model.value, request: request(mkey2, model.value) }, mkey2); });
+      if (a.personal) {
+        const finish = "Please finish here: save where this stands as a new OPEN hand-off note in Rhythm's agent-handoffs (first line \"OPEN hand-off from <session title> - <agent>: <subject>\"), mark the hand-off you continued DONE, then end your turn.";
+        link(links, "Finish and leave a hand-off", () => ask("steer", { ...base, message: finish, request: request(fkey, finish) }, fkey), !edits || !c.steer?.ok);
+      }
+      // @source Archive: one tap with Undo for a session that holds nothing; for one that holds work, the card first says what
+      // archiving ends, then asks. Start fresh: the orchestrator and a lead, between turns. A control the engine refuses here
+      // is drawn without its button, with its reason.
+      const ar = c.archive, fr = c.fresh, ends = ar?.ends || [], dispatched = a.sun || a.role === "Lead";
+      const asking = S.asking?.thread === x.thread && S.asking.ends === ends.join(",");
+      if (ar?.ok && !ends.length) link(links, "Archive", () => archive(a, x, []), !edits, "Archives it in T3; Undo brings it back");
+      else if (ar?.ok) link(links, "Archive…", () => { S.asking = { thread: x.thread, ends: ends.join(",") }; draw(); }, !edits || asking, ar.warning || "");
+      if (dispatched && fr?.ok)
+        link(links, "Start fresh", () => fresh(a), !edits,
+          "Sends its own brief as a new session without its earlier context; it reads its state from Rhythm again");
+      if (asking && ar?.ok) {
+        const box = add(d, "div", undefined, "team-ask");
+        add(box, "p", `Archive this ${a.sun ? "orchestrator" : a.role.toLowerCase()}? ${ar.warning}`, "team-note warn");
+        const acts = add(box, "div", undefined, "team-confirm");
+        button(acts, "Archive and end its work", () => { delete S.asking; archive(a, x, ends); }, "primary", !edits);
+        link(acts, "Keep it", () => { delete S.asking; draw(); });
+      }
+      const why = [!c.steer?.ok && c.steer?.reason && `Message: ${c.steer.reason}`, !c.interrupt?.ok && c.interrupt?.reason && `Interrupt: ${c.interrupt.reason}`,
+        !c.model?.ok && c.model?.reason && `Switch model: ${c.model.reason}`, ar && !ar.ok && ar.reason && `Archive: ${ar.reason}`,
+        dispatched && fr && !fr.ok && fr.reason && `Start fresh: ${fr.reason}`].filter(Boolean);
+      for (const line of why) add(d, "p", line, "team-note");
+      add(d, "p", "Messages are queued and marked delivered once T3 shows them. Interrupt stops the current run only; the ticket and claim stay. A new model takes over in the same thread. Archive puts the thread in T3's archive (Undo, or T3, brings it back); Start fresh clears its earlier context and sends it its own brief.", "team-note");
+    }
+
+    /* account role controls */
+    function namedPools(left, m, can) {
+      if (!S.accountDraft || S.accountDraft.connection !== m.connection ||
+          !S.accountDraft.dirty && S.accountDraft.revision !== m.revision)
+        S.accountDraft = {connection:m.connection, revision:m.revision, config:JSON.parse(JSON.stringify(m.routing)), selected:m.routing.defaultPool};
+      const draft = S.accountDraft, cfg = draft.config, accounts = m.offer || [], pools = cfg.pools;
+      const change = fn => { fn(); draft.dirty = true; draw(); };
+      const commit = () => ask("pool",{connection:m.connection,revision:draft.revision,pool:cfg},"pool",() => { S.accountDraft = null; });
+      function select(parent,title,options,value,changed) {
+        const wrap = add(parent,"label",title+" "), s = add(wrap,"select");
+        s.setAttribute("aria-label",title);
+        for (const [id,name] of options) s.append(new Option(name,id));
+        if (value && !options.some(([id]) => id === value)) s.append(new Option(value+" (unavailable)",value));
+        s.value = value || ""; s.disabled = !can; s.onchange = () => changed(s.value);
+        return s;
+      }
+      add(left,"h2","Account pools");
+      if (can) {
+        const form = add(left,"div",undefined,"team-form"), query = add(form,"input");
+        query.placeholder = "Model name"; query.setAttribute("aria-label","Search connected models");
+        button(form,"Find model",() => { if(query.value.trim()) ask("pool",{connection:m.connection,search:query.value.trim()},"model-search"); });
+      }
+      select(left,"Default pool",Object.keys(pools).map(n => [n,n]),cfg.defaultPool,n => change(() => { cfg.defaultPool = n; }));
+      select(left,"Edit pool",Object.keys(pools).map(n => [n,n]),draft.selected,n => { draft.selected = n; draw(); });
+      const members = pools[draft.selected] || [], available = accounts.filter(a => a.models.length && !members.some(x => x.instance === a.instance));
+      function reorder(i,step) { change(() => { members.splice(i+step,0,members.splice(i,1)[0]); }); }
+      members.forEach((member,i) => {
+        const field = add(left,"fieldset"), a = accounts.find(a => a.instance === member.instance);
+        add(field,"legend",(a?.label || member.instance)+(a?.label && a.label !== member.instance ? " · "+member.instance : "")+(a?.usable ? "" : " (unavailable)"));
+        select(field,"Usual model",(a?.models || []).map(x => [x.id,x.label || x.id]),member.model,id => change(() => { member.model=id; delete member.effort; }));
+        const efforts = a?.models.find(x => x.id === member.model)?.efforts || [];
+        select(field,"Usual effort",[["","Auto"],...efforts.map(x => [x,x])],member.effort,id => change(() => { if(id) member.effort=id; else delete member.effort; }));
+        const reserve = add(field,"label","Reserve "), check = add(reserve,"input"); check.type="checkbox"; check.checked=!!member.reserve; check.disabled=!can;
+        check.onchange = () => change(() => { member.reserve=check.checked; });
+        if (can) {
+          button(field,"Earlier",() => reorder(i,-1),"",!i);
+          button(field,"Later",() => reorder(i,1),"",i===members.length-1);
+          button(field,"Remove",() => change(() => members.splice(i,1)));
+        }
+      });
+      if (can) {
+        const addTo = select(left,"Add account",[["","Choose account"],...available.map(a => [a.instance,(a.label || a.instance)+" · "+a.instance])],"",id => {
+          const a=available.find(x=>x.instance===id);
+          if (a) change(() => members.push({instance:id,model:a.models[0].id}));
+        });
+        addTo.disabled=!available.length;
+        const create = add(left,"div",undefined,"team-form"), name = add(create,"input"); name.placeholder="New pool name"; name.setAttribute("aria-label","New pool name");
+        button(create,"Create pool",() => {
+          const n=name.value.trim();
+          if (!n || n in pools) return;
+          change(() => { pools[n]=[]; draft.selected=n; });
+        });
+        button(left,"Save pools",commit,"primary",!draft.dirty);
+        if (draft.dirty) link(left,"Discard changes",() => { S.accountDraft=null; draw(); });
+      }
+      accountRoleControls(left,"Orchestrator","orchestrator",{...cfg,revision:draft.revision},accounts,cfg.orchestrator,can,
+        policy => { cfg.orchestrator=policy; draft.dirty=true; commit(); },m.connection);
+      if (m.bootstrap) add(left,"p", "Startup target · "+m.bootstrap.providerInstanceId+" · "+m.bootstrap.model,"team-note");
+      else add(left,"p",m.bootstrapReason,"team-note");
+    }
+
+    // ---- the Models tab: the pool and its limits ----
+
+    // @source The pool as this page edits it: a copy of the saved one (or the one Rhythm builds), changed only here until Save.
+    // A target's reserve is its own flag; reserveInstances keeps every target of an instance for last.
+    function poolDraft() {
+      const m = models();
+      if (!m || !m.connection) return null;
+      if (!S.pool || (!S.pool.dirty && S.pool.revision !== m.revision) || S.pool.connection !== m.connection)
+        S.pool = { connection: m.connection, revision: m.revision, dirty: false, reserveInstances: [...(m.reserveInstances || [])], orchestrator: m.orchestrator || "",
+          targets: m.targets.map((x) => ({ name: x.name, instance: x.instance, model: x.model, effort: x.effort || null, option: x.option || null,
+            reserve: x.ownReserve ?? (!!x.reserve && !(m.reserveInstances || []).includes(x.instance)), pinOnly: !!x.pinOnly })) };
+      return S.pool;
+    }
+    const reserved = (P, x) => x.reserve || P.reserveInstances.includes(x.instance);
+    // What T3 offers for a target, and the feed's view of it once saved.
+    function offered(x) {
+      const m = models(), inst = (m?.offer || []).find((i) => i.instance === x.instance);
+      return { inst, model: inst?.models.find((o) => o.id === x.model), saved: (m?.targets || []).find((t) => t.name === x.name && t.instance === x.instance && t.model === x.model) };
+    }
+    function edit(change) { S.pool.dirty = true; change(S.pool); draw(); }
+    function move(i, by) {
+      edit((P) => {
+        let j = i + by;
+        while (j >= 0 && j < P.targets.length && P.targets[j].pinOnly) j += by;
+        if (j < 0 || j >= P.targets.length) return;
+        [P.targets[i], P.targets[j]] = [P.targets[j], P.targets[i]];
+      });
+    }
+    function toggleReserve(i) {
+      edit((P) => {
+        const x = P.targets[i];
+        if (reserved(P, x)) {
+          // Taking one target of a reserved instance out of reserve keeps the instance's others reserved, each by its own flag.
+          if (P.reserveInstances.includes(x.instance)) {
+            P.reserveInstances = P.reserveInstances.filter((n) => n !== x.instance);
+            for (const o of P.targets) if (o !== x && o.instance === x.instance) o.reserve = true;
+          }
+          x.reserve = false;
+        } else x.reserve = true;
+      });
+    }
+    const NAME = /^[a-z][a-z0-9-]{0,39}$/;
+    function suggest(P, label) {
+      const base = String(label || "target").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").replace(/-+$/, "").slice(0, 34) || "target";
+      let name = base, n = 2;
+      while (P.targets.some((x) => x.name === name)) name = `${base}-${n++}`;
+      return name;
+    }
+    // A time from the page's clock as the engine takes it: with its offset.
+    function withOffset(local) {
+      const at = new Date(local);
+      if (!local || isNaN(at)) return null;
+      const off = -at.getTimezoneOffset(), sign = off < 0 ? "-" : "+", h = String(Math.floor(Math.abs(off) / 60)).padStart(2, "0"), m = String(Math.abs(off) % 60).padStart(2, "0");
+      return `${local.slice(0, 16)}${sign}${h}:${m}`;
+    }
+    function localIn(hours) {
+      const at = new Date(Date.now() + hours * 3600000);
+      at.setMinutes(0, 0, 0);
+      const p = (n) => String(n).padStart(2, "0");
+      return `${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}T${p(at.getHours())}:00`;
+    }
+
+    function drawModels() {
+      const box = $("#models"), m = models();
+      box.replaceChildren();
+      $("#modelsCount").textContent = String(outNow().length);
+      $("#modelsCount").classList.toggle("hot", outNow().length > 0);
+      if (!team()) { add(box, "p", feeds.team?.reason || "Waiting for data…", "team-note"); return; }
+      if (!m || !m.connection) { add(box, "p", m?.editable?.reason || "Dispatch isn't set up on this install, so there is no model pool.", "team-note"); return; }
+      const P = poolDraft(), ok = !!m.editable?.ok, can = ok && edits;
+      const grid = add(box, "div", undefined, "team-grid");
+      const left = add(grid, "div"), right = add(grid, "div");
+      if (m.routing) namedPools(left,m,can);
+      else {
+      add(left, "h2", "Your model pool, in order");
+      add(left, "p", "Rhythm takes the first target with usage left. A reserve is used only when every other target is out. A pin on a ticket or a project goes first.", "team-note");
+      if (m.auto) add(left, "p", "No pool saved: Rhythm builds one from what T3 lists. Mark your last-resort account as reserve, then save.", "team-note");
+      const list = add(left, "ul", undefined, "team-list team-pool");
+      let order = 0;
+      P.targets.forEach((x, i) => {
+        const { inst, model, saved } = offered(x), r = row(list);
+        add(r, "span", x.pinOnly ? "·" : String(++order), "ord");
+        const q = add(r, "div", undefined, "q");
+        const head = add(q, "div", undefined, "t");
+        add(head, "b", x.name);
+        head.append(` · ${saved?.instanceLabel || inst?.label || x.instance} · ${saved?.modelLabel || model?.label || x.model}`);
+        const chips = add(q, "small");
+        const chip = (words, cls) => { add(chips, "span", words, `chip${cls ? " " + cls : ""}`); chips.append(" "); };
+        if (reserved(P, x)) chip("reserve: used only when the others are out");
+        if (x.pinOnly) chip("pin only: used when something is pinned to it");
+        const limit = saved?.limit && new Date(saved.limit.until) > new Date() ? saved.limit : null;
+        if (saved?.passedOver) {
+          chip("Passed over", "bad");
+          add(q, "small", `${saved.passedOver.why}. Check the effort or remove and re-add this target, then save the pool to try it again.`, "bad");
+        } else if (limit) chip(`out until ${limit.untilText || clock(limit.until)} · ${from[limit.from] || limit.from}`, "lim");
+        else if (inst && (!model || inst.usable === false)) chip("T3 doesn't offer it now", "bad");
+        else if (saved?.offered === false) chip("T3 doesn't offer it now", "bad");
+        else chip("has usage", "good");
+        if (can) {
+          const ctl = add(r, "span", undefined, "ctl");
+          if (!x.pinOnly) {
+            const up = button(ctl, "↑", () => move(i, -1), "sq", !P.targets.slice(0, i).some((o) => !o.pinOnly));
+            up.setAttribute("aria-label", `Move ${x.name} up`);
+            const down = button(ctl, "↓", () => move(i, 1), "sq", !P.targets.slice(i + 1).some((o) => !o.pinOnly));
+            down.setAttribute("aria-label", `Move ${x.name} down`);
+          }
+          const efforts = saved?.efforts || model?.efforts || [];
+          if (efforts.length) {
+            const sel = add(ctl, "select");
+            sel.setAttribute("aria-label", `${x.name}: effort`);
+            for (const e of efforts) add(sel, "option", e).value = e;
+            if (x.effort && !efforts.includes(x.effort)) add(sel, "option", x.effort).value = x.effort;
+            sel.value = x.effort || efforts[0];
+            sel.addEventListener("change", () => edit(() => { x.effort = sel.value; }));
+          }
+          if (!x.pinOnly) link(ctl, reserved(P, x) ? "Not reserve" : "Reserve", () => toggleReserve(i));
+          link(ctl, "Remove", () => edit((Q) => {
+            Q.targets.splice(i, 1);
+            if (Q.orchestrator === x.name) Q.orchestrator = "";
+          }));
+        } else if (x.effort) add(r, "span", x.effort, "team-state ro");
+      });
+      if (!P.targets.length) add(left, "p", "The pool holds no target yet.", "team-note");
+      // The orchestrator's pin: a target, a family, or the pool's order.
+      const orch = add(left, "div", undefined, "team-form");
+      add(orch, "span", "The orchestrator runs on");
+      if (can) {
+        const sel = add(orch, "select");
+        sel.setAttribute("aria-label", "The orchestrator runs on");
+        add(sel, "option", "the pool's order").value = "";
+        for (const x of P.targets) add(sel, "option", x.name).value = x.name;
+        for (const f of [...new Set((m.offer || []).map((i) => i.family).filter(Boolean))]) if (!P.targets.some((x) => x.name === f)) add(sel, "option", `any ${f}`).value = f;
+        sel.value = P.orchestrator || "";
+        sel.addEventListener("change", () => edit((Q) => { Q.orchestrator = sel.value; }));
+      } else add(orch, "b", m.orchestrator || "the pool's order");
+      if (m.orchestratorOn) add(orch, "small", `now on ${m.orchestratorOn}`);
+      if (can) {
+        // Add a target: an instance and a model T3 offers, a name, an effort.
+        const form = add(left, "div", undefined, "team-form");
+        const pick = add(form, "select");
+        pick.setAttribute("aria-label", "Add a target");
+        add(pick, "option", "Add a target…").value = "";
+        for (const i of m.offer || []) for (const o of i.models)
+          add(pick, "option", `${i.label || i.instance} · ${o.label || o.id}`).value = JSON.stringify([i.instance, o.id]);
+        const adding = S.adding;
+        if (adding) pick.value = JSON.stringify([adding.instance, adding.model]);
+        pick.addEventListener("change", () => {
+          if (!pick.value) { S.adding = null; draw(); return; }
+          const [instance, id] = JSON.parse(pick.value), i = m.offer.find((x) => x.instance === instance), o = i.models.find((x) => x.id === id);
+          S.adding = { instance, model: id, name: suggest(P, o.label || o.id), effort: o.efforts[0] || null };
+          draw();
+        });
+        if (adding) {
+          const name = add(form, "input");
+          name.setAttribute("aria-label", "The new target's name");
+          name.value = adding.name;
+          name.maxLength = 40;
+          name.dataset.keep = "adding:name";
+          name.addEventListener("input", () => { adding.name = name.value.trim(); });
+          const o = m.offer.find((x) => x.instance === adding.instance)?.models.find((x) => x.id === adding.model);
+          if (o?.efforts.length) {
+            const eff = add(form, "select");
+            eff.setAttribute("aria-label", "The new target's effort");
+            for (const e of o.efforts) add(eff, "option", e).value = e;
+            eff.value = adding.effort || o.efforts[0];
+            eff.addEventListener("change", () => { adding.effort = eff.value; });
+          }
+          button(form, "Add", () => {
+            if (!NAME.test(adding.name)) { toast("A target's name is a-z, 0-9 and -, starting with a letter, at most 40 characters.", { refused: true, ms: 6000 }); return; }
+            if (P.targets.some((x) => x.name === adding.name)) { toast(`The pool already has a target named ${adding.name}.`, { refused: true, ms: 6000 }); return; }
+            S.adding = null;
+            edit((Q) => Q.targets.push({ name: adding.name, instance: adding.instance, model: adding.model, effort: adding.effort, reserve: false, pinOnly: false }));
+          });
+          link(form, "Cancel", () => { S.adding = null; draw(); });
+        }
+        const save = add(left, "div", undefined, "team-form");
+        button(save, "Save the pool", () => {
+          // Exactly what rhythm dispatch pool set reads, every member of each target the page keeps (its option too).
+          const pool = { targets: P.targets.map((x) => ({ name: x.name, instance: x.instance, model: x.model, ...(x.effort ? { effort: x.effort } : {}),
+            ...(x.option ? { option: x.option } : {}), ...(x.reserve ? { reserve: true } : {}), ...(x.pinOnly ? { pinOnly: true } : {}) })),
+            reserveInstances: P.reserveInstances,
+            orchestrator: P.orchestrator || null };
+          ask("pool", { connection: P.connection, revision: P.revision ?? null, pool }, "pool", () => { S.pool = null; });
+        }, "primary", !P.targets.length);
+        if (P.dirty) link(save, "Discard changes", () => { S.pool = null; S.adding = null; draw(); });
+        if (P.dirty) add(save, "small", "Nothing is sent until you save.");
+      } else if (!ok) {
+        add(left, "div", `${sentence(m.editable?.reason || "This page can't change the pool")} Or on the engine's host: rhythm dispatch pool set < pool.json`, "team-card-note");
+      }
+      }
+      // The limits: each live one, where its time came from, Clear, and Mark out until.
+      add(right, "h2", "Usage limits");
+      const lim = add(right, "ul", undefined, "team-list");
+      for (const l of m.limits || []) {
+        const r = row(lim);
+        add(r, "i", undefined, "dot limit");
+        const name = l.target || `${l.instanceLabel || l.instance}${l.model === "*" ? " · every model" : `:${l.model}`}`;
+        const observed = l.observedText || (l.observedAt && clock(l.observedAt));
+        text(r, name, `out until ${l.untilText || clock(l.until)} · ${from[l.from] || l.from}${observed ? ` · observed ${observed}` : ""}`);
+        button(add(r, "div", undefined, "team-acts"), "Clear", () => ask("limit", { connection: m.connection, ...(l.target ? { target: l.target } : { instance: l.instance, model: l.model }), clear: true },
+          `limit:${name}`), "", !edits);
+      }
+      if (!(m.limits || []).length) add(right, "p", "No target is out of usage now.", "team-note");
+      const mark = add(right, "div", undefined, "team-form");
+      add(mark, "span", "Mark");
+      const which = add(mark, "select");
+      which.setAttribute("aria-label", "Target");
+      const limitKeys = new Map(m.targets.map(t => [t.name,{target:t.name}]));
+      if (m.routing) for (const account of m.offer || [])
+        for (const model of account.models) limitKeys.set(account.instance + " · " + model.id, {instance:account.instance,model:model.id});
+      for (const key of limitKeys.keys()) add(which,"option",key).value = key;
+      which.value = limitKeys.has(S.mark.target) ? S.mark.target : limitKeys.keys().next().value || "";
+      which.addEventListener("change", () => { S.mark.target = which.value; });
+      add(mark, "span", "out until");
+      const until = add(mark, "input");
+      until.type = "datetime-local";
+      until.setAttribute("aria-label", "Until");
+      until.value = S.mark.until || localIn(2);
+      until.addEventListener("change", () => { S.mark.until = until.value; });
+      which.disabled = until.disabled = !edits || !limitKeys.size;
+      button(mark, "Mark", () => {
+        const at = withOffset(until.value);
+        if (!which.value || !at) { toast("Choose a target and a time.", { refused: true }); return; }
+        ask("limit", { connection: m.connection, ...limitKeys.get(which.value), until: at }, `limit:${which.value}`, () => { S.mark = {}; });
+      }, "", !edits || !limitKeys.size);
+      add(right, "p", m.waitsUntil ? `Every model is out of usage: work waits until ${m.waitsUntilText || clock(m.waitsUntil)}. Nothing else alerts you.`
+        : "When every model is out, work waits and this page shows until when. Nothing else alerts you.", m.waitsUntil ? "team-note warn" : "team-note");
+      // @source Recent moves: the newest moves of this T3's threads, in the timeline's words, each after its agent's name on the sky
+      // (a move of the orchestrator says so itself).
+      add(right, "h2", "Recent moves").style.marginTop = "12px";
+      const moves = add(right, "ul", undefined, "team-tl");
+      const named = new Map(agents().filter((a) => !a.outside).map((a) => [a.id, a.ticket]));
+      for (const e of m.moves || []) {
+        const li = add(moves, "li");
+        add(li, "time", clock(e.at)).setAttribute("datetime", e.at);
+        add(li, "i", undefined, `dot ${e.tone}`).style.marginTop = "5px";
+        const s = add(li, "span");
+        const who = !e.text.startsWith("Orchestrator") && named.get(e.thread);
+        s.append(who ? `${short(who, 40)}: ${e.text.charAt(0).toLowerCase()}${e.text.slice(1)}` : e.text);
+        if (e.link) { s.append(" "); link(s, "Open in T3 ↗", () => window.rhythm.openLink(e.link)); }
+      }
+      if (!(m.moves || []).length) { const li = add(moves, "li"); add(li, "span"); add(li, "span"); add(li, "span", "No thread has moved to another model yet.", "team-note"); }
+    }
+
+    // A few of the newest at a time, with "Show more".
+    function drawTimeline(as) {
+      const t = team();
+      const box = $("#filters");
+      box.replaceChildren();
+      for (const [k, l] of [["all", "All"], ["dispatch", "Dispatch"], ["activity", "Activity"], ["handoff", "Hand-offs"]]) {
+        const b = button(box, l, () => { S.filter = k; S.shown = TIMELINE; draw(); });
+        b.setAttribute("aria-pressed", String(S.filter === k));
+      }
+      const v = S.view;
+      const a = as.find((x) => x.id === v.a);
+      // The orchestrator's: its own thread's, and dispatch's that name no project, ticket or thread.
+      const sun = sunSession(as);
+      const mine = (e) => v.p === SUN ? (sun && e.thread === sun.id) || (e.kind === "dispatch" && !e.project && !e.thread && !e.work)
+        : (v.p === OUTSIDE ? e.kind === "activity" : e.project === v.p) && (v.level === 1 || e.thread === v.a || (a?.work && e.work === a.work.id)
+          || (a?.lane && a.lane.tickets.some((x) => x.work === e.work)));
+      const items = (t?.timeline || []).filter((e) => (S.filter === "all" || e.kind === S.filter) && (v.level === 0 || mine(e)));
+      $("#tlTitle").textContent = v.level === 0 ? "Timeline" : v.p === SUN ? "Timeline · the orchestrator"
+        : v.level === 1 ? `Timeline · ${(projects(as).find((p) => p.key === v.p) || {}).name || v.p}`
+        : a?.lane ? "Timeline · this branch" : "Timeline · this agent";
+      const list = $("#tl");
+      list.replaceChildren();
+      if (!items.length) { const li = add(list, "li"); add(li, "span"); add(li, "span"); add(li, "span", "Nothing here yet.", "team-note"); }
+      const shown = Math.max(TIMELINE, S.shown || TIMELINE);
+      for (const e of items.slice(0, shown)) {
+        const li = add(list, "li");
+        add(li, "time", clock(e.at)).setAttribute("datetime", e.at);
+        add(li, "i", undefined, `dot ${e.tone}`).style.marginTop = "5px";
+        const s = add(li, "span");
+        add(s, "span", `${e.who} · `, "who");
+        s.append(e.text);
+        if (e.link) { s.append(" "); link(s, "Open in T3 ↗", () => window.rhythm.openLink(e.link)); }
+      }
+      const more = $("#tlMore");
+      more.replaceChildren();
+      if (items.length > shown) link(more, `Show more (${items.length - shown})`, () => { S.shown = shown + 10; draw(); });
+      if (shown > TIMELINE && items.length > TIMELINE) link(more, "Show fewer", () => { S.shown = TIMELINE; draw(); });
+    }
+
+    // ---- the card, the View row and a view's settings ----
+
+    // @source The card a corner of Home or the launcher shows: the counts first, over the view's own small picture (picture(card,
+    // as, ps) draws it as the card's first child). It has no controls and never scrolls; tapping it opens the page.
+    function drawCard(as, ps, picture) {
+      const t = team(), n = counts(as);
+      // The page's own styles and the kit's paint stay; everything else gives way to the card.
+      for (const node of [...document.body.children]) if (!["STYLE", "SCRIPT", "META"].includes(node.tagName) && node.id !== "kitPaint") node.remove();
+      const card = add(document.body, "div", undefined, "team-card");
+      card.setAttribute("aria-label", `Agent Team: ${n.running} running, ${n.needs} need you, ${n.pick} to pick up${outNow().length ? `, ${outNow().length} out of usage` : ""}`);
+      picture(card, as, ps);
+      const mark = add(card, "p", undefined, "mark");
+      const part = (v, w, cls) => { const s = add(mark, "span", undefined, cls); add(s, "b", String(v)); s.append(` ${w}`); };
+      part(n.running, "running");
+      add(mark, "span", " · ", "sep");
+      part(n.needs, "need you", n.needs ? "need" : "");
+      add(mark, "span", " · ", "sep");
+      part(n.pick, "to pick up");
+      const out = outNow().length;
+      if (out) { add(mark, "span", " · ", "sep"); part(out, "out of usage"); }
+      if (t?.dispatch?.mode === "paused") add(card, "p", "Dispatch paused", "paused");
+    }
+
+    // @source The View row: the views of Agent Team installed on this engine (the team feed's views, in their fixed order), this
+    // one marked; a tap opens that view's dashboard in place, as Approve opens the Projects board (the app's openStar with
+    // a dashboard's own star). A view this page is but the feed doesn't list (a page saved by hand) is shown as this one.
+    // With no other view installed there is nothing to switch to, and the row is not drawn.
+    function drawViews() {
+      const box = $("#views"), listed = (team()?.views || []).filter((v) => v && v.graphId && v.view);
+      // This page is the listed dashboard with its id when the app names it, else the one listed for its view.
+      const mine = self?.id ? listed.find((v) => v.id === self.id) : listed.find((v) => v.view === VIEW.key);
+      const rows = mine ? listed : [{ view: VIEW.key, label: VIEW.name, id: self?.id || null }, ...listed];
+      box.replaceChildren();
+      box.hidden = rows.length < 2;
+      if (box.hidden) return;
+      add(box, "span", "View:");
+      for (const v of rows) {
+        const name = v.label || VIEW.name;
+        if (v === mine || (!mine && v.view === VIEW.key && !v.graphId)) { const cur = add(box, "span", name, "cur"); cur.setAttribute("aria-current", "page"); continue; }
+        const b = button(box, name, () => window.rhythm.openStar(v.graphId));
+        b.title = `Opens ${v.title || name}`;
+      }
+    }
+
+    // @source A view's own settings: a view adds a switch (setting()); the core draws them under the picture's timeline, one a row,
+    // and settingOf() reads one. A page has no storage of its own, and Agent Team declares all 12 writes a page may, so a
+    // switch keeps its value on this screen until the page reloads, unless the view keeps it elsewhere: kept {on(), set(on),
+    // shown(), where} reads and sets it there (the app, through a bridge message of its own), draws it only while shown()
+    // and says where it is kept (docs/dev/agent-team.md, A view's settings). help may be a function, for words that change.
+    const SETTINGS = [];
+    S.settings ||= {};
+    function setting(key, label, value, help, kept) { if (!SETTINGS.some((x) => x.key === key)) SETTINGS.push({ key, label, value: !!value, help, kept }); }
+    const settingOf = (key) => { const x = SETTINGS.find((s) => s.key === key); return x?.kept ? !!x.kept.on() : key in S.settings ? S.settings[key] : !!x?.value; };
+    function drawSettings() {
+      const box = $("#viewSettings"), shown = SETTINGS.filter((x) => !x.kept?.shown || x.kept.shown());
+      box.replaceChildren();
+      box.hidden = !shown.length;
+      if (!shown.length) return;
+      add(box, "h2", `${VIEW.name} settings`);
+      const list = add(box, "ul", undefined, "team-list");
+      for (const x of shown) {
+        const on = settingOf(x.key), r = row(list);
+        text(r, x.label, typeof x.help === "function" ? x.help() : x.help);
+        const b = button(add(r, "div", undefined, "team-acts"), on ? "On" : "Off", () => { if (x.kept) x.kept.set(!on); else S.settings[x.key] = !on; draw(); }, "team-switch");
+        b.setAttribute("role", "switch"); b.setAttribute("aria-checked", String(on)); b.setAttribute("aria-label", x.label);
+      }
+      for (const w of new Set(shown.map((x) => x.kept ? x.kept.where : "Kept on this screen until the page is opened again."))) add(box, "p", w, "team-note");
+    }
+
+    // ---- what a view calls: the core's own actions ----
+
+    // @source A view never sends a write of its own: it calls these, which ask through the page's declared writes with the core's
+    // request ids, five-second Undo and toasts, exactly as the levels under the picture do. Stop (interrupt) and Start fresh,
+    // which nothing takes back once sent, wait five seconds with Undo first; an archive's Undo brings the session back.
+    const actions = {
+      // A level under the picture (0 Everything, 1 a project, 2 an agent), on this view's picture tab.
+      show: (level, p, a) => go(level, p, a),
+      // Needs you, for one project or all.
+      needs: (project) => { S.needProject = project || null; S.tab = "needs"; draw(); $("#tabNeeds")?.focus(); },
+      // @source Approve: the Projects board, where Good to go is given (Agent Team records no approval itself), opened at the ticket
+      // when one is named (its star, the board's focus: docs/dev/screens.md 10.9); an app before focus opens it at its top.
+      // Open the ticket, for a view's own cards (the Tower's robots, the Planets' houses): as the links here do.
+      ticket: (graphId) => openTicket(graphId),
+      approve: (ticket) => { const b = team()?.board; if (!b) return false; if (typeof ticket === "string" && ticket) window.rhythm.openStar(b.graphId, ticket); else window.rhythm.openStar(b.graphId); return true; },
+      interrupt: (a) => held(`interrupt:${a.s.thread}`, `Stopping ${a.sun ? "Sol" : nameOf(a)}'s turn`, "Not stopped", () => interrupt(a)),
+      fresh: (a) => held(`fresh:${a.s.thread}`, `A fresh start for ${a.sun ? "Sol" : nameOf(a)}`, "No fresh start", () => fresh(a)),
+      archive: (a) => archive(a, a.s, []),
+      answer: (q) => answerQuestion(q),
+      // One option of a question of one part (not several choices), answered after the same five seconds with Undo.
+      pick: (q, option) => {
+        const item = q?.items?.length === 1 ? q.items[0] : null;
+        if (!item || item.multiSelect || !q.answerable || !edits || !item.options[option]) return false;
+        S.choice[qkey(q)] = { 0: option };
+        if (S.words[qkey(q)]) delete S.words[qkey(q)][0];
+        answerQuestion(q);
+        return true;
+      },
+      check: (d, letter) => answer(d, letter),
+      // Whether an action waits in its five seconds, by its key (interrupt:<thread>, fresh:<thread>, a question's).
+      waiting: (key) => !!S.grace[key],
+      question: (q) => qkey(q),
+    };
+    // An action nothing takes back once sent: its toast with Undo for five seconds, then sent.
+    function held(key, words, undone, send) {
+      if (!edits || S.grace[key]) return false;
+      S.grace[key] = { timer: setTimeout(() => { delete S.grace[key]; send(); }, GRACE) };
+      draw();
+      toast(words, { ms: GRACE, undo: () => {
+        clearTimeout(S.grace[key]?.timer);
+        delete S.grace[key];
+        draw();
+        toast(undone, { ms: 2000 });
+      } });
+      return true;
+    }
+    // Interrupt: the current run only; the ticket and claim stay.
+    function interrupt(a) {
+      const x = a.s, c = x.controls || {}, key = `interrupt:${x.thread}`;
+      return ask("interrupt", { connection: x.connection, thread: x.thread, ...(c.interrupt?.run ? { run: c.interrupt.run } : {}), request: request(key, c.interrupt?.run || "") }, key);
+    }
+    // Start fresh: the orchestrator or a lead, between turns.
+    function fresh(a) {
+      const x = a.s, key = `fresh:${x.thread}`;
+      return ask("fresh", { connection: x.connection, thread: x.thread, request: request(key, "fresh"), ...(S.pending[key]?.unknown ? { retry: true } : {}) }, key);
+    }
+
+    // ---- the robot kit: every view that draws a robot draws it with this ----
+
+    // @source A robot is the same robot wherever it is drawn: its name (the same on every view, names()), its antenna (from its
+    // thread's id) and its body by provider, at any size and in any pose; the orchestrator is Sol, the jetpack robot (sol()).
+    // Each drawing is SVG markup a view puts in its own picture; the paint it uses is in the page (the kit's defs). Nothing
+    // here is tied to a view's layout.
+    const kit = (() => {
+      const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+      const NAMES = ["Atlas", "Rivet", "Pixel", "Juno", "Bolt", "Cog", "Gizmo", "Vega", "Sprocket", "Nova", "Echo", "Orbit", "Quill", "Bramble", "Pip", "Dot",
+        "Flint", "Ember", "Nimbus", "Zephyr", "Comet", "Moss", "Fern", "Juniper", "Pebble", "Ziggy", "Widget", "Tinker", "Copper", "Nickel", "Cobalt", "Iris",
+        "Lumen", "Kip", "Ruby", "Opal", "Onyx", "Sable", "Basil", "Clover", "Hazel", "Maple", "Willow", "Cricket", "Marble", "Tango", "Banjo", "Domino",
+        "Rocket", "Sparky", "Noodle", "Biscuit", "Pepper", "Mochi", "Waffle", "Taro", "Kiwi", "Mango", "Plum", "Olive", "Sage", "Rune", "Lyra", "Talon",
+        "Gadget", "Bleep", "Chirp", "Boop", "Wren", "Fizz"];
+      const ANTS = ["dot", "twin", "zig", "ring", "dish"];
+      function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+      // The colours of state as the night sky has them: a robot is drawn in them whatever the page's palette.
+      const C = { run: "#75d8b9", wait: "#e0b56a", stuck: "#e08a97", idle: "#8fa9b7", limit: "#9ccfe0", worker: "#8fc7bd" };
+      const P = [[0, -8], [2, -2.75], [7.61, -2.47], [3.23, 1.05], [4.7, 6.47], [0, 3.4], [-4.7, 6.47], [-3.23, 1.05], [-7.61, -2.47], [-2, -2.75]];
+      const STAR = P.map((p) => p.join(",")).join(" ");
+      // A sheet with a star on it: a ticket's plan on a bench, the board Sol holds.
+      const SHEET = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#9ccfe0"/><polygon points="${STAR}" transform="translate(${x + w / 2},${y + h / 2 + .4}) scale(${h / 26})" fill="none" stroke="#0c1c2b" stroke-width="2.4" stroke-linejoin="round"/>`;
+      const K = .6;
+      // @source Each session's name: the orchestrator (sun, the session sunSession() gives) is Sol; every other takes its own from
+      // its thread's id, or the next free one when an older session has it, never a project's name. Oldest first, from the
+      // feeds alone, so every view gives a session the same name.
+      function names(as, ps, sun) {
+        const used = new Set(["Sol"]), out = new Map(), taken = new Set(ps.map((p) => String(p.name).toLowerCase()));
+        for (const nm of NAMES) if (taken.has(nm.toLowerCase())) used.add(nm);
+        const stamp = (a) => Date.parse(a.s?.createdAt || a.o?.claimedAt || a.lane?.openedAt || "") || 0;
+        for (const a of as.filter((x) => x !== sun).sort((x, y) => stamp(x) - stamp(y) || (x.id < y.id ? -1 : 1))) {
+          let i = hash(a.id) % NAMES.length, k = 0;
+          while (used.has(NAMES[i]) && k < NAMES.length) { i = (i + 1) % NAMES.length; k++; }
+          let name = NAMES[i];
+          for (let m = 2; used.has(name); m++) name = `${NAMES[i]} ${m}`;
+          used.add(name); out.set(a.id, name);
+        }
+        if (sun) out.set(sun.id, "Sol");
+        return out;
+      }
+      // Its antenna, from its thread's id.
+      const antenna = (id) => ANTS[(hash(id) >>> 7) % ANTS.length];
+      // @source One robot, as SVG markup in its own units: its place (o.x, o.y) is the point between its wheels, and it is o.k of its
+      // drawing (76 units) tall, .6 by default. o.state its colour of state (run, wait, stuck, idle, limit, worker); o.provider
+      // its body (claudeAgent warm and round, codex boxy, any other steel); o.ant its antenna (antenna()); o.pose the pose
+      // drawn (down, hammer, clip, wave or carry: a view changes data-pose to change it); o.lead a lead's cap; o.team its scarf's
+      // colour; o.outline a dashed robot outside T3 (o.cls "tw-outline", "tw-bad" in red); o.fallen on its back; o.battery
+      // charging; o.left facing left; o.key, o.role and o.label a robot a person taps (a button, in the tab order).
+      function robot(o) {
+        const s = C[o.state] ? o.state : "idle", c = C[s], k = o.k || K;
+        const box = o.provider === "codex", steel = o.provider !== "claudeAgent", g = steel ? "B" : "A";
+        const arm = steel ? "#9db1bf" : "#cdbba5", joint = steel ? "#6f8794" : "#8f7f6f";
+        const glow = (s === "run" || s === "wait") && !o.outline ? ` style="filter:drop-shadow(0 0 3px ${c})"` : "";
+        const bl = s === "stuck" || s === "wait" ? ' class="tw-blink"' : "";
+        const open = box ? `<rect x="22.4" y="23.3" width="5.2" height="3.4" rx=".9" fill="${c}"/><rect x="32.4" y="23.3" width="5.2" height="3.4" rx=".9" fill="${c}"/>`
+          : `<circle cx="25" cy="25" r="2.6" fill="${c}"/><circle cx="35" cy="25" r="2.6" fill="${c}"/><circle cx="25.9" cy="24" r=".85" fill="#fff"/><circle cx="35.9" cy="24" r=".85" fill="#fff"/>`;
+        const eyes = s === "stuck" ? `<path d="M23,23l4,4m0-4l-4,4M33,23l4,4m0-4l-4,4" stroke="${c}" stroke-width="1.7" stroke-linecap="round"/>`
+          : `<g class="tw-e-n"><g class="tw-eye">${open}</g></g><path class="tw-e-h" d="M22.2,26.8q2.8,-4.8 5.6,0M32.2,26.8q2.8,-4.8 5.6,0" fill="none" stroke="${c}" stroke-width="1.9" stroke-linecap="round"/>`;
+        const antenna = o.ant === "twin" ? `<path d="M25.5,14V9M34.5,14V9" stroke="${joint}" stroke-width="1.6"/><circle${bl} cx="25.5" cy="8" r="2" fill="${c}"/><circle${bl} cx="34.5" cy="8" r="2" fill="${c}"/>`
+          : o.ant === "zig" ? `<path d="M30,14l-3-3l6-3l-3-3" fill="none" stroke="${joint}" stroke-width="1.6" stroke-linejoin="round"/><circle${bl} cx="30" cy="3.4" r="2.4" fill="${c}"/>`
+          : o.ant === "ring" ? `<path d="M30,14V9.6" stroke="${joint}" stroke-width="1.6"/><circle${bl} cx="30" cy="6" r="3.2" fill="none" stroke="${c}" stroke-width="2"/>`
+          : o.ant === "dish" ? `<path d="M30,14V9" stroke="${joint}" stroke-width="1.6"/><path${bl} d="M24,5.5a6,6 0 0 0 12,0z" fill="${c}"/>`
+          : `<path d="M30,14V7.5" stroke="${joint}" stroke-width="1.6"/><circle${bl} cx="30" cy="5.6" r="2.7" fill="${c}"/>`;
+        const ARM = `<rect x="-1" y="-2.4" width="16" height="4.8" rx="2.4" fill="${arm}"/>`;
+        // Each robot's hammer and arm a little out of step with its neighbours', whenever its animation starts again.
+        const lag = o.key ? ` style="animation-delay:-${((hash(o.key) % 97) / 100).toFixed(2)}s"` : "";
+        const poses = `<g class="tw-p tw-p-down"><rect x="40.4" y="40" width="5.2" height="14.5" rx="2.6" fill="${arm}"/><circle cx="43" cy="55.6" r="3" fill="${joint}"/></g>`
+          + `<g class="tw-p tw-p-hammer" transform="translate(43,42)"><circle r="3.3" fill="${joint}"/><g class="tw-swing"${lag}>${ARM}<rect x="13.6" y="-8" width="2.4" height="10" fill="#7d95a1"/><rect x="9.4" y="-14.4" width="10.8" height="7.2" rx="1.8" fill="#eef4f3"/><rect x="9.4" y="-9.6" width="10.8" height="2.4" rx="1.2" fill="#b9c8d2"/></g></g>`
+          + `<g class="tw-p tw-p-clip"><rect x="42" y="40" width="7" height="4.8" rx="2.4" fill="${arm}"/><rect x="46" y="37.5" width="11" height="14" rx="1.6" fill="#eef4f3"/><path d="M48,41.5h7M48,44.5h7M48,47.5h4.5" stroke="#6f8794" stroke-width="1"/></g>`
+          + `<g class="tw-p tw-p-wave" transform="translate(43,42)"><circle r="3.3" fill="${joint}"/><g class="tw-wavearm"${lag}>${ARM}<circle cx="15" cy="0" r="3" fill="${joint}"/></g></g>`
+          + `<g class="tw-p tw-p-carry"><rect x="8.6" y="9" width="5.2" height="33" rx="2.6" fill="${arm}" transform="rotate(11 11.2 42)"/><rect x="46.2" y="9" width="5.2" height="33" rx="2.6" fill="${arm}" transform="rotate(-11 48.8 42)"/>`
+          + `<polygon points="${STAR}" transform="translate(30,0) scale(1.2)" fill="#fff3c4" stroke="#ffd98a" stroke-width="1.4"/></g>`;
+        const parts = `<rect x="19.5" y="62.5" width="21" height="9.5" rx="4.7" fill="#3f5462"/>`
+          + `<circle class="tw-wheel" cx="24.6" cy="68.4" r="3" fill="#22323f" stroke="#9fb4ba" stroke-width="1.3"/><circle class="tw-wheel" cx="35.4" cy="68.4" r="3" fill="#22323f" stroke="#9fb4ba" stroke-width="1.3"/>`
+          + `<g class="tw-larm"><rect x="10.8" y="40" width="5.2" height="14.5" rx="2.6" fill="${arm}"/><circle cx="13.4" cy="55.6" r="3" fill="${joint}"/></g>`
+          + `<rect x="16.5" y="37.5" width="27" height="26.5" rx="${box ? 3.5 : 8.5}" fill="url(#twBody${g})"/>`
+          + `<rect x="22.5" y="44.5" width="15" height="11" rx="${box ? 1.5 : 3.5}" fill="#0c1c2b"/><circle cx="30" cy="50" r="3.2" fill="${c}"${glow}/>`
+          + `<rect x="24" y="33" width="12" height="6.4" rx="3" fill="${o.team || joint}"/>${o.team ? `<path d="M33.5,37.5l6.5,7l-5.5,.4z" fill="${o.team}"/>` : ""}`
+          + `${antenna}<circle cx="13.6" cy="25" r="2.7" fill="${joint}"/><circle cx="46.4" cy="25" r="2.7" fill="${joint}"/>`
+          + `<rect x="14" y="14" width="32" height="22" rx="${box ? 4 : 9.5}" fill="url(#twHead${g})"/>`
+          + (o.lead ? `<rect x="14" y="11.8" width="32" height="6.6" rx="${box ? 2 : 3.3}" fill="#f3b768"/><rect x="14" y="16.6" width="32" height="1.8" fill="#c98a3c"/>` : "")
+          + `<rect x="18" y="19.4" width="24" height="12" rx="${box ? 2.5 : 6}" fill="#0a1824"/><path d="M21,21.4h5l-3,8h-4z" fill="#fff" opacity=".09"/><g${glow}>${eyes}</g>${poses}`;
+        const inner = `<g transform="scale(${k}) translate(-30,-72)">${parts}</g>`;
+        // The "?" and the battery at three quarters of their old size, so they stay inside a 72-unit row.
+        const sign = s === "wait" && !o.outline ? `<g transform="translate(0,${(-74 * k).toFixed(1)}) scale(.75)"><circle r="9" fill="${c}"/><text y="4.6" text-anchor="middle" font-size="13" font-weight="800" fill="#1b1408">?</text><circle class="tw-ping" r="9" fill="none" stroke="${c}" stroke-width="2.4"/></g>` : "";
+        const batt = o.battery ? `<g transform="translate(${(15 * k).toFixed(1)},${(-70 * k).toFixed(1)}) scale(.75)"><rect x="-4" y="-12" width="8" height="13" rx="1.6" fill="#0c1c2b" stroke="#9ccfe0" stroke-width="1.1"/><rect x="-1.6" y="-13.6" width="3.2" height="1.8" rx=".6" fill="#9ccfe0"/><rect class="tw-charge" x="-2.4" y="-10.4" width="4.8" height="9.8" rx=".8" fill="#9ccfe0"/></g>` : "";
+        const body = o.fallen ? `<g transform="translate(${(6 * k / .9).toFixed(1)},${(-13 * k / .9).toFixed(1)}) rotate(-90)"><g class="tw-rock">${inner}</g></g>` : inner;
+        // @source Its tap target, at least 44 CSS pixels down to a screen 320 pixels wide (a narrow row's 350 units are about 288
+        // pixels there): 56 units wide and 58 or more tall (a fallen one 58 by 54), the benches being 92 apart.
+        const tall = Math.max(54, Math.round(76 * k + 10));
+        const hit = o.fallen ? '<rect x="-46" y="-50" width="58" height="54" fill="transparent"/>' : `<rect x="-28" y="${-tall}" width="56" height="${tall + 4}" fill="transparent"/>`;
+        const tap = o.key ? ` data-key="${esc(o.key)}" data-role="${esc(o.role || "")}" tabindex="0" role="button" aria-label="${esc(o.label || "")}"` : "";
+        // The ring of the level chosen below the tower, shown by aria-current (mark()), so choosing a level redraws nothing.
+        const ring = o.key ? `<ellipse class="tw-ring" cx="${o.fallen ? -15 : 0}" cy="1.2" rx="${o.fallen ? 24 : (21 * k).toFixed(1)}" ry="3.4"/>` : "";
+        return `<g class="tw-bot${o.cls ? " " + o.cls : ""}"${tap}${o.ds ? ` data-state="${o.ds}"` : ""} data-pose="${o.pose || "down"}" data-x="${o.x}" data-y="${o.y}" style="transform:translate(${o.x}px,${o.y}px)">`
+          + `${ring}<ellipse cx="0" cy=".5" rx="${(15 * k).toFixed(1)}" ry="1.8" fill="rgba(0,0,0,.45)"/>${hit}<g class="tw-flip"${o.left ? ' style="transform:scaleX(-1)"' : ""}><g class="tw-bob">${body}</g></g>${sign}${batt}`
+          + `<g class="tw-bub" transform="translate(${o.fallen ? -30 : 16},${o.fallen ? -16 : (-60 * k).toFixed(1)}) scale(.8)"><rect x="-11" y="-17" width="22" height="17" rx="6" fill="#f4fbff"/><path d="M-6,-3l-4,6l8,-4z" fill="#f4fbff"/>`
+          + `<text y="-4.2" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1f9f7e"></text></g></g>`;
+      }
+      // @source Sol, the orchestrator: the jetpack robot with a sun for a head, hovering over its flame and holding its board, in its
+      // state's colour, at o.k of its drawing (.56 by default). Its place is under its flame; markup in its own units.
+      function sol(o = {}) {
+        const col = C[o.state] || C.idle, k = o.k || .56;
+        return `<g transform="scale(${k}) translate(-46,-98)">`
+          + '<circle class="tw-breathe" cx="46" cy="30" r="31" fill="url(#twCorona)"/><path class="tw-flame" d="M39,77Q46,97 53,77Z" fill="url(#twFlame)"/><rect x="36" y="72.5" width="20" height="5" rx="2.5" fill="#3f5462"/>'
+          + '<rect x="25.5" y="52" width="5.4" height="15" rx="2.7" fill="#cdbba5"/><circle cx="28.2" cy="68" r="3.1" fill="#8f7f6f"/><rect x="31" y="48" width="30" height="26" rx="9" fill="url(#twBodyA)"/>'
+          + `<rect x="38" y="55" width="16" height="11" rx="3.5" fill="#0c1c2b"/><circle cx="46" cy="60.5" r="3.4" fill="${col}" style="filter:drop-shadow(0 0 3px ${col})"/>`
+          + '<path class="tw-halo" d="M19,30A27,8.5 0 0 1 73,30" transform="rotate(-16 46 30)" fill="none" stroke="#ffe3a3" stroke-width="1.7" stroke-dasharray="5 6" opacity=".7"/>'
+          + '<circle cx="46" cy="30" r="16.5" fill="url(#twSun)"/><rect x="34" y="24" width="24" height="12" rx="6" fill="#0a1824"/>'
+          + `<g style="filter:drop-shadow(0 0 3px ${col})"><g class="tw-e-n"><g class="tw-eye"><circle cx="40" cy="30" r="2.6" fill="${col}"/><circle cx="52" cy="30" r="2.6" fill="${col}"/></g></g>`
+          + `<path class="tw-e-h" d="M37.2,31.8q2.8,-4.8 5.6,0M49.2,31.8q2.8,-4.8 5.6,0" fill="none" stroke="${col}" stroke-width="1.9" stroke-linecap="round"/></g>`
+          + '<path class="tw-halo" d="M19,30A27,8.5 0 0 0 73,30" transform="rotate(-16 46 30)" fill="none" stroke="#fff3c4" stroke-width="1.9" stroke-dasharray="5 6"/><rect x="59" y="55" width="15" height="5" rx="2.5" fill="#cdbba5"/>'
+          + `<g style="filter:drop-shadow(0 0 5px rgba(156,207,224,.7))">${SHEET(72, 45, 22, 18)}</g></g>`;
+      }
+      return { hash, C, P, STAR, SHEET, K, names, antenna, robot, sol, esc };
+    })();
+    // The names of this delivery's sessions (kit.names), made once per draw; nameOf(a) is a session's name on every view.
+    let named = new Map();
+    const nameOf = (a) => named.get(a.id) || (a.sun ? "Sol" : "Bot");
+    // @source The view's own script (agents.html, the Sky; tower.html, the Tower; planets.html, the Planets): it defines VIEW, its
+    // picture, here.
+    //   VIEW.key and VIEW.name: the view's id ("sky", "tower", "planets") and its name, its picture tab's and the View row's.
+    //   VIEW.draw(as, ps, fresh): its picture, on every draw of the page (fresh: a delivery from the app, the only draw on
+    //     which a view may play what changed); it draws only while pictureShown(), and rests otherwise.
+    //   VIEW.rest(): no work at all while unseen (another tab, the card, a hidden document).
+    //   VIEW.card(card, as, ps): its small picture on the card for Home and the launcher.
+    //   VIEW.legend: its "?" button and the key it opens, by id; VIEW.resize(as, ps) and VIEW.read() (a delivery with the
+    //     words drawn: only the time moves) when it has them.
+    // A view may add a setting (setting()), draws robots with kit, and acts only through actions; a later bridge message it
+    // asks for is its own: asked for in draw while shown, and nothing done with it while it rests (the Tower's tilt).
+    //   VIEW.at() and VIEW.back(open), when a card of its own can be open: what is open (a string), or null, and that one opened
+    //     again on its next draw, at once and only while it is still there. It calls placed() once a person opens or shuts one.
+    /* view script */
+
+    // Whether the view's picture is the tab shown, on a page shown.
+    function pictureShown() { return (S.tab || VIEW.key) === VIEW.key && !document.hidden && document.documentElement.dataset.mode !== "card"; }
+    function drawTabs() {
+      const tab = S.tab || VIEW.key;
+      // The view's picture, then Needs you, Pick up and Models; the levels and the timeline are under the picture.
+      const TABS = [["#tabPic", "#panePic", VIEW.key], ["#tabNeeds", "#paneNeeds", "needs"], ["#tabPick", "#panePick", "pick"], ["#tabModels", "#paneModels", "models"]];
+      TABS.forEach(([id, panel, key], i) => {
+        const b = $(id);
+        b.setAttribute("aria-selected", String(tab === key));
+        b.tabIndex = tab === key ? 0 : -1;
+        b.onclick = () => { S.tab = key; if (key !== "needs") S.needProject = null; draw(); };
+        // A tab list from the keyboard: the arrows, Home and End show the tab beside, the first or the last, and focus it.
+        b.onkeydown = (e) => {
+          const j = e.key === "ArrowRight" ? (i + 1) % TABS.length : e.key === "ArrowLeft" ? (i + TABS.length - 1) % TABS.length : e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1 : -1;
+          if (j < 0) return;
+          e.preventDefault();
+          const to = $(TABS[j][0]);
+          to.click();
+          to.focus();
+        };
+        $(panel).hidden = tab !== key;
+      });
+      // The view's "?": its key of what the picture means, open or shut.
+      const [b, key] = VIEW.legend || [];
+      const button = b && $(b);
+      if (button) {
+        button.onclick = () => { S.key = !S.key; drawTabs(); placed(); };
+        button.setAttribute("aria-expanded", String(!!S.key));
+        $(key).hidden = !S.key;
+      }
+    }
+    // @source Back where it was left, when a phone had to end the page and the launcher opens it again (rhythm.place; docs/dev/screens.md
+    // 10.9, Place; an app before it has none). Where the person is: the tab, the project Needs you shows, the level under the
+    // picture, the timeline's kind and length, the open key and the view's open card; null as the page opens. Nothing typed or
+    // half answered. Unseen it says nothing: a view at rest has shut its card, and the place is where the person left.
+    let whereabouts = "null", owed = null;
+    function whereAt() {
+      const v = S.view, tab = S.tab || VIEW.key, open = VIEW.at?.() || null;
+      const at = { ...(tab !== VIEW.key ? { tab } : {}), ...(tab === "needs" && S.needProject ? { needs: S.needProject } : {}), ...(v.level ? { p: v.p } : {}), ...(v.level === 2 ? { a: v.a } : {}),
+        ...(S.filter !== "all" ? { filter: S.filter } : {}), ...(S.shown > TIMELINE ? { shown: S.shown } : {}), ...(S.key ? { key: true } : {}), ...(open ? { open } : {}) };
+      return Object.keys(at).length ? at : null;
+    }
+    function placed() {
+      if (document.hidden) return;
+      const at = whereAt(), said = JSON.stringify(at);
+      if (said === whereabouts) return;
+      whereabouts = said; owed = null;
+      window.rhythm.place?.(at);
+    }
+    // @source A return: the tab and the rest at once, the level and the view's card once the team and T3's sessions are read (owed until
+    // then, unless the person goes somewhere first). An agent that is gone leaves its project, a project that is gone Everything.
+    function putBack(at, now) {
+      const known = (x) => typeof x === "string" && x, read = !!team() && !!sessionsFeed();
+      if (now) {
+        if (["needs", "pick", "models"].includes(at.tab)) S.tab = at.tab;
+        if (["dispatch", "activity", "handoff"].includes(at.filter)) S.filter = at.filter;
+        if (Number.isInteger(at.shown) && at.shown > TIMELINE) S.shown = Math.min(at.shown, 1000);
+        S.key = at.key === true;
+      }
+      owed = read ? null : at;
+      if (read) {
+        const as = agents(), ps = projects(as), p = known(at.p) && ps.find((x) => x.key === at.p), a = p && known(at.a) && as.find((x) => x.id === at.a && x.p === p.key);
+        S.view = { level: a ? 2 : p ? 1 : 0, p: p ? p.key : null, a: a ? a.id : null };
+        if (S.tab === "needs" && ps.some((x) => x.key === at.needs)) S.needProject = at.needs;
+        if (known(at.open)) VIEW.back?.(at.open);
+      }
+      // Said already when it is all there again; what is gone is said anew once drawn.
+      whereabouts = JSON.stringify(read ? at : whereAt());
+    }
+    // fresh: a delivery from the app, the only draw on which a view may play what changed.
+    function draw(fresh) {
+      const as = agents(), ps = projects(as);
+      named = kit.names(as, ps, sunSession(as));
+      if (document.documentElement.dataset.mode === "card") { VIEW.rest(); drawCard(as, ps, VIEW.card); return; }
+      drawn = true;
+      // A box being typed in keeps its focus and caret across a redraw (a refresh, or a choice made beside it).
+      const had = document.activeElement, keep = had?.dataset?.keep, at = keep ? [had.selectionStart, had.selectionEnd] : null;
+      drawTabs(); drawViews(); drawSummary(as); drawNeeds(); drawHandoffs(); drawModels(); crumbs(as, ps); drawDetail(as, ps); drawTimeline(as); drawSettings();
+      VIEW.draw(as, ps, fresh === true);
+      if (keep) {
+        const again = [...document.querySelectorAll("[data-keep]")].find((n) => n.dataset.keep === keep);
+        if (again && !again.disabled) { again.focus(); try { again.setSelectionRange(at[0], at[1]); } catch { /* not a text box */ } }
+      }
+      placed();
+    }
+    let painted = 0, drawn = false, self = null;
+    $("#picName").textContent = VIEW.name;
+    window.addEventListener("resize", () => {
+      if (document.documentElement.dataset.mode === "card") return;
+      if (VIEW.resize) { const as = agents(); VIEW.resize(as, projects(as)); }
+      clearTimeout(painted); painted = setTimeout(paintStars, 150);
+    });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) VIEW.rest(); else if (drawn && document.documentElement.dataset.mode !== "card") draw(); });
+    paintStars();
+    // @source A delivery whose words are the ones drawn (wordsOf) builds and draws nothing: only the view's time of reading moves
+    // on (VIEW.read), so a read every 15 seconds costs the phone next to nothing while nothing happens. Once a minute such a
+    // delivery is drawn in full all the same, so the words that tell the time (a duration, "since") move on, in place.
+    rhythm.onData((data) => {
+      feeds = data.feeds || {};
+      edits = !!data.edits;
+      asOf = data.asOf || null;
+      // This page's own dashboard ({id, version, title}), which the View row marks.
+      self = data.dashboard && typeof data.dashboard.id === "string" ? data.dashboard : self;
+      const sig = wordsOf(feeds), now = Date.now();
+      if (sig === delivered.sig && edits === delivered.edits && Math.abs(now - delivered.at) < 60000) { VIEW.read?.(); return; }
+      delivered = { sig, edits, at: now };
+      const back = data.returning ? data.place : owed;
+      if (back && typeof back === "object" && document.documentElement.dataset.mode !== "card") putBack(back, !!data.returning);
+      draw(true);
+    });
+  })();
+</script>

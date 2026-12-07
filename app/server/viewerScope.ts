@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-// A viewer session as the app's server holds it (docs/security.md, Viewer sessions; off unless app.viewers is on,
-// which this version refuses): when its cookie was issued and a random handle. Nothing else is kept anywhere on the
+// A viewer session as the app's server holds it (docs/security.md, Signing in; off unless app.viewers is on or
+// required): when its cookie was issued and a random handle. Nothing else is kept anywhere on the
 // app's side. The session's engine credential is derived from the two and the app token (credentialOf), the app's own
 // secret, so the browser holds no credential (its cookie is HttpOnly and opens nothing without the app token) and the
 // engine never sees the handle. The engine registered that credential, bound to one person, when the session was opened
@@ -86,6 +86,13 @@ export function viewerToken(appToken: string): string {
 // Whether the request being answered is a viewer session's (never true while app.viewers is off:
 // viewer.ts then runs no request inside one). documents.ts takes a file's Family choice only then.
 export const inViewerSession = () => !!scope.getStore()?.session;
+
+// A comparison tag for two reads, never accepted as a credential or identity. A new login,
+// even by the same person, gets a new tag. A signed-out household has no private session.
+export function readScope(appToken: string): string {
+  const session = scope.getStore()?.session;
+  return session ? mac(appToken, "read-scope", session).subarray(0, 16).toString("hex") : "household";
+}
 
 // engine.ts, on a 401: inside a viewer session it was the session's credential the engine refused.
 export function viewerRefused() {

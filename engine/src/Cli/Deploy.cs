@@ -83,6 +83,8 @@ public static class Owners
     {
         var name when name.StartsWith("plugin_", StringComparison.Ordinal) => new(Plugin, Plugin, Private),
         TunnelToken => new(OpenAiTunnel, OpenAiTunnel, Private),
+        // The share container runs as the app image's user (docs/dev/sharing.md).
+        "share-door_token" => new(App, App, Private),
         _ => Person(deploy, Private),
     };
 

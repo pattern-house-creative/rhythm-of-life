@@ -70,7 +70,7 @@ function show(
 const panel = () =>
   screen.getByRole("complementary", { name: "Selected knowledge details" });
 const searchBox = () =>
-  screen.getByRole("textbox", { name: "Search knowledge" });
+  screen.getByRole("textbox", { name: "Search the sky" });
 
 it("fills the search and lights the matches, then opens a star over it", async () => {
   const s = sky();

@@ -66,6 +66,7 @@ describe("a finger's room and no zoom, upright or sideways", () => {
     ["src/MemoryView.css", ".memory-view .memory-more"],
     ["src/MemoryView.css", ".memory-row button:not(.primary-action)"],
     ["src/MemoryView.css", ".memory-version .memory-meta button"],
+    ["src/MemoryView.css", ".memory-version > button"],
     ["src/MemoryView.css", ".memory-change-items button"],
     // Picks and boxes.
     ["src/MemoryView.css", ".memory-choose"],
@@ -74,6 +75,13 @@ describe("a finger's room and no zoom, upright or sideways", () => {
     ["src/MemoryView.css", ".memory-status-pick select"],
     ["src/MemoryView.css", ".memory-note input"],
     ["src/MemoryView.css", ".memory-edit select"],
+    // A phone's own lines (docs/dev/design-system.md, Memories on a phone): Find and Filter in its top, a row's box, and the bottom line.
+    ["src/MemoryView.css", ".memory-phone .memory-find button"],
+    ["src/MemoryView.css", ".memory-filter-open"],
+    ["src/MemoryView.css", ".memory-filter-off"],
+    ["src/MemoryView.css", ".memory-phone .memory-pick-room"],
+    ["src/MemoryView.css", ".memory-save-open"],
+    ["src/MemoryView.css", ".memory-foot-steps > button"],
     // A notice's way on and its Dismiss.
     ["src/MemoryView.css", ".memory-view .upload-status button"],
     // Home's card.
@@ -85,6 +93,31 @@ describe("a finger's room and no zoom, upright or sideways", () => {
   ])("%s %s is tall enough to tap", (file, selector) => {
     const [style] = said(sheets[file], touch, selector);
     expect(px(style?.minHeight)).toBeGreaterThanOrEqual(40);
+  });
+
+  it("a phone's own lines are as wide as a finger, and its bottom line takes its room over the bar and the keyboard", () => {
+    const view = sheets["src/MemoryView.css"];
+    for (const selector of [
+      ".memory-phone .memory-find button",
+      ".memory-phone .memory-pick-room",
+    ])
+      expect(px(said(view, touch, selector)[0].width), selector).toBe(44);
+    for (const selector of [
+      ".memory-filter-open",
+      ".memory-filter-off",
+      ".memory-phone .reader-bar .back-link",
+    ])
+      expect(px(said(view, touch, selector)[0].minWidth), selector).toBe(44);
+    const source = readFileSync("src/MemoryView.css", "utf8");
+    const rule = source.slice(
+      source.indexOf("section.explorer-reader.memory-view.memory-phone {"),
+    );
+    for (const room of [
+      "var(--phone-bar, 0px)",
+      "env(safe-area-inset-bottom, 0px)",
+      "var(--memory-keyboard, 0px)",
+    ])
+      expect(rule.slice(0, rule.indexOf("}"))).toContain(room);
   });
 
   it("a card's dismiss and a notice's are wide enough too, and a box to choose with is no smaller than the rules ask", () => {

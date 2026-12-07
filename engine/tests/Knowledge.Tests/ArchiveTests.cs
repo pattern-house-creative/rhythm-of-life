@@ -337,10 +337,12 @@ public sealed partial class DispatchTests
         Assert.Equal(T3Runtime.Instant(until), (string?)SessionOf(feed, moved)["limit"]!["until"]);
         Assert.Null(SessionOf(feed, ignored)["limit"]);
         Assert.DoesNotContain(t3.ReadArgs, a => (string?)a["view"] == "activity" && (string?)a["threadId"] is moved or ignored);
-        // Each failed run is read once: the next pass reads none of them again.
-        var reads = t3.ReadArgs.Count(a => (string?)a["view"] == "activity");
+        // Each failed run is read once: the next pass reads none of them again (a running session's own read takes its
+        // newest activity at every pass, for a key card: not a stop's read).
+        static bool StopRead(JsonObject a) => (string?)a["view"] == "activity" && (int?)a["limit"] != T3Runtime.CardScan;
+        var reads = t3.ReadArgs.Count(StopRead);
         await s.Runtime.ObserveAll(default);
-        Assert.Equal(reads, t3.ReadArgs.Count(a => (string?)a["view"] == "activity"));
+        Assert.Equal(reads, t3.ReadArgs.Count(StopRead));
         // The running session's turn started a minute after its thread did (the stand-in's second run); a stopped one has none.
         var manual = SessionOf(feed, FakeT3.Manual);
         Assert.Equal(("2026-11-20T10:00:00Z", "2026-11-20T10:01:00Z"), ((string?)manual["createdAt"], (string?)manual["runStartedAt"]));

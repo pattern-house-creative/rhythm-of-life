@@ -53,6 +53,25 @@ public sealed class RequestLogTests
         Assert.False(log.Exceptions);
     }
 
+    // A slow answer leaves one line with the role, the tool and the time; a quick one leaves none.
+    [Fact] public void A_slow_answer_is_one_line_a_minute_for_its_role_and_tool_and_a_quick_one_is_none()
+    {
+        var log = new LogLines();
+        var now = DateTimeOffset.Parse("2026-01-05T09:00:00Z");
+        var requests = new RequestLog(log, () => now);
+        requests.Answered("app", AppEndpoint.Dashboards, RequestLog.SlowMs - 1);
+        Assert.Empty(log.Lines);
+        requests.Answered("app", AppEndpoint.Dashboards, RequestLog.SlowMs);
+        requests.Answered("app", AppEndpoint.Dashboards, 2400);
+        requests.Answered("app", AppEndpoint.Graph, 900);
+        requests.Answered("app", null, 700);
+        Assert.Equal(["Slow call: app app_dashboards, 500 ms", "Slow call: app app_graph, 900 ms", "Slow call: app -, 700 ms"], log.Lines);
+        now += RequestLog.Window;
+        requests.Answered("app", AppEndpoint.Dashboards, 1300);
+        Assert.Equal("Slow call: app app_dashboards, 1300 ms; 1 more since the last such line", log.Lines[^1]);
+        Assert.False(log.Exceptions);
+    }
+
     static DefaultHttpContext Context(LogLines log, object request)
     {
         var context = new DefaultHttpContext { RequestServices = new ServiceCollection().AddSingleton(new RequestLog(log)).BuildServiceProvider() };

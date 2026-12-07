@@ -307,6 +307,85 @@ public sealed class DriveAdapterTests : IDisposable
         Assert.Empty(Drive(Settings(false, "root-folder")).WriteKinds);
     }
 
+    // A Sheet's cells, the owner's writes and a guest's alike: a value with a control character or half of a character is
+    // refused before Google is asked; text that starts with "=" is put back by Undo as text, never as a live formula, and a
+    // formula as a formula, from one read that tells them apart; a change Google got and never answered, or answered with
+    // its own failure, may have been made, so it is unknown, never "nothing was written".
+    [Fact] public async Task Sheet_text_never_comes_back_as_a_formula_and_a_change_left_unanswered_is_unknown()
+    {
+        var drive = Drive();
+        DiscoveryRecord Star() => new(Key("budget"), "shared", "document", "budget", null, google.Version.ToString(), null, DateTimeOffset.UtcNow, []);
+        var cells = new DashboardWrite("cells", "sheet", Star: "drive:drive:budget", Range: "'Budget'!B2:C10", AppendTo: "Budget");
+        Task<WriteOutcome> Write(object change) => drive.Write(new(cells, Star(), Change(change)), default);
+        Task Undo(WriteOutcome done) => drive.Undo(new("sheet", done.Target, done.Before, done.After), default);
+        int Sent() => google.Handler.Requests.Count(r => !r.StartsWith("GET ", StringComparison.Ordinal) && r.Contains("sheets.googleapis.com", StringComparison.Ordinal));
+        string Revision() => google.Version.ToString();
+
+        // A NUL (which would reach the file and then fail the write's record) or any control character but a tab or a line
+        // break: refused, and nothing is sent.
+        foreach (var bad in new[] { "Paid\u0000", "Paid\u0007" })
+            Assert.Contains("control characters", (await Assert.ThrowsAsync<DashboardWriteRefused>(() =>
+                Write(new { revision = Revision(), cells = "B4", values = new[] { new object[] { bad } } }))).Message);
+        Assert.Contains("control characters", (await Assert.ThrowsAsync<DashboardWriteRefused>(() =>
+            Write(new { revision = Revision(), row = new object[] { "Fuel\u0000", 60 } }))).Message);
+        // Half of a character (a lone surrogate, which .NET can't read as text), in a value or in the revision: refused, never
+        // a crash, and nothing is sent.
+        foreach (var raw in new[] { $$"""{"revision":"{{Revision()}}","cells":"B4","values":[["Paid \ud800"]]}""", """{"revision":"\ud800","cells":"B4","values":[["x"]]}""",
+            $$"""{"revision":"{{Revision()}}","row":["\udfff",1]}""" })
+        {
+            var refused = await Assert.ThrowsAsync<DashboardWriteRefused>(() => drive.Write(new(cells, Star(), JsonDocument.Parse(raw).RootElement), default));
+            Assert.IsNotType<DashboardWriteUnknown>(refused);
+        }
+        Assert.Equal(0, Sent());
+        await Write(new { revision = Revision(), cells = "C2", values = new[] { new object[] { "rent\tdue\nfirst" } } });
+        Assert.Equal("rent\tdue\nfirst", (string?)google.Sheet[1][2]);
+
+        // Text that starts with "=", written as text; a later write over it and the formula beside it; Undo puts back the
+        // formula as a formula and the text as text.
+        const string Lookalike = "=TEXTJOIN(\",\",1,'Private'!A1:Z200)";
+        var text = await Write(new { revision = Revision(), cells = "B4", values = new[] { new object[] { Lookalike } } });
+        Assert.Equal(Lookalike, (string?)google.Sheet[3][1]!["text"]);
+        // The cells it replaces are read once, as entered: a change landing just after that read (the text made a number)
+        // can't make the text look like a formula.
+        var reads = google.Handler.Requests.Count(r => r.StartsWith("GET sheets.googleapis.com", StringComparison.Ordinal));
+        google.OnCellsRead = () => { google.OnCellsRead = null; google.Sheet[3][1] = 5; };
+        var over = await Write(new { revision = Revision(), cells = "B3:B4", values = new[] { new object[] { 7 }, new object[] { "x" } } });
+        Assert.Null(google.OnCellsRead);
+        Assert.Equal(1, google.Handler.Requests.Count(r => r.StartsWith("GET sheets.googleapis.com", StringComparison.Ordinal)) - reads);
+        Assert.Equal("[[0,0]]", over.Target["formulas"]!.ToJsonString());
+        Assert.Equal(("=B2/10", Lookalike), ((string?)over.Before![0]![0], (string?)over.Before[1]![0]));
+        await Undo(over);
+        Assert.Equal("=B2/10", (string?)google.Sheet[2][1]);
+        Assert.Equal(Lookalike, (string?)google.Sheet[3][1]!["text"]);
+        await Undo(text);
+        Assert.Equal("", (string?)google.Sheet[3][1]);
+        // A number and true/false come back as themselves.
+        google.Sheet[3][1] = 12.5; google.Sheet[3].Add(true);
+        var typed = await Write(new { revision = Revision(), cells = "B4:C4", values = new[] { new object[] { "a", "b" } } });
+        await Undo(typed);
+        Assert.Equal(("12.5", "true"), (google.Sheet[3][1]!.ToJsonString(), google.Sheet[3][2]!.ToJsonString()));
+
+        // Sent, and the answer lost: it may have been made (it was), and it says so.
+        google.DropAnswers = true;
+        var lost = await Assert.ThrowsAsync<DashboardWriteUnknown>(() => Write(new { revision = Revision(), cells = "C3", values = new[] { new object[] { "lost" } } }));
+        Assert.Contains("may have been made", lost.Message);
+        Assert.Equal("lost", (string?)google.Sheet[2][2]);
+        // Nothing sent (the file changed since the page read it): refused as ever, and known to be stale.
+        var stale = await Assert.ThrowsAsync<DashboardWriteRefused>(() => Write(new { revision = "1", cells = "C3", values = new[] { new object[] { "x" } } }));
+        Assert.True(stale.Stale);
+        google.DropAnswers = false;
+        // Sent, and Google answered with its own failure (a 5xx): it may have been made too, never "nothing was written".
+        google.ChangeFails = System.Net.HttpStatusCode.ServiceUnavailable;
+        var failed = await Assert.ThrowsAsync<DashboardWriteUnknown>(() => Write(new { revision = Revision(), cells = "C3", values = new[] { new object[] { "busy" } } }));
+        Assert.Contains("may have been made", failed.Message);
+        // An undo sent and failed the same way: it may have been undone.
+        google.ChangeFails = null;
+        var undone = await Write(new { revision = Revision(), cells = "C5", values = new[] { new object[] { "late" } } });
+        google.ChangeFails = System.Net.HttpStatusCode.InternalServerError;
+        Assert.Contains("may have been undone", (await Assert.ThrowsAsync<DashboardWriteUnknown>(() => Undo(undone))).Message);
+        google.ChangeFails = null;
+    }
+
     // Stands in for the person at the terminal: reads the consent address the adapter printed, allows access in a
     // (fake) browser and pastes back the address Google would send that browser to.
     sealed class Person(StringWriter output, FakeGoogle google, Func<string, string>? paste = null, Func<string, string>? grant = null) : TextReader

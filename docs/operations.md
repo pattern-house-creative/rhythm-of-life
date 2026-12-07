@@ -124,6 +124,7 @@ under its section, as step 6 of the walk does, and run `./rhythm up` (or `--forc
 | `memory.secondBrainImport` | `off` | `rhythm import-second-brain`: reads one file a Second Brain service exported and says what it would import, writing only with `--write` | the export file; it never reads the service itself |
 | `memory.capture` | `off` | `POST /capture` on the engine's own port, for a capture token (`rhythm capture connect <name>`), saving drafts or held memories into the token's one scope | `memory.tools: on` |
 | `memory.capsuleWrites` | `off` | `set_capsule` for AI clients: one memory into a capsule slot, or out of it, as a change with a version and an audit row; without it a slot is a person's step | `memory.tools: on` and `memory.capsules: on` |
+| `memory.grill` | `off` | `grill` for AI clients: the grill's instructions as this install keeps them, so every chat runs the same grill over an idea, a project or a ticket and saves a charter on a go; and `rhythm grill`, which shows and changes those instructions | `memory.tools: on`; `memory.capsules: on` and `memory.capsuleWrites: on` for the grill to save a charter itself |
 | `memory.work` | `off` | `create_work`, `list_work`, `update_work`, `claim_work` and `release_work` for AI clients: a project's backlog kept as memories with a type, a state, a priority and an assignee, each change a version and an audit row, and a 2-hour claim so one session works on an item at a time; never on the open loops or in a digest. The app's Memories list filters by them, and each is a star a screen can hide | `memory.tools: on` |
 | `engine.recall` | `off` | the `recall` tool (words and meaning in one ranked list, with reasons) and the explorer's combined search | the embeddings model for meaning; without it, keyword results that say so |
 | `engine.searchKnowledge` | `fulltext` | `combined`: `search_knowledge` answers in combined retrieval's order | `engine.legacySearch: false` (the engine refuses it otherwise) |
@@ -132,7 +133,8 @@ under its section, as step 6 of the walk does, and run `./rhythm up` (or `--forc
 | `engine.writeLimit` | `off` | each token past 300 writes in 10 minutes has its next write refused until its oldest leaves the window ([security.md](security.md#the-write-limit)) | nothing |
 | `engine.nightSummary` | `off` | each daily job's night kept for 30 nights, as kinds and counts, and read with `rhythm night` | nothing |
 | `engine.legacyToolNames` | `false` | `true` also lists the old tool names (`contracts/README.md` 2.3) | nothing |
-| `app.viewers` | `off` | viewer sessions for one person in the app; this version refuses `on`, and the engine and the app stop at start with it | not available in this version |
+| `app.viewers` | `off` | `on`: people sign in to the app with one-time codes, each seeing what their person sees, and shared screens with screen codes; a Family admin's own session opens Settings > Members. `required`: the same, and the app answers nothing but its sign-in page without a session ([security.md](security.md#signing-in)) | HTTPS to the app (Tailscale, Cloudflare Access or your own proxy) or this computer only, since the session cookie must not travel in the clear; `memory.scopes: on` for anyone's Private to stay theirs; a Family admin (`rhythm family admin <id>`) for the Members page; restart the engine and the app (`./rhythm up`) |
+| `sharing.enabled` | `off` | a person shares one dashboard at a time, read-only by default, with named people outside the household, who open it at the share address behind Cloudflare Access ([below](#sharing-a-dashboard-with-people-outside-the-household)) | `sharing.address`, `sharing.team` and `sharing.audience`; the `share` compose profile and a share-door token; a Cloudflare host name for the share address with an Access application in front |
 | `graph.pluginLinks` | `off` | a plugin's own links between its records join the map as that plugin's suggestions | a plugin that sends links |
 | `graph.similarity.model` | none | `bge-small`: the map's similar and copy links come from a second vector per star made by bge-small-en-v1.5, read against its own thresholds, which finds more of the related pairs; search, recall and memory checks keep MiniLM ([configuration.md](configuration.md#rhythmyaml), D-256) | the embeddings model and similar links on, and bge-small's files, downloaded once or from `RHYTHM_MODEL_DIR_BGE_SMALL`; until they load the map uses MiniLM's vectors |
 | `graph.similarity.maxLinks` | none | a number from 2 to 50: a similar link stays only while it is among that many strongest of both its stars, so a record close to almost everything stops gathering links from everywhere; some stars may be left with none ([configuration.md](configuration.md#rhythmyaml), D-258) | similar links on (`graph.similarity.threshold` not `null`) |
@@ -218,7 +220,10 @@ rest at its next run ([dev/engine.md](dev/engine.md)).
 | screens | a command not picked up within 30 seconds expires; at most 20 wait for a screen |
 | people | 20 in `people` |
 | calendars | 3 private links |
+| a dashboard page | 2,000,000 characters; every saved version keeps its whole page |
+| an AI client's call | a body of at most 512 KiB, or 12,524,288 bytes for a `save_dashboard` or `studio_dashboard` call, which carries a page |
 | a plugin's call | a body of at most 512 KiB |
+| a share (`sharing.enabled: on`) | one live share a dashboard, 20 people a share, an end at most `sharing.maxDays` 365 days ahead; a guest's Cloudflare sign-in is accepted for at most a day; in ten minutes, 240 reads of one share and 600 of all a guest's shares, and 1200 a share, in the engine, and 600 a guest in the share container |
 
 ## How fresh each source is
 
@@ -236,6 +241,46 @@ rest at its next run ([dev/engine.md](dev/engine.md)).
   `volatile` one after 14, and `list_stale` and the Memories view's To check list name them; a memory citing a Drive
   document is checked at Drive at each read.
 
+## Sharing a dashboard with people outside the household
+
+`sharing.enabled` is off on every install. On, a person shares one dashboard at a time, read-only by default, with named people
+outside the household: **Share** in a dashboard's gear menu, next to Allow edits, and **Settings > Sharing** to see who
+can open each share and when they last did, add or remove a person, change its end, end it, read its history and
+confirm a new version: every new version of a shared dashboard waits for you, whatever it changes, and guests keep the
+one you approved. A share stays read-only unless you turn on **Guests' changes** for it in Settings > Sharing: then its
+guests can make the changes the page already offers you (a log entry, a Sheet's cells, a Doc's text; never a page that
+drives agent work or acts on a connected account), each saved under their email in the share's history with Undo. It
+needs the dashboard's Allow edits too, turns itself off when you confirm a newer version, and is off on every share
+until you turn it on. Keep the household app on a trusted network. Its shared-view or individual sign-in setting is separate
+from guest authentication. Guests reach a separate container, `share`, at its own host name on the Cloudflare
+tunnel, behind Cloudflare Access with an emailed one-time code; the engine checks every read
+([security.md](security.md#the-guest-door-dashboard-sharing), [dev/sharing.md](dev/sharing.md)).
+
+To turn it on, after an upgrade to a version that has it:
+
+1. **Cloudflare** (your account): a public host name for the share address on your tunnel, its service
+   `http://share:8080`, and an Access application on that host name with a reusable Allow policy made for it alone (no
+   other application may use it), sign-in by one-time PIN and a session of 24 hours at most (shorter, an hour or a few,
+   if you will turn on guest changes: a token the share container holds then lets it write, until the token ends,
+   [security.md](security.md#the-guest-door-dashboard-sharing)); note the team name and the
+   application's AUD tag. Optionally a Cloudflare API token limited to Access: Apps and Policies Edit, for the engine to
+   keep that policy's list matched to the shares; it refuses to change a policy any other application uses
+   ([the Cloudflare recipe](../deploy/exposure/cloudflare/README.md#sharing-a-dashboard)).
+2. **The share-door token**: `./rhythm token create share-door --role share-door` writes `secrets/share-door_token`; and,
+   for the list sync, the API token in `secrets/adapters/sharing_cloudflare_key`, owned by uid 1654, mode 0600.
+3. **Settings**: under `sharing`, `enabled: on`, `address`, `team`, `audience` (and `cloudflare: {account, policy}` for
+   the sync), then `./rhythm up` with the `share` profile (`COMPOSE_PROFILES` in `.env`, beside `cloudflare`).
+4. **Try it with a made-up dashboard** and a test address of your own, then end the share in Settings > Sharing.
+
+On an existing install, release one service at a time, a snapshot first and the engine's checks before and after: the
+engine and its migration with sharing off; the app, which shows no Share item while sharing is off; the `share`
+container; the Cloudflare host name and Access application; then sharing on, tried with a made-up dashboard and ended.
+
+To turn it off, set `sharing.enabled: off` and run `./rhythm up` without the `share` profile: `POST /share` is no route
+again, the app hides Share, and the shares stay, unread, with their history, until it is on again. Ending a share or
+removing a person refuses their next read at once, whatever Cloudflare still allows. A restore ends every share; share
+again after it, and make the share door a new token.
+
 ## Privacy: what you opt into
 
 Each of these is off until you turn it on, and each page linked says what it keeps:
@@ -249,10 +294,15 @@ Each of these is off until you turn it on, and each page linked says what it kee
   secret file, outside the database and its backups ([security.md](security.md#a-calendars-private-link)).
 - **`memory.capture`, and session hooks**, save what a webhook, a CI job, a shortcut or a coding agent's finished
   message sends, as drafts a person reviews ([security.md](security.md#capturing-from-outside)).
+- **`sharing.enabled`** lets a person give one dashboard, read-only by default, to people outside the household: they see what that
+  dashboard's page shows, live, until the share ends, and keep what they saw. With a share's guest changes turned on,
+  they can also make that page's own changes, as themselves. The engine keeps who opened each share and when, and each
+  change a guest made or began, in the share's history; a Sheet or Doc change whose outcome isn't known shows in
+  Settings > Sharing as not settled, for 30 days ([security.md](security.md#the-guest-door-dashboard-sharing)).
 - **`memory.scopes`** narrows what each person reads; it never widens it. The operator, the host and every backup still
   hold everything.
 - **Exposure** (`RHYTHM_BIND=0.0.0.0`, Tailscale, Cloudflare, the OpenAI tunnel) decides who can reach the app, which has
-  no login of its own, and which AI clients can reach `/mcp` ([security.md](security.md#what-never-to-expose)).
+  optional individual sign-in, and which AI clients can reach `/mcp` ([security.md](security.md#what-never-to-expose)).
 
 What leaves the machine on its own: the engine reaches the internet only for the adapters you connect and, once, for the
 embeddings model's files when no folder gives them. The app's server talks only to the engine, and the browser loads the
@@ -280,7 +330,7 @@ images and packages.
   trash, from which the purge deletes them after 14 days; the Family memories they wrote stay with them as their
   author. With `memory.scopes` off it ends that access and moves nothing. It does not end what is bound to no person,
   and the preview names each: a household token they used (`assistant`, the first one, among them) stays enabled until
-  you `./rhythm token revoke <name>` it; the app has no login, so keep them off its network; and an adapter or plugin
+  you `./rhythm token revoke <name>` it; a shared-view app allows anyone on its network to read Household, so also review that network access; and an adapter or plugin
   reading their own account keeps adding records until you disconnect it, an adapter whose `owner` is them needing
   another owner before you take them out of `people`. Brought back later, they stay out of Family until
   `./rhythm family add <id>` ([../cli/README.md](../cli/README.md#offboarding-a-person),

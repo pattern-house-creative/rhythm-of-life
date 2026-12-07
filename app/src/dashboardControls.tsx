@@ -219,6 +219,8 @@ export function useDashboardSelection(
   return {
     selection,
     acknowledge,
+    // The controls the page declares, for a snapshot of another of its tabs (SnapshotSheet.tsx).
+    controls,
     ui: controls.length ? (
       <div className="dashboard-controls" aria-label="Dashboard controls">
         <SelectionFields

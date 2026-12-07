@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "person": "sam",
+  "recoveryKey": "6f1c2b7e-3d4a-4f5b-9c8d-1e2f3a4b5c6d",
+  "publicKey": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "BxQhLjtIVWJvfImWo7C9ytfk8f4LGCUyP0xZZnOAjZo",
+    "y": "ByRBXnuYtdLvDClGY4Cdutf0ES5LaIWiv9z5FjNQbYo"
+  },
+  "wrapped": "ARMmOUxfcoWYq77R5PcKHTBDVml8j6K1yNvuARQnOk1gc4aZrL/S5fgLHjFEV2p9kKO2ydzvAhUoO05hdIearcDT5vkMHzJFWGt+kaS3yt3wAxYpPE9idYibrsHU5/oNIDNGWWx/kqW4y97xBBcqPVBjdomcr8LV6PsOITRH"
+}

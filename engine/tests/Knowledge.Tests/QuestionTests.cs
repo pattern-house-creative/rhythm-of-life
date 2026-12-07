@@ -827,7 +827,7 @@ public sealed partial class QuestionTests(DatabaseFixture fixture) : IClassFixtu
             await Apply(source, Database.Migrations().Where(m => string.CompareOrdinal(m.Version, "Knowledge.Migrations.104") < 0));
             var config = TestSettings.Use();
             await new Principals(source).Install(config, default);
-            var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+            var app = await Scoped.Principal(source, Principals.AppName, "app");
             var connection = Guid.NewGuid();
             await MemoryRows.Run(source, "INSERT INTO connector_connections(id,connector,origin,subject_id,label,managed_by,mode) VALUES(@c,'t3','installed','household','DEMO T3','rhythm','operate')", ("c", connection));
             Task Insert(string question) => MemoryRows.Run(source, """
@@ -856,7 +856,7 @@ public sealed partial class QuestionTests(DatabaseFixture fixture) : IClassFixtu
             await Apply(source, Database.Migrations().Where(m => string.CompareOrdinal(m.Version, "Knowledge.Migrations.103") < 0));
             var config = TestSettings.Use();
             await new Principals(source).Install(config, default);
-            var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+            var app = await Scoped.Principal(source, Principals.AppName, "app");
             var connection = Guid.NewGuid();
             await MemoryRows.Run(source, """
                 INSERT INTO connector_connections(id,connector,origin,subject_id,label,managed_by,mode) VALUES(@c,'t3','installed','household','DEMO T3','rhythm','operate');

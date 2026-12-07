@@ -123,10 +123,12 @@ it("shows the demo's dashboard as a star, lists it on the stars it reads, and op
   expect(
     await within(reader).findByText(/An earlier version/),
   ).toBeInTheDocument();
-  // Version 1 declares no writes. Screen actions still apply to the dashboard.
+  // Version 1 declares no writes. Snapshot comes first, as this host offers Share; screen actions still apply to the
+  // dashboard.
   await user.click(within(reader).getByRole("button", { name: "Dashboard settings" }));
   expect(within(reader).queryByRole("switch", { name: "Allow edits" })).toBeNull();
-  expect(within(reader).getByRole("button", { name: "Set as Home here" })).toHaveFocus();
+  expect(within(reader).getByRole("button", { name: "Snapshot" })).toHaveFocus();
+  expect(within(reader).getByRole("button", { name: "Set as Home here" })).toBeEnabled();
   expect(within(reader).getByRole("button", { name: "Full screen" })).toBeEnabled();
   await user.keyboard("{Escape}");
   // Back from the reader; the way in on a star it reads opens it again.

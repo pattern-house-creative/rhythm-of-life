@@ -3,6 +3,8 @@ import { expect, it } from "vitest";
 import {
   cleanDashboard,
   cleanDashboardData,
+  cleanLevelAnswer,
+  cleanMoves,
   cleanSummaries,
   dashboardIdOf,
   dashboardStarId,
@@ -16,6 +18,7 @@ import {
 import {
   framePolicy,
   frameDocument,
+  resizeLoopNotice,
   sandboxDocument,
   wrapperPolicy,
 } from "../src/dashboardFrame";
@@ -95,6 +98,30 @@ it("keeps only dashboards that match the contract, failing closed", () => {
   expect(
     cleanDashboardData({ ...data, dashboard: { id: "x", version: 1 } }),
   ).toBeNull();
+});
+
+it("keeps a contents feed's fullText, which gives its card the whole text, and no other star feed's", () => {
+  const dashboard = boards.get(id)!;
+  const plan = {
+    name: "plan",
+    kind: "contents",
+    star: "fixture:plan",
+    fullText: true,
+  };
+  const feeds = (list: unknown[]) =>
+    cleanDashboard({ dashboard: { ...dashboard, feeds: list } })?.feeds;
+  expect(feeds([plan])).toEqual([plan]);
+  expect(feeds([{ ...plan, fullText: false }])).toEqual([
+    { ...plan, fullText: false },
+  ]);
+  // Not a boolean, or on a feed kind that has none: left out, as the feed's
+  // other unknown members are.
+  expect(feeds([{ ...plan, fullText: "yes" }])).toEqual([
+    { name: "plan", kind: "contents", star: "fixture:plan" },
+  ]);
+  expect(
+    feeds([{ name: "steps", kind: "data", star: "fixture:steps", fullText: true }]),
+  ).toEqual([{ name: "steps", kind: "data", star: "fixture:steps" }]);
 });
 
 it("keeps a dashboard that reads memories by filter, which may name no star", () => {
@@ -260,6 +287,149 @@ it("gives a page no peer connection, which would reach the network past its poli
   window.close();
 });
 
+// The bridge's error rule (docs/dev/screens.md 10.9, What counts as a page
+// failing): the browser's ResizeObserver loop notice, in either wording, is
+// never a failure, for any page; a real error and an unhandled rejection are.
+it("never sends the browser's ResizeObserver loop notice as a page failure; a real error and an unhandled rejection still go", () => {
+  const { window } = new JSDOM(frameDocument("<p>DEMO page</p>"), {
+    runScripts: "dangerously",
+  });
+  const sent: unknown[] = [];
+  const port = { postMessage: (m: unknown) => sent.push(m), onmessage: null };
+  window.dispatchEvent(
+    Object.assign(new window.Event("message"), {
+      data: { type: "rhythm:init" },
+      source: window,
+      ports: [port],
+    }),
+  );
+  const raise = (message: string, error?: unknown) =>
+    window.dispatchEvent(new window.ErrorEvent("error", { message, error }));
+  // The browser's own notice: an error event with no error object.
+  raise("ResizeObserver loop completed with undelivered notifications.");
+  raise("ResizeObserver loop limit exceeded");
+  expect(sent).toEqual([]);
+  expect(
+    resizeLoopNotice.test(
+      "ResizeObserver loop completed with undelivered notifications.",
+    ),
+  ).toBe(true);
+  // A page's own error, even in those words, and every other error still go.
+  raise(
+    "Uncaught Error: ResizeObserver loop limit exceeded",
+    new window.Error("ResizeObserver loop limit exceeded"),
+  );
+  raise(
+    "Uncaught TypeError: DEMO is not a function",
+    new window.TypeError("DEMO is not a function"),
+  );
+  raise("Script error.");
+  raise("ResizeObserver loop completed with undelivered notifications. DEMO");
+  window.dispatchEvent(
+    Object.assign(new window.Event("unhandledrejection"), {
+      reason: new window.Error("DEMO rejected"),
+    }),
+  );
+  expect(sent).toEqual([
+    { type: "error", message: "ResizeObserver loop limit exceeded" },
+    { type: "error", message: "DEMO is not a function" },
+    { type: "error", message: "Script error." },
+    {
+      type: "error",
+      message:
+        "ResizeObserver loop completed with undelivered notifications. DEMO",
+    },
+    { type: "error", message: "DEMO rejected" },
+  ]);
+  window.close();
+});
+
+// A page's mark (docs/dev/screens.md 10.9, Focus): a star; a dashboard's star with a focus on it (Approve); or a star
+// with the saved dashboard that shows it (Open the ticket: the ticket and the Projects board), for the app to show it
+// there where that dashboard is open beside. Anything else in the second place is dropped, as an older bridge drops it.
+it("sends a page's mark as a star, a star with its focus, or a star with the dashboard that shows it", () => {
+  const { window } = new JSDOM(frameDocument("<p>DEMO page</p>"), { runScripts: "dangerously" });
+  const sent: unknown[] = [];
+  const port = { postMessage: (m: unknown) => sent.push(m), onmessage: null };
+  window.dispatchEvent(
+    Object.assign(new window.Event("message"), { data: { type: "rhythm:init" }, source: window, ports: [port] }),
+  );
+  const rhythm = (window as unknown as { rhythm: { openStar: (star: unknown, second?: unknown) => void } }).rhythm;
+  const ticket = "memory:memory:abcdabcd-0000-4000-8000-0000000000c1",
+    board = "rhythm:dashboard:abcdabcd-0000-4000-8000-0000000000b0";
+  rhythm.openStar(ticket);
+  rhythm.openStar(board, ticket);
+  rhythm.openStar(ticket, { beside: board });
+  rhythm.openStar(ticket, { beside: 7 });
+  rhythm.openStar(ticket, { beside: "x".repeat(1001) });
+  rhythm.openStar(ticket, null);
+  expect(sent).toEqual([
+    { type: "open", star: ticket },
+    { type: "open", star: board, focus: ticket },
+    { type: "open", star: ticket, beside: board },
+    { type: "open", star: ticket },
+    { type: "open", star: ticket },
+    { type: "open", star: ticket },
+  ]);
+  window.close();
+});
+
+// Tilt and the focus (docs/dev/screens.md 10.9, Tilt): the browser reads the
+// phone for the app only while the app's document holds the focus, so for a
+// page that asked for tilt the bridge says, once each tap or focus change
+// settles, whether a field that takes typing holds the page's focus; the app
+// takes the focus back when none does.
+it("tells the app, for a page that asked for tilt, whether it keeps its focus once each tap settles (a field taking typing, or input that wasn't a press); a page that didn't ask says nothing", async () => {
+  const page =
+    '<button id="b">DEMO button</button><input id="t" type="text"><input id="c" type="checkbox"><textarea id="a"></textarea><select id="s"><option>DEMO</option></select>';
+  const { window } = new JSDOM(frameDocument(page), { runScripts: "dangerously" });
+  const sent: { type?: string; typing?: boolean; ask?: boolean }[] = [];
+  const port = { postMessage: (m: (typeof sent)[number]) => sent.push(m), onmessage: null };
+  window.dispatchEvent(
+    Object.assign(new window.Event("message"), { data: { type: "rhythm:init" }, source: window, ports: [port] }),
+  );
+  const el = (id: string) => window.document.getElementById(id) as HTMLElement;
+  const settled = () => new Promise((r) => setTimeout(r, 20));
+  const said = () => sent.filter((m) => m.type === "tilt" && "typing" in m).map((m) => m.typing);
+  // A tap: a pointer's press, the focus, the click.
+  const tap = async (id: string) => {
+    el(id).dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+    el(id).focus();
+    el(id).click();
+    await settled();
+  };
+  await tap("b");
+  expect(sent).toEqual([]);
+  (window as unknown as { rhythm: { onTilt(fn: () => void): void } }).rhythm.onTilt(() => {});
+  expect(sent).toEqual([{ type: "tilt", ask: true }]);
+  // A button's focus, its focusin and its click: one word, once they settle.
+  el("b").blur();
+  await settled();
+  expect(said()).toEqual([false]);
+  sent.length = 1;
+  await tap("b");
+  expect(said()).toEqual([false]);
+  await tap("t");
+  await tap("c");
+  await tap("a");
+  await tap("s");
+  expect(said()).toEqual([false, true, false, true, true]);
+  // Out of the field: nothing takes typing now.
+  el("s").blur();
+  await settled();
+  expect(said().at(-1)).toBe(false);
+  // The keyboard moves the focus to the button (Tab), or a click comes with no press before it (as a screen reader's
+  // may): the page keeps the focus, so the keyboard and the screen reader stay in it.
+  sent.length = 1;
+  el("t").dispatchEvent(new window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+  el("b").focus();
+  await settled();
+  el("b").click();
+  await settled();
+  expect(said()).toEqual([true, true]);
+  window.close();
+});
+
 // A page's mark (rhythm.openStar) that names a saved dashboard leads to that
 // dashboard itself, whether or not its star is on the map; any other star only
 // to its place on the map. Agent Team's Approve opens the Projects board so.
@@ -280,4 +450,63 @@ it("leads a page's mark to a saved dashboard itself, on the map or not", () => {
     star: "memory:abc",
   });
   expect(markLeadsTo("memory:abc", always, never)).toBeNull();
+});
+
+// The levels (docs/dev/family-accounts.md section 7): an engine with memory scopes on sends them on every dashboard;
+// one with them off sends none, and the summary is exactly as before.
+it("keeps a dashboard's level only as the contract says, and none from an engine that sends none", () => {
+  const [before] = cleanSummaries({ dashboards: [summary] });
+  expect(before).not.toHaveProperty("level");
+  expect(before).not.toHaveProperty("owner");
+  const shared = {
+    ...summary,
+    level: "household",
+    owner: "alex",
+    household: { version: 1, sharedAt: "2026-12-01T10:00:00Z", waiting: null },
+    moved: null,
+  };
+  expect(cleanSummaries({ dashboards: [shared] })[0]).toMatchObject({
+    level: "household",
+    owner: "alex",
+    household: { version: 1, sharedAt: "2026-12-01T10:00:00Z", waiting: null },
+    moved: null,
+  });
+  // A reader through the Household share: that version only, read as its owner.
+  const through = {
+    ...summary,
+    latest: summary.version,
+    level: "household",
+    owner: "alex",
+    household: null,
+    moved: null,
+    readAs: "owner",
+  };
+  expect(cleanSummaries({ dashboards: [through] })[0]).toMatchObject({ readAs: "owner", owner: "alex" });
+  const privateMove = { notice: false, endingGuestShares: 1 };
+  expect(cleanSummaries({ dashboards: [{ ...summary, level: "guests", privateMove }] })[0]).toMatchObject({ privateMove });
+  // Anything off the contract drops the dashboard, failing closed.
+  for (const bad of [
+    { ...shared, level: "everyone" },
+    { ...shared, owner: "Alex Smith" },
+    { ...shared, household: { version: 1, sharedAt: "2026-12-01T10:00:00Z", waiting: 1 } },
+    { ...shared, moved: { by: "alex" } },
+    { ...through, owner: null },
+    { ...through, readAs: "sam" },
+    { ...through, privateMove },
+    { ...summary, level: "guests", privateMove: { notice: true, endingGuestShares: -1 } },
+    { ...summary, owner: "alex" },
+  ])
+    expect(cleanSummaries({ dashboards: [bad] })).toEqual([]);
+});
+
+it("reads a level step's answer and the moves to Private, failing closed", () => {
+  const level = { id: id.toUpperCase(), level: "private", owner: "sam", householdVersion: null, how: "mine" };
+  expect(cleanLevelAnswer({ level })).toEqual({ ...level, id });
+  expect(cleanLevelAnswer({ level: { ...level, how: "stolen" } })).toBeNull();
+  expect(cleanLevelAnswer({ level: { ...level, householdVersion: 0 } })).toBeNull();
+  const move = { kind: "memory", title: "DEMO bin day", by: "alex", at: "2026-12-01T10:00:00Z" };
+  expect(cleanMoves({ moves: [move] })).toEqual([move]);
+  expect(cleanMoves({ moves: [{ ...move, kind: "insight" }] })).toBeNull();
+  expect(cleanMoves({ moves: [{ ...move, title: "" }] })).toBeNull();
+  expect(cleanMoves({})).toBeNull();
 });

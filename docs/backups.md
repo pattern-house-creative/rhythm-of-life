@@ -30,6 +30,7 @@ rewrites the `/staging/...` paths.
 |---|---|
 | the database: every star, measurement, insight, dashboard and its history, feedback, tokens' hashes and the person each one speaks for, Family's members and admins, source shares, and the `memory.scopes` mode it ran with | `rhythm.yaml` and `.env` (settings, not secret: keep a copy with your other records) |
 | the archive (`/var/lib/rhythm/archive`): the originals of imported records | `secrets/`: the backup password (offline, below); the rest can be made again |
+| locked things as ciphertext, with each vault's wrapped key ([security.md](security.md#locked-things)): a backup made after a lock holds no plain copy of it, and none opens without its passphrase or the household's recovery kit | a backup made **before** a lock still holds that thing in plain form, until it ages out of the repository |
 | | your notes folder and import folder: they are your own files, back them up as such |
 | | the downloaded local model (it downloads again) |
 | | the keys people entered for connections in Settings → Connections, and the tokens of T3 sign-ins (in the engine's data folder, never in the database): after a restore onto a new machine, enter each again or sign in to T3 again; its connection, records and history come back |
@@ -140,8 +141,8 @@ docker compose --profile backup run --rm backup restore latest /staging/$R
 D="env COMPOSE_FILE= COMPOSE_PROFILES= RHYTHM_APP_PORT=18080 RHYTHM_MCP_PORT=18181 docker compose -p rhythm-drill -f compose.yaml"
 $D up -d --wait postgres
 
-# 3. The database into the drill's new, empty Postgres, then the quarantine: it disables every token and
-#    removes old grants, because an old backup can bring back access revoked since.
+# 3. The database into the drill's new, empty Postgres, then the quarantine: it disables every token,
+#    removes old grants and ends a waiting vault recovery, because an old backup can bring back access revoked since.
 $D exec -T postgres pg_restore -U $U -d $DB --no-owner --no-acl --exit-on-error < data/backup-staging/$R/database.dump
 $D exec -T postgres psql -U $U -d $DB -q -v ON_ERROR_STOP=1 < ../../engine/backup/restore-quarantine.sql
 
@@ -193,11 +194,17 @@ worked):
 5. Every harness, plugin and capture token is disabled: create a new one per AI client (`rhythm token create <name>`,
    with `--person <id>` for a client that spoke for a person) and update the clients, and one per plugin
    (`rhythm token create --role ingest --plugin <name>`) and capture connection (`rhythm capture connect <name>`), each
-   after deleting its old file. `rhythm up` names only the harness token files that no longer work. Adapters whose secrets
+   after deleting its old file, and with sharing on the share door's (`rhythm token create share-door --role
+   share-door`, after deleting `secrets/share-door_token`). The restore ended every dashboard share: they stay in
+   Settings > Sharing with their history, and a person shares again for a guest to read. `rhythm up` names only the
+   harness token files that no longer work. Adapters whose secrets
    were lost need `rhythm connect <name>` again. A restore keeps memory scopes as they were: when the
    backup recorded `memory.scopes: on`, the engine refuses to start until `rhythm.yaml` says `on` too,
    and Family keeps the members, admins and source shares the backup holds
    ([dev/memory.md](dev/memory.md) sections 6.2 and 9).
+   Locked things come back as the backup held them: each vault opens with the passphrase it had then, and the household's
+   recovery kit still opens every vault. A vault recovery that was waiting at the backup is ended by the restore (the
+   setup audit says so): a Family admin issues a new code ([security.md](security.md#the-recovery-kit)).
 6. Remove the restore folder (drill step 7, the `rm` line).
 
 ## When a restore stops, and what it undoes

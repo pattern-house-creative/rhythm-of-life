@@ -42,8 +42,8 @@ android {
         applicationId = "io.github.pattern_house_creative.rhythm.launcher"
         minSdk = 28
         targetSdk = 36
-        versionCode = 33
-        versionName = "0.1.30"
+        versionCode = 41
+        versionName = "0.1.38"
         manifestPlaceholders["launcherLabel"] = "Rhythm OS"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

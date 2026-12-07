@@ -9,6 +9,123 @@
       "additionalProperties": false,
       "required": [
         "ok",
+        "op",
+        "id",
+        "scope",
+        "name",
+        "basis",
+        "items",
+        "blockers"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "op": {
+          "const": "project_privacy_preview"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "basis": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "kind",
+              "revision",
+              "direct",
+              "claim",
+              "reason"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "kind": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "direct": {
+                "type": "boolean"
+              },
+              "claim": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": [
+                  "null",
+                  "string"
+                ]
+              }
+            }
+          }
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "op",
+        "id",
+        "scope",
+        "revision"
+      ],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "op": {
+          "const": "project_privacy_confirm"
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "scope": {
+          "$ref": "#/$defs/scope"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    {
+      "additionalProperties": false,
+      "required": [
+        "ok",
         "memories",
         "next"
       ],
@@ -223,6 +340,7 @@
             "undo",
             "capsule",
             "share",
+            "make_private",
             "clear_flags",
             "keep_copy",
             "settle_contradiction",
@@ -312,7 +430,11 @@
         },
         "projectLeft": {
           "type": "boolean",
-          "description": "share: the memory had a project that did not come with it, so it is in no project where it landed."
+          "description": "share and make_private: the memory had a project that did not come with it, so it is in no project where it landed."
+        },
+        "madeMine": {
+          "type": "boolean",
+          "description": "make_private, only with memory.scopes on (docs/dev/family-accounts.md section 7): true when a Family memory nobody wrote was made the caller's own (Make it mine); false when one a person wrote went back to its author."
         },
         "cascade": {
           "$ref": "#/$defs/cascade"
@@ -3453,6 +3575,10 @@
                           "maxLength": 200
                         }
                       ]
+                    },
+                    "releaseCall": {
+                      "description": "Whether Done takes the ticket's public release call, picked inline (ready, private or pending; ticket_status's call): a code ticket of a project that makes the calls, with none yet (migration 149). Absent before this release.",
+                      "type": "boolean"
                     }
                   }
                 }
@@ -3501,6 +3627,10 @@
                           "$ref": "#/$defs/instant"
                         }
                       ]
+                    },
+                    "releaseCall": {
+                      "description": "Whether Close takes the ticket's public release call, picked inline (ticket_close's call), as status.releaseCall (migration 149). Absent before this release.",
+                      "type": "boolean"
                     }
                   }
                 }
@@ -4753,7 +4883,7 @@
       }
     },
     "capsule": {
-      "description": "The capsule slot a person put the memory in (SB-P3-22, migration 039): core with identity, preferences, constraints or principles, or project (its project's capsule) with current-state, decisions or open-questions; null when it is in none. A capsule serves it only while it is canonical and not held.",
+      "description": "The capsule slot a person put the memory in (SB-P3-22, migration 039): core with identity, preferences, constraints, principles or agent-rules (migration 145: the standing rules for agents, a Family memory only, a box of its own), or project (its project's capsule) with current-state, decisions, open-questions or charter (migration 130, a box of its own); null when it is in none. A capsule serves it only while it is canonical and not held.",
       "oneOf": [
         {
           "type": "null"
@@ -4774,7 +4904,8 @@
                 "identity",
                 "preferences",
                 "constraints",
-                "principles"
+                "principles",
+                "agent-rules"
               ]
             }
           }
@@ -4794,7 +4925,8 @@
               "enum": [
                 "current-state",
                 "decisions",
-                "open-questions"
+                "open-questions",
+                "charter"
               ]
             }
           }
@@ -5928,6 +6060,8 @@
             "preferences",
             "constraints",
             "principles",
+            "agent-rules",
+            "charter",
             "current-state",
             "decisions",
             "open-questions"

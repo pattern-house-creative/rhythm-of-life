@@ -18,8 +18,15 @@ namespace Knowledge.Cli;
 //                                                      Projects' Grill it starts, {ticket} where the ticket's id goes
 //   dispatch pause|resume|off [--reason <text>]        the T3's mode
 //   dispatch orchestrator <thread>|none                the orchestrator's thread
-//   dispatch rules [<project> [--ship on|off] [--auto-approve <type,..>|none] [--lead <pin>|none] [--mode <mode>|default]]
-//                                                      a project's rules (by slug; its id when two projects share it)
+//   dispatch rules [<project> [--ship on|off] [--auto-approve <type,..>|none] [--lead <pin>|none] [--worker <pin>|none]
+//                  [--mode <mode>|default]]            a project's rules (by slug; its id when two projects share it); its
+//                                                      worker pin is for its tickets that carry no pin of their own
+//   dispatch policy <project>                          its delivery policy, read only, for a publisher (DispatchPolicy.cs): one
+//                                                      JSON line, or a plain reason and exit 1 when anything is missing,
+//                                                      ambiguous or off
+//   dispatch completion <ticket>                       its completion checks and what is verified of them, read only, for a
+//                                                      lead's completion check (DispatchCompletion.cs): one JSON line, or a
+//                                                      plain reason and exit 1
 //   dispatch queue <project>                           its leads, approvals waiting, by lead, dependencies, gaps, decisions
 //   dispatch appoint <ticket> --revision <n> --lead <thread> --source <reference>
 //                                                      the owner appoints a lead by hand
@@ -34,18 +41,19 @@ public static class DispatchCommand
 {
     public const string Usage = "dispatch status | configure --connection <id> [--board <id>] [--writes a,b] [--brief-file <f> | --no-brief] [--page-settings on|off] "
         + "[--grill-prompt <text> | --grill-prompt-file <f> | --no-grill-prompt] "
-        + "| pause|resume|off [--reason <text>] | orchestrator <thread>|none "
-        + "| rules [<project> [--ship on|off] [--auto-approve <type,..>|none] [--lead <pin>|none] [--mode <mode>|default]] | queue <project> "
+        + "| supervision [--review on|off] [--minutes N] [--archive off|all|THREAD] [--grace-minutes N] | pause|resume|off [--reason <text>] | orchestrator <thread>|none "
+        + "| rules [<project> [--ship on|off] [--auto-approve <type,..>|none] [--lead <pin>|none] [--worker <pin>|none] [--mode <mode>|default]] | policy <project> | completion <ticket> | queue <project> "
         + "| appoint <ticket> --revision <n> --lead <thread> --source <reference> | end <ticket>|<lead> --reason <text> | bind <lead> <thread> "
         + "| inbox [--all] | ack <notice>.. "
+        + "| routing [catalog [search] | orchestrator | <project> lead|worker] [set < policy.json] "
         + "| pool [auto | set < pool.json | reserve <instance>.. | orchestrator <pin>|none] "
         + "| limits | limit <target>|<instance>:<model> --until <time> | limit clear <target>|<instance>:<model> | moves [--all] | move <thread> <target> "
         + "(each with --connection <id> when more than one T3 dispatches)";
 
-    static readonly string[] Valued = ["--connection", "--board", "--writes", "--brief-file", "--reason", "--ship", "--auto-approve", "--lead", "--mode",
-        "--revision", "--source", "--until", "--person", "--page-settings", "--grill-prompt", "--grill-prompt-file"];
+    static readonly string[] Valued = ["--connection", "--board", "--writes", "--brief-file", "--reason", "--ship", "--auto-approve", "--lead", "--worker",
+        "--review", "--minutes", "--archive", "--grace-minutes", "--mode", "--revision", "--source", "--until", "--person", "--page-settings", "--grill-prompt", "--grill-prompt-file"];
 
-    public static async Task<int> Run(string[] args, TextReader input, TextWriter o, CancellationToken ct, NpgsqlDataSource? source = null)
+    public static async Task<int> Run(string[] args, TextReader input, TextWriter o, CancellationToken ct, NpgsqlDataSource? source = null, T3Runtime? runtime = null)
     {
         await using var owned = source is null ? NpgsqlDataSource.Create(Engine.EngineConnection()) : null;
         var db = source ?? owned!;
@@ -61,6 +69,71 @@ public static class DispatchCommand
             switch (plain.FirstOrDefault())
             {
                 case "status": await Status(store, o, ct); return 0;
+                case "supervision":
+                {
+                    var k = await Settings();
+                    int? Minutes(string key) => !args.Contains(key) ? null : int.TryParse(Option(key), out var n)
+                        ? n : throw new ConnectorRefused($"{key} requires a whole number of minutes.");
+                    bool? review = args.Contains("--review") ? Option("--review") switch
+                    { "on" => true, "off" => false, _ => throw new ConnectorRefused("--review takes on or off.") } : null;
+                    var archive = Option("--archive");
+                    if (args.Contains("--archive") && (string.IsNullOrEmpty(archive) || archive.StartsWith("--")))
+                        throw new ConnectorRefused("--archive takes off, all, or one exact thread id.");
+                    var cadence = Minutes("--minutes");
+                    var grace = Minutes("--grace-minutes");
+                    if (review.HasValue || archive is not null || cadence.HasValue || grace.HasValue)
+                        await store.SetSupervision(await Operator(), k.Connection, review, cadence, archive, grace, ct);
+                    o.WriteLine((await store.SupervisionStatus(k.Connection, ct)).ToJsonString());
+                    return 0;
+                }
+                case "routing":
+                {
+                    var settings = await Settings();
+                    var models = new ModelStore(db);
+                    var (pool, catalog, _) = await models.KeptPool(settings.Connection, ct);
+                    if (plain is ["routing","catalog",var query])
+                    {
+                        if (string.IsNullOrWhiteSpace(query) || query.Length > 120 || query.Any(char.IsControl))
+                            throw new ConnectorRefused("Supply a model name of up to 120 characters.");
+                        var connectors = new ConnectorStore(db);
+                        if (await connectors.Connection(settings.Connection,ct) is not { Live:true } live)
+                            throw new ConnectorRefused("The T3 connection is unavailable.");
+                        runtime ??= new T3Runtime(connectors,new AgentStore(db),new ConnectorCredentials(ConnectorCredentials.DefaultDirectory));
+                        await runtime.DiscoverModels(live,query,ct);
+                        (catalog,_) = await models.KeptOffer(settings.Connection,ct);
+                    }
+                    if (plain is ["routing","catalog"] or ["routing","catalog",_]) { o.WriteLine(catalog.Json().ToJsonString()); return 0; }
+                    if (plain is ["routing","orchestrator"])
+                    {
+                        var scoped = AccountRouting.Scope(pool,catalog,null,"orchestrator");
+                        var pick = ModelPool.Pick(scoped,catalog,await models.Limits(settings.Connection,ct),"orchestrator",Pin.Parse(pool.Orchestrator,bare:true),DateTimeOffset.UtcNow);
+                        o.WriteLine(new JsonObject { ["target"] = pick.Target is null ? null : Dispatcher.DelegateTarget(pick.Target), ["reason"] = pick.Reason }.ToJsonString());
+                        return pick.Target is null ? 1 : 0;
+                    }
+                    if (plain is ["routing", "orchestrator", "set"])
+                    {
+                        var row = JsonNode.Parse(await input.ReadToEndAsync(ct)) as JsonObject ?? throw new ConnectorRefused("Supply the orchestrator role.");
+                        var routing = pool.Routing?.DeepClone().AsObject() ?? throw new ConnectorRefused("Save the global account pools first.");
+                        routing["orchestrator"] = row;
+                        await models.SaveRouting(await Operator(), settings.Connection, null, null, routing, pool.Revision, false, ct);
+                        o.WriteLine(row.ToJsonString());
+                        return 0;
+                    }
+                    var set = plain.LastOrDefault() == "set";
+                    var words = set ? plain[..^1] : plain;
+                    if (words.Length != 1 && !(words.Length == 3 && words[2] is "lead" or "worker"))
+                        throw new ConnectorRefused("routing [catalog|orchestrator|<project> lead|worker] [set < policy.json]");
+                    Guid? project = words.Length == 3 ? await Project(store,words[1],ct) : null;
+                    var role = words.ElementAtOrDefault(2);
+                    if (set)
+                    {
+                        var json = JsonNode.Parse(await input.ReadToEndAsync(ct)) as JsonObject ?? throw new ConnectorRefused("Supply one policy object.");
+                        await models.SaveRouting(await Operator(),settings.Connection,project,role,json,pool.Revision,false,ct);
+                        (pool,_,_) = await models.KeptPool(settings.Connection,ct);
+                    }
+                    o.WriteLine((role is null ? pool.Routing : AccountRouting.Row(pool,project,role))?.ToJsonString() ?? "{}");
+                    return 0;
+                }
                 case "configure":
                 {
                     // Page settings alone change nothing else of the T3's row, and name the T3 only when more than one dispatches.
@@ -101,9 +174,24 @@ public static class DispatchCommand
                     return 0;
                 }
                 case "rules": return await RulesCommand(plain, Option, o, db, store, Settings, Operator, ct);
-                case "queue" when plain.Length == 2:
-                    o.WriteLine((await store.Queue(await Project(store, plain[1], ct), ct)).ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                // Read only, and nothing else on its line: no option, no T3, no login made.
+                case "policy" when args.Length == 2 && plain.Length == 2:
+                    o.WriteLine((await DispatchPolicy.Read(db, plain[1], ct)).ToJsonString());
                     return 0;
+                case "completion" when args.Length == 2 && plain.Length == 2:
+                    o.WriteLine((await DispatchCompletion.Read(db, plain[1], ct)).ToJsonString());
+                    return 0;
+                case "queue" when plain.Length == 2:
+                {
+                    var project = await Project(store, plain[1], ct);
+                    var queue = await store.Queue(project, ct);
+                    // Use the pool of the T3 that will actually dispatch the ticket. Its rules can be kept on another T3.
+                    var connection = await store.ConnectionOf(project, ct);
+                    queue["workers"] = connection is { } id && (Named() is not { } named || named == id)
+                        ? await Workers(db, id, project, ct) : null;
+                    o.WriteLine(queue.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+                    return 0;
+                }
                 case "appoint" when plain.Length >= 2 && Guid.TryParse(plain[1], out var ticket):
                 {
                     if (!int.TryParse(Option("--revision"), out var revision) || Option("--lead") is not { } thread || Option("--source") is not { } reference)
@@ -146,7 +234,7 @@ public static class DispatchCommand
                     {
                         var targets = pool.Targets.Where(t => t.Instance == l.Instance && (l.Model == "*" || t.Model == l.Model)).Select(t => t.Name).ToArray();
                         o.WriteLine($"{(targets.Length == 0 ? "(no target)" : string.Join(",", targets))} {l.Instance} {l.Model}{(l.Window is { } w ? $" window {w}" : "")} "
-                            + $"until {T3Runtime.Instant(l.Until)} ({l.UntilFrom}, {l.SetBy})");
+                            + $"until {T3Runtime.Instant(l.Until)} ({l.UntilFrom}, {l.SetBy}), observed {T3Runtime.Instant(l.ObservedAt)}");
                     }
                     return 0;
                 }
@@ -186,7 +274,8 @@ public static class DispatchCommand
                     var models = new ModelStore(db, await Operator());
                     var role = await models.RoleOf(k.Connection, plain[1], ct)
                         ?? throw new ConnectorRefused("Move only a thread dispatch follows: a worker in a dispatched lane, a running lead or the orchestrator.");
-                    var (pool, _, _) = await models.KeptPool(k.Connection, ct);
+                    var (pool, offer, _) = await models.KeptPool(k.Connection, ct);
+                    (pool, _) = await models.ForThread(pool, offer, k.Connection,plain[1],ct);
                     var target = pool.Targets.FirstOrDefault(t => t.Name == plain[2])
                         ?? throw new ConnectorRefused($"A target is one of {string.Join(", ", pool.Targets.Select(t => t.Name))}.");
                     var thread = await new AgentStore(db).Thread(k.Connection, plain[1], ct);
@@ -201,6 +290,7 @@ public static class DispatchCommand
         }
         catch (ConnectorRefused e) { o.WriteLine(e.Message); return 1; }
         catch (MemoryRefused e) { o.WriteLine(e.Message); return 1; }
+        catch (JsonException e) { o.WriteLine($"Invalid JSON: {e.Message}"); return 1; }
     }
 
     // A project by its slug, or its id when two share it.
@@ -233,6 +323,12 @@ public static class DispatchCommand
                 null => null, "none" => "",
                 var named => Pin.Parse(named)?.Text ?? throw new ConnectorRefused("A lead pin is model:<name>[@effort] (falls back) or model-require:<name>[@effort] (waits), or none."),
             };
+            // The pin of the project's tickets that carry none of their own (a ticket's own pin still comes first).
+            var worker = option("--worker") switch
+            {
+                null => null, "none" => "",
+                var named => Pin.Parse(named)?.Text ?? throw new ConnectorRefused("A worker pin is model:<name>[@effort] (falls back) or model-require:<name>[@effort] (waits), or none."),
+            };
             var mode = option("--mode") switch
             {
                 null => null, "default" => "",
@@ -240,18 +336,21 @@ public static class DispatchCommand
                 _ => throw new ConnectorRefused($"--mode is one of {string.Join(", ", T3Runtime.RuntimeModes)}, or default."),
             };
             var k = await settings();
-            if (ship is null && auto is null && lead is null && mode is null)
+            if (k.ModelPool?["routing"] is not null && (bool?)k.ModelPool["legacyImport"] != true && (lead is not null || worker is not null))
+                throw new ConnectorRefused("Set role accounts and models with dispatch routing <project> lead|worker set.");
+            if (ship is null && auto is null && lead is null && worker is null && mode is null)
             {
                 o.WriteLine($"{plain[1]}: {Rules((await work.Rules(null, ct))[project.ToString()] as JsonObject)}.");
                 return 0;
             }
-            if (lead is { Length: > 0 } && Pin.Parse(lead) is { } pin)
-            {
-                var (pool, _, _) = await new ModelStore(db).KeptPool(k.Connection, ct);
-                if (ModelPool.Resolve(pool.Targets, pin.Name) is null)
-                    o.WriteLine($"Note: {pin.Name} names no target or family of the pool now: {(pin.Require ? "its leads wait until it does" : "it is set aside until it does")}.");
-            }
-            var set = await work.SetRules(await @operator(), k.Connection, project, ship, auto, lead, mode, ct);
+            foreach (var (text, who) in new[] { (lead, "leads"), (worker, "workers") })
+                if (text is { Length: > 0 } && Pin.Parse(text) is { } pin)
+                {
+                    var (pool, _, _) = await new ModelStore(db).KeptPool(k.Connection, ct);
+                    if (ModelPool.Resolve(pool.Targets, pin.Name) is null)
+                        o.WriteLine($"Note: {pin.Name} names no target or family of the pool now: {(pin.Require ? $"its {who} wait until it does" : "it is set aside until it does")}.");
+                }
+            var set = await work.SetRules(await @operator(), k.Connection, project, ship, auto, lead, mode, ct, worker);
             o.WriteLine($"{plain[1]}: {Rules(set["rules"] as JsonObject)}"
                 + ((int?)set["withdrawn"] is > 0 and var n ? $"; {n} auto-approval(s) of types no longer listed withdrawn" : "") + ".");
             return 0;
@@ -260,6 +359,41 @@ public static class DispatchCommand
         if (all.Count == 0) o.WriteLine("No project rules: no lead merges and deploys without asking, and nothing is approved in advance.");
         foreach (var (project, rules) in all.OrderBy(p => p.Key, StringComparer.Ordinal)) o.WriteLine($"{await Slug(db, project, ct)} ({project}): {Rules(rules as JsonObject)}");
         return 0;
+    }
+
+    // The worker target of each of a project's approved tickets not finished, as its brief or an arrival names it now (from
+    // the pool and T3's models as the engine last read them): the pin it runs by and whose it is (the ticket's own, else the
+    // project's worker pin), and the target picked, or why it waits.
+    internal static async Task<JsonArray> Workers(NpgsqlDataSource db, Guid connection, Guid project, CancellationToken ct)
+    {
+        var models = new ModelStore(db);
+        var (pool, offer, _) = await models.KeptPool(connection, ct);
+        var limits = await models.Limits(connection, ct);
+        var projectPin = await models.WorkerPin(project, ct);
+        var now = DateTimeOffset.UtcNow;
+        var list = new JsonArray();
+        await using var cmd = db.CreateCommand("""
+            SELECT a.ticket,m.tags,a.model_choice::text FROM work_approvals a JOIN memory_work w ON w.memory_id=a.ticket JOIN memories m ON m.id=a.ticket
+            WHERE a.project_id=@p AND a.withdrawn_at IS NULL AND w.state NOT IN ('done','cancelled') ORDER BY a.given_at,a.ticket
+            """);
+        cmd.Parameters.AddWithValue("p", project);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var tags = r.GetFieldValue<string[]>(1);
+            var pin = Pin.ForWorker(tags, projectPin);
+            var scoped = AccountRouting.Scope(pool,offer,project,"worker",pin,r.IsDBNull(2) ? null : JsonNode.Parse(r.GetString(2))?.AsObject());
+            var pick = ModelPool.Pick(scoped, offer, limits, "worker", pin, now);
+            var target = pick.Target is { } t ? Dispatcher.DelegateTarget(t) : null;
+            if (target is not null) target["name"] = pick.Target!.Name;
+            list.Add(new JsonObject
+            {
+                ["ticket"] = r.GetGuid(0).ToString("D"), ["pin"] = pin?.Text,
+                ["pinFrom"] = Pin.Of(tags) is not null ? "ticket" : pin is not null ? "project" : null,
+                ["target"] = target, ["waits"] = pick.Target is null ? pick.Reason : null,
+            });
+        }
+        return list;
     }
 
     static async Task<string> Slug(NpgsqlDataSource db, string project, CancellationToken ct)
@@ -280,6 +414,7 @@ public static class DispatchCommand
         $"ship {((bool?)rules?["ship"] == true ? "on (its lead may merge and deploy without asking)" : "off (the owner merges and deploys)")}, auto-approve "
         + (rules?["autoApprove"] is JsonArray { Count: > 0 } types ? string.Join(",", types.Select(t => (string?)t)) : "none")
         + ((string?)rules?["lead"] is { } lead ? $", lead pin {lead}" : "")
+        + ((string?)rules?["worker"] is { } worker ? $", worker pin {worker}" : "")
         + ((string?)rules?["mode"] is { } mode ? $", leads ask for {mode}" : "");
 
     // A limit's key: a target of the pool (its instance and model; clearing one ends its instance's whole-instance limit
@@ -373,7 +508,7 @@ public static class DispatchCommand
                 : !inst.Usable ? $"instance unusable ({string.Join("; ", inst.Constraints)})" : inst.Model(t.Model) is null ? "model not listed" : "listed";
             var limit = ModelPool.LimitOn(limits, t.Instance, t.Model, now);
             o.WriteLine($"  {i + 1}. {t.Name}: {t.Instance} {t.Model}{(t.Effort is { } e ? $" @{e}" : "")}{(t.Option is { } op ? $" (option {op})" : "")}, family {t.Family ?? "unknown"}, {listed}"
-                + $"{(t.Reserve ? ", reserve" : "")}{(t.PinOnly ? ", pin only" : "")}{(limit is not null ? $", out of usage until {T3Runtime.Instant(limit.Until)} ({limit.UntilFrom})" : "")}"
+                + $"{(t.Reserve ? ", reserve" : "")}{(t.PinOnly ? ", pin only" : "")}{(limit is not null ? $", out of usage until {T3Runtime.Instant(limit.Until)} ({limit.UntilFrom}), observed {T3Runtime.Instant(limit.ObservedAt)}" : "")}"
                 + $"{(pool.PassedOver.TryGetValue(t.Name, out var passed) ? $", passed over since {T3Runtime.Instant(passed.At)}: T3 refused its options at launch (save the pool to try it again)" : "")}");
         }
         o.WriteLine($"Orchestrator's pin: {pool.Orchestrator ?? "none (it takes the list like any role)"}.");

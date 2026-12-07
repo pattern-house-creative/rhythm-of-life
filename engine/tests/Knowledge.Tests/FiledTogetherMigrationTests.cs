@@ -65,7 +65,7 @@ public sealed class FiledTogetherMigrationTests
         var config = TestSettings.Use();
         await new Principals(source).Install(config, default);
         var house = await Scoped.Principal(source, "filed-together-house", "harness");
-        var app = (await new Principals(source).SyncApp(Principals.NewToken(), default))!.Value;
+        var app = await Scoped.Principal(source, Principals.AppName, "app");
         var store = new MemoryStore(source);
         async Task<Guid> Ticket(string words, string type) =>
             (await store.CreateWork(house, new(words, [], Project: "demo-app"), type, "ready", null, null, MemoryLogins.Mcp, default)).Write.Id;

@@ -45,7 +45,9 @@ class HomeComposerTest {
     @Test fun capturingAProjectTaskReturnsToHomeAndClearsItsVerifiedDraft() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assumeTrue(context.packageName.endsWith(".fixture"))
-        val origin = "https://10.0.2.2:9444"
+        val arguments = InstrumentationRegistry.getArguments()
+        val host = if (arguments.getString("fixtureLoopback") == "true") "127.0.0.1" else "10.0.2.2"
+        val origin = "https://$host:${arguments.getString("fixturePort", "9443")}"
         val store = LauncherStore(context)
         val oldOrigin = store.origin
         val old = store.load()

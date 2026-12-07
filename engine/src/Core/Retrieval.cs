@@ -95,11 +95,16 @@ public sealed class Retrieval(Database db, ISourceValidation? validation = null,
             ORDER BY f.last_accepted_at DESC LIMIT 50
             """,ct);
         // Every connection the caller reads, with health and data age apart, as Sources & settings shows them (ConnectorStatus);
-        // the engine's build and the connectors this install knows only for a caller that reads anything at all.
+        // the engine's build and the connectors this install knows only for a caller that reads anything at all. The engine
+        // also says its schema (its newest migration) and when it started, so a client can tell that an update came after
+        // its session began (contracts/README.md 2.1, Answers across an update).
         var readable=await Knowledge.Connectors.ConnectorStatus.Readable(db.Source,principal,ct);
         var connections=await Knowledge.Connectors.ConnectorStatus.Overview(db.Source,RhythmConfig.Current,readable,ct);
+        var engine=connections["engine"]!.DeepClone().AsObject();
+        engine["schema"]=ModelStatus.Schema;
+        engine["started"]=ModelStatus.Started;
         var known=readable is null || readable.Count>0
-            ? ",\"engine\":"+connections["engine"]!.ToJsonString()+",\"connectors\":"+connections["connectors"]!.ToJsonString() : "";
+            ? ",\"engine\":"+engine.ToJsonString()+",\"connectors\":"+connections["connectors"]!.ToJsonString() : "";
         return "{\"jobs\":"+jobs+",\"ingest\":"+ingest+known+",\"connections\":"+connections["connections"]!.ToJsonString()+"}";
     }
     static void Bound(int n,int max) { if(n<1 || n>max) throw new ArgumentException($"Limit must be 1–{max}"); }

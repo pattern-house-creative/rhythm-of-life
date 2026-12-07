@@ -62,7 +62,7 @@ public sealed class ConnectorHost(ConnectorClient? client = null, string? dataDi
     {
         config = context.Config;
         store = new ConnectorStore(context.Db.Source);
-        credentials = new ConnectorCredentials(dataDirectory ?? Environment.GetEnvironmentVariable("RHYTHM_DATA") ?? "/var/lib/rhythm");
+        credentials = new ConnectorCredentials(dataDirectory ?? ConnectorCredentials.DefaultDirectory);
         runtime = new T3Runtime(store, new AgentStore(context.Db.Source), credentials, t3, t3SignIn) { Zone = Zone(config) };
         dispatch = new Dispatcher(new DispatchStore(context.Db.Source), runtime, store, new Principals(context.Db.Source));
     }

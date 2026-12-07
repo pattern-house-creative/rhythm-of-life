@@ -82,9 +82,11 @@ public sealed class MemoryShareToolDatabaseTests(DatabaseFixture fixture) : ICla
             var cafe = Id(await alex.Ok("remember", new { content = "DEMO: the fictional cafe opens at eight.", project = "share-tool-cafe" }));
             Assert.Equal("unknown", (string)(await sam.Refused("get", new { id = cafe }))["code"]!);
             var shared = await alex.Ok("share", new { id = cafe, expected_revision = 1 });
-            Assert.Equal(("shared", "household", 2, false, "share-tool-cafe", true), ((string)shared["scope"]!, (string)shared["owner"]!, (int)shared["revision"]!,
-                (bool)shared["unchanged"]!, (string)shared["project"]!["slug"]!, (bool)shared["project"]!["created"]!));
-            Assert.Null(shared["project"]!["name"]);
+            Assert.Equal(("shared", "household", 2, false), ((string)shared["scope"]!, (string)shared["owner"]!, (int)shared["revision"]!,
+                (bool)shared["unchanged"]!));
+            Assert.Null(shared["project"]);
+            Assert.Contains("shared without its private collection", (string)shared["message"]!);
+            Assert.DoesNotContain((await sam.Ok("list_projects"))["projects"]!.AsArray(), p => (string)p!["slug"]! == "share-tool-cafe");
             Assert.Contains("Shared into Family", (string)shared["message"]!);
             var got = (await sam.Ok("get", new { id = cafe }))["memory"]!;
             Assert.Equal(("alex", "household"), ((string)got["author"]!, (string)got["owner"]!));

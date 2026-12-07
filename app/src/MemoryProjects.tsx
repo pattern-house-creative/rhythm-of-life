@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { projectSlug } from "./memories";
 import type {
   MemoryProject,
@@ -7,8 +7,10 @@ import type {
   MemoryReads,
   MemoryScope,
 } from "./memories";
+import { CollectionPrivacy } from "./CollectionPrivacy";
+import { LockKeyhole } from "lucide-react";
 import { MemoryCapsuleCard } from "./MemoryCapsuleCard";
-import { counted, scopeName, when, whose } from "./memoryScreen";
+import { counted, scopeName, when } from "./memoryScreen";
 import type { MemoryTools } from "./memoryScreen";
 
 // Projects (SB-P6-01; upstream's projects page): the registry a person reads and keeps. Make one with a preview of its slug,
@@ -104,12 +106,14 @@ function Fields({
 }
 
 export function MemoryProjects({
+  resumeRevision,
   opened,
   setOpened,
   showMemories,
   deleted,
   tools,
 }: {
+  resumeRevision: number;
   // The project opened, by its id: kept in MemoryView, so it is still open back from a memory.
   opened: string | null;
   setOpened: (id: string | null) => void;
@@ -125,19 +129,22 @@ export function MemoryProjects({
   const [deleting, setDeleting] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, number>>({});
 
+  const loadStamp = useRef(0);
   async function load() {
+    const stamp = ++loadStamp.current;
     const reply = await tools.call<MemoryReads["projects"]>({
       op: "projects",
       archived: true,
     });
-    if (reply) setProjects(reply.projects);
+    if (stamp === loadStamp.current) setProjects(reply?.projects ?? null);
   }
 
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [resumeRevision]);
 
+  const countKey = (p: MemoryProject) => `${p.id}:${p.scope}:${p.revision}:${resumeRevision}`;
   const current = projects?.find((p) => p.id === opened) ?? null;
 
   // How many memories it holds: the list's own length, from the engine's own count.
@@ -152,13 +159,13 @@ export function MemoryProjects({
       })
       .then((reply) => {
         if (live && reply)
-          setCounts((c) => ({ ...c, [current.id]: reply.count }));
+          setCounts({ [countKey(current)]: reply.count });
       });
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current?.id, current?.revision]);
+  }, [current?.id, current?.revision, resumeRevision]);
 
   // Escape takes back a form or a question first.
   useEffect(() => {
@@ -298,7 +305,12 @@ export function MemoryProjects({
           setOpened(opened === p.id ? null : p.id);
         }}
       >
-        <span className="memory-preview">{p.name}</span>
+        <span className="memory-preview">
+          {p.scope === "private" && (
+            <LockKeyhole size={14} aria-label="Private" />
+          )}{" "}
+          {p.name}
+        </span>
         {p.updatedAt && (
           <time className="memory-when" dateTime={p.updatedAt}>
             {when(p.updatedAt)}
@@ -339,9 +351,9 @@ export function MemoryProjects({
               {p.description && (
                 <p className="source-content memory-text">{p.description}</p>
               )}
-              {counts[p.id] !== undefined && (
+              {counts[countKey(p)] !== undefined && (
                 <p className="memory-meta">
-                  {counted(counts[p.id], "memory", "memories")} in it.
+                  {counted(counts[countKey(p)], "memory", "memories")} in it.
                 </p>
               )}
               {deleting === p.id ? (
@@ -399,6 +411,16 @@ export function MemoryProjects({
                   <button onClick={() => setDeleting(p.id)}>Delete…</button>
                 </div>
               )}
+              {person &&
+                tools.sharing &&
+                (p.author === person || !p.author) && (
+                  <CollectionPrivacy
+                    key={p.id + ":" + p.revision}
+                    project={p}
+                    tools={tools}
+                    refresh={load}
+                  />
+                )}
               <MemoryCapsuleCard
                 name={`The ${p.slug} collection’s capsule`}
                 request={{
@@ -432,7 +454,7 @@ export function MemoryProjects({
           <Fields draft={making} setDraft={setMaking} making />
           {person && (
             <label className="memory-status-pick">
-              <span>Whose</span>
+              <span>Visibility</span>
               <select
                 value={making.scope}
                 onChange={(e) =>
@@ -442,10 +464,8 @@ export function MemoryProjects({
                   })
                 }
               >
-                <option value="private">
-                  {whose({ scope: "private", owner: person })}
-                </option>
-                <option value="shared">Family's</option>
+                <option value="private">Private</option>
+                <option value="shared">Household</option>
               </select>
             </label>
           )}

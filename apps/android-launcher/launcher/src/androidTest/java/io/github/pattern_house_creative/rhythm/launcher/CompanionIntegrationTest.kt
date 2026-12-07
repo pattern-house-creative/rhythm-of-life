@@ -8,6 +8,7 @@ import android.webkit.WebView
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import org.junit.*
@@ -52,8 +53,7 @@ class CompanionIntegrationTest {
         if (!active) return
         try { control("normal") } finally {
             // No reader waits in Recents for the next test.
-            ReaderActivity.closeAll(InstrumentationRegistry.getInstrumentation().targetContext)
-            rule.waitUntil(10000) { readerTasks().isEmpty() }
+            closeReaders()
             store.origin = ""; store.still=false; store.save(previous); store.homeAnchor = previousAnchor
             onMain { assertTrue(it.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0) }
         }
@@ -93,6 +93,12 @@ class CompanionIntegrationTest {
     private fun fromRecents() {
         readerTasks().single().moveToFront()
         rule.waitUntil(10000) { front() is ReaderActivity }
+    }
+    // What swiping the cards away in Recents does, so the next open starts a page anew.
+    private fun closeReaders() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.runOnMainSync { OpenPages.closeAll(instrumentation.targetContext) }
+        rule.waitUntil(10000) { readerTasks().isEmpty() }
     }
     private fun control(mode: String) {
         // Another fixture mode is another household state: nothing the launcher read before it answers after it.
@@ -143,8 +149,14 @@ class CompanionIntegrationTest {
         val shown = front()
         InstrumentationRegistry.getInstrumentation().runOnMainSync { shown.onBackPressedDispatcher.onBackPressed() }
         rule.mainClock.autoAdvance = true
-        // Back closes the reader and takes it out of Recents; Home comes back.
-        if (shown is ReaderActivity) rule.waitUntil(10000) { shown.isDestroyed && readerTasks().isEmpty() }
+        // Back goes Home and leaves the page in Recents. It is closed there, so each open in these tests starts anew.
+        if (shown is ReaderActivity) {
+            rule.waitUntil(10000) { front() is MainActivity }
+            assertFalse(shown.isDestroyed)
+            assertTrue(readerTasks().any { it.taskInfo.taskId == shown.taskId })
+            closeReaders()
+            rule.waitUntil(10000) { shown.isDestroyed }
+        }
         rule.waitForIdle()
     }
     private fun waitPreviewText(text: String) {
@@ -192,7 +204,7 @@ class CompanionIntegrationTest {
             assertEquals(pinned,store.load())
         }
         // An unreachable household and a refused one are told apart on Home's status line.
-        for((mode,status) in listOf("offline" to "Household unavailable · you can still open apps","denied" to "Household access denied")) {
+        for((mode,status) in listOf("offline" to "Household unavailable · you can still open apps","denied" to CONNECT_AGAIN)) {
             control(mode);onMain{it.recreate()};rule.mainClock.autoAdvance=true
             rule.waitUntil(15000){rule.onAllNodesWithText(status).fetchSemanticsNodes().isNotEmpty()}
             assertEquals(pinned,store.load())
@@ -216,7 +228,7 @@ class CompanionIntegrationTest {
         waitPreviewText("123");assertEquals(pinned,store.load())
     }
     private fun assertReaderViewport(dashboard:Boolean=false) {
-        // The reader translates into place for 500 ms on the Compose clock, independent of WebView readiness.
+        // What stands in front of a page until it has drawn fades on the Compose clock, independent of WebView readiness.
         rule.mainClock.advanceTimeBy(600)
         rule.onNodeWithText("Close · Home").assertDoesNotExist()
         onMain { a ->
@@ -226,7 +238,10 @@ class CompanionIntegrationTest {
             assertEquals(insets.left.toFloat(),location[0].toFloat(),3f)
             assertEquals("No native header may consume the reader viewport",insets.top.toFloat(),location[1].toFloat(),3f)
             assertEquals((a.window.decorView.width-insets.left-insets.right).toFloat(),v.width.toFloat(),3f)
-            assertEquals((a.window.decorView.height-insets.top-insets.bottom).toFloat(),v.height.toFloat(),3f)
+            // The bar stands under the page, above Android's own strip (README, The bar under a page).
+            val strip=a.window.decorView.rootWindowInsets.getInsets(android.view.WindowInsets.Type.navigationBars() or android.view.WindowInsets.Type.mandatorySystemGestures()).bottom
+            val bar=Ui.target.value*a.resources.displayMetrics.density
+            assertEquals(a.window.decorView.height-insets.top-strip-bar,v.height.toFloat(),3f)
             assertTrue(a.window.decorView.rootWindowInsets.isVisible(android.view.WindowInsets.Type.statusBars()))
             assertTrue(a.window.decorView.rootWindowInsets.isVisible(android.view.WindowInsets.Type.navigationBars()))
         }
@@ -316,13 +331,15 @@ class CompanionIntegrationTest {
                     when {
                         index==0 && round==0 -> back()
                         round==0 -> {
-                            // Home leaves the reader waiting in Recents; coming back shows the same page, then Back closes it.
+                            // Home leaves the reader waiting in Recents; coming back shows the same page.
                             home(); assertEquals(1,readerTasks().size)
                             fromRecents(); waitText(if(index==0)"Garden overview" else "Reading overview"); back()
                         }
                         else -> {
                             val actions=rule.onNodeWithTag("full-household").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsActions.CustomActions]
                             rule.runOnIdle{assertTrue(actions.first{it.label=="Return to Home"}.action())}
+                            rule.waitUntil(10000){front() is MainActivity}
+                            assertEquals(1,readerTasks().size); closeReaders()
                         }
                     }
                     rule.mainClock.autoAdvance=true;rule.waitForIdle()
@@ -667,11 +684,19 @@ class CompanionIntegrationTest {
     private fun Map<String, Int>.since(before: Map<String, Int>) =
         mapValues { (k, v) -> v - (before[k] ?: 0) }.filterValues { it > 0 }
 
+    // Home reads the household again each time it is returned to, its map last, and its cards show long before that: what
+    // it still asks for would be counted as the reader's.
+    private fun homeHasRead(): Map<String, Int> {
+        var last = addresses()
+        rule.waitUntil(20000) { Thread.sleep(1000); val now = addresses(); (now == last).also { last = now } }
+        return last
+    }
+
     @Test fun readerDrawsItsDashboardFirstWithItsOwnReadsOnlyAndEachOnce() {
         waitPreviewText("28 min")
         rule.mainClock.autoAdvance = true
         repeat(2) { round ->
-            val before = addresses()
+            val before = homeHasRead()
             rule.onNodeWithTag("tile:DASHBOARD:$board").performClick()
             waitText("Garden overview")
             Thread.sleep(1500)
@@ -683,7 +708,7 @@ class CompanionIntegrationTest {
             assertEquals("round $round: $read", 1, read["/api/dashboards?id=$board&version=1&data=1"])
             assertTrue("round $round: $read", read.keys.none { k ->
                 listOf("/api/graph", "/api/insights", "/api/observatory").any { k.startsWith(it) } ||
-                    (k.startsWith("/api/screens") && k != "/api/screens?studio=1") || k.contains("pins=1") || k.contains("cards=1") })
+                    (k.startsWith("/api/screens") && k != "/api/screens?studio=1") || k.contains("pins=1") || (k.startsWith("/api/") && k.contains("cards=1")) })
             back()
             assertTrue(readerTasks().isEmpty())
             waitPreviewText("28 min")
@@ -699,15 +724,16 @@ class CompanionIntegrationTest {
             return page
         }
         val original = reader()
-        onMain { original.evaluateJavascript("document.documentElement.dataset.retained = 'yes'", null) }
+        // Marks on the page and on the dashboard's own frame: loaded again, or taken out and put back, they would be gone.
+        val marked = "[document.documentElement, document.querySelector('iframe.dashboard-frame')]"
+        assertTrue(readerBoolean("($marked.forEach(e => e.dataset.retained = 'yes'), true)"))
         rule.mainClock.autoAdvance = true
         repeat(2) { round ->
             home()
             assertEquals("round $round", 1, readerTasks().size)
             fromRecents()
-            waitText("Garden overview")
             assertSame("round $round", original, reader())
-            assertTrue(readerBoolean("document.documentElement.dataset.retained === 'yes'"))
+            assertTrue("round $round", readerBoolean("$marked.every(e => e?.dataset.retained === 'yes')"))
         }
         // Recreated, as after Android ends the process, the reader opens the same dashboard again.
         rule.mainClock.autoAdvance = true
@@ -727,36 +753,493 @@ class CompanionIntegrationTest {
         rule.waitUntil(15000) { readerTasks().isEmpty() }
         home()
         rule.onNodeWithText("Rhythm OS").assertExists()
-        rule.waitUntil(15000) { rule.onAllNodesWithText("Household access denied").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(15000) { rule.onAllNodesWithText(CONNECT_AGAIN).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    @Test fun readerDropsOfflineContentAndReopensItsDashboardOnReconnect() {
+    @Test fun anOpenReaderStaysThroughLostSignalAndOneNotOpenYetSaysOffline() {
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         fun shell(command: String): String =
             android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
                 .bufferedReader().use { it.readText().trim() }
         val wifiOn = shell("settings get global wifi_on") == "1"
         val dataOn = shell("settings get global mobile_data") != "0"
+        val other = "00000000-0000-4000-8000-000000000002"
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
         rule.onNodeWithTag("tile:DASHBOARD:$board").performClick()
         waitText("Garden overview")
+        val marked = "[document.documentElement, document.querySelector('iframe.dashboard-frame')]"
+        assertTrue(readerBoolean("($marked.forEach(e => e.dataset.retained = 'yes'), true)"))
+        fun kept() = readerBoolean("$marked.every(e => e?.dataset.retained === 'yes')")
         rule.mainClock.autoAdvance = true
-        val task = front().taskId
+        val opened = front() as ReaderActivity
         try {
             shell("svc data disable")
             shell("svc wifi disable")
+            rule.waitUntil(15000) { connectivity.activeNetwork == null }
+            // In front, and back from Home: the page as it was, with nothing over it.
+            Thread.sleep(2000)
+            assertTrue(kept())
+            capture("reader-network-lost")
+            home(); fromRecents()
+            assertSame(opened, front())
+            assertTrue(kept())
+            rule.onNodeWithText("Offline · reconnect to open this view").assertDoesNotExist()
+            rule.onNodeWithText("Couldn't check your household access").assertDoesNotExist()
+            // A page that was not open has nothing to show yet, and opens as soon as the signal is back.
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                OpenPages.show(context, ReaderPage(origin, webDestination(origin, Tile(TileKind.DASHBOARD, other)), "Reading"))
+            }
             rule.waitUntil(15000) {
                 rule.onAllNodesWithText("Offline · reconnect to open this view").fetchSemanticsNodes().isNotEmpty()
             }
             onMain { assertTrue(webViews(it.window.decorView).isEmpty()) }
-            capture("reader-network-lost")
+            capture("reader-not-open-yet-offline")
         } finally {
             if (wifiOn) shell("svc wifi enable")
             if (dataOn) shell("svc data enable")
         }
-        waitText("Garden overview")
-        assertEquals(task, front().taskId)
-        assertEquals(1, readerTasks().size)
+        waitText("Reading overview")
+        rule.mainClock.autoAdvance = true
+        assertEquals(2, readerTasks().size)
+        readerTasks().single { it.taskInfo.taskId == opened.taskId }.moveToFront()
+        rule.waitUntil(10000) { front() === opened }
+        assertTrue(kept())
         capture("reader-network-restored")
+        back()
+    }
+
+    private fun reader(id: String) = ReaderPage(origin, webDestination(origin, Tile(TileKind.DASHBOARD, id)), "")
+    private fun picture(page: ReaderPage): android.graphics.Bitmap? {
+        var kept: android.graphics.Bitmap? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { kept = OpenPages.picture(page) }
+        return kept
+    }
+    private fun openingCovers() = rule.onAllNodesWithTag("page-cover").fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun eachPageLeavesItsPictureWhichGoesWithItsCardAndWithLostAccess() {
+        val first = reader(board)
+        val second = reader("00000000-0000-4000-8000-000000000002")
+        for ((page, words) in listOf(first to "Garden overview", second to "Reading overview")) {
+            rule.mainClock.autoAdvance = true
+            assertNull("no picture before it was left", picture(page))
+            rule.showOnHome("tile:DASHBOARD:${page.card.substringAfter(':')}")
+            rule.onNodeWithTag("tile:DASHBOARD:${page.card.substringAfter(':')}").performClick()
+            waitText(words)
+            rule.mainClock.autoAdvance = true
+            rule.waitUntil(15000) { !openingCovers() }
+            val box = android.graphics.Rect()
+            onMain { a -> webViews(a.window.decorView).last().getGlobalVisibleRect(box) }
+            home()
+            rule.waitUntil(5000) { picture(page) != null }
+            val kept = picture(page)!!
+            // The page's own box and nothing beside it, small, and of the page: many colours, not a blank surface.
+            assertTrue("${kept.width} x ${kept.height}", maxOf(kept.width, kept.height) <= PagePictures.SIDE)
+            assertEquals(box.width().toFloat() / box.height(), kept.width.toFloat() / kept.height, .01f)
+            val colours = mutableSetOf<Int>()
+            for (x in 0 until kept.width step 4) for (y in 0 until kept.height step 4) colours += kept.getPixel(x, y)
+            assertTrue("${colours.size} colours", colours.size > 20)
+            java.io.File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "page-picture-$words.png").outputStream()
+                .use { kept.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        assertNotNull(picture(first))
+        // One file each in the app's own cache, under names that say nothing, for a page whose process Android ended.
+        rule.waitUntil(5000) { pictureFiles().size == 2 && pictureFiles().all { it.matches(Regex("[0-9a-f]{32}-[0-9a-f]{16}")) } }
+        main { OpenPages.close(targetContext, first) }
+        rule.waitUntil(5000) { picture(first) == null && pictureFiles().size == 1 }
+        assertNotNull(picture(second))
+        control("denied")
+        readerTasks().single().moveToFront()
+        rule.waitUntil(15000) { readerTasks().isEmpty() }
+        assertNull(picture(second))
+        rule.waitUntil(5000) { pictureFiles().isEmpty() }
+    }
+
+    @Test fun aReaderIsUncoveredWhenItsPageSaysItHasDrawnAndNeverWaitsLongForOneThatDoesNot() {
+        val there = "Boolean(document.getElementById('root')?.firstElementChild)"
+        fun open(mode: String): Long {
+            control(mode)
+            rule.mainClock.autoAdvance = true
+            rule.onNodeWithTag("tile:DASHBOARD:$board").performClick()
+            rule.waitUntil(15000) { front() is ReaderActivity }
+            rule.waitUntil(20000) { runCatching { readerBoolean(there) }.getOrDefault(false) }
+            val since = android.os.SystemClock.uptimeMillis()
+            rule.waitUntil(15000) { !openingCovers() }
+            return android.os.SystemClock.uptimeMillis() - since
+        }
+        open("normal")
+        assertTrue(readerBoolean("document.documentElement.hasAttribute('data-rhythm-drawn')"))
+        assertTrue(readerBoolean("Boolean(document.querySelector('iframe.dashboard-frame.drawn'))"))
+        back()
+        // An install from before the mark opens as it did before it: as soon as its page is there.
+        val older = open("old-pages")
+        assertTrue("$older ms", older < 6000)
+        back()
+        // One that should say it and does not is shown as it is after a while.
+        val silent = open("never-drawn")
+        assertTrue("$silent ms", silent in 6000..12000)
+        back()
+    }
+
+    private val targetContext get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun <T> main(read: () -> T): T {
+        var answer: T? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { answer = read() }
+        @Suppress("UNCHECKED_CAST") return answer as T
+    }
+    private val pictureFolder get() = java.io.File(targetContext.cacheDir, PagePictures.FOLDER)
+    private fun pictureFiles() = pictureFolder.list().orEmpty().sorted()
+    private fun waiting(number: Int) = reader("00000000-0000-4000-8000-0000000001" + number.toString().padStart(2, '0'))
+    private fun running(page: ReaderPage): ReaderActivity = main {
+        val stages = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+        androidx.test.runner.lifecycle.Stage.values().filter { it != androidx.test.runner.lifecycle.Stage.DESTROYED }
+            .flatMap(stages::getActivitiesInStage).filterIsInstance<ReaderActivity>().single { it.page?.url == page.url }
+    }
+    private fun loaded(page: ReaderPage) = main { OpenPages.isLoaded(page) }
+    private fun bringForward(page: ReaderPage) {
+        rule.mainClock.autoAdvance = true
+        main { OpenPages.show(targetContext, page) }
+        rule.waitUntil(15000) { (front() as? ReaderActivity)?.page?.url == page.url }
+    }
+    private fun behindPicture() = rule.onAllNodesWithTag("page-picture").fetchSemanticsNodes().isNotEmpty()
+    private fun waitDrawn() = rule.waitUntil(25000) {
+        !openingCovers() && !behindPicture() && runCatching { readerBoolean("document.documentElement.hasAttribute('data-rhythm-drawn')") }.getOrDefault(false)
+    }
+    private fun address(page: ReaderPage) = running(page).let { reader -> main { reader.web.view?.url } }
+
+    @Test fun aPicturesFileOutlivesTheProcessForItsOwnCardAloneAndGoesWithTheLogin() {
+        control("signed-in")
+        val (first, second) = listOf(waiting(1), waiting(2))
+        fun leave(page: ReaderPage) { bringForward(page); waitDrawn(); home(); rule.waitUntil(5000) { picture(page) != null } }
+        leave(first); leave(second)
+        rule.waitUntil(5000) { pictureFiles().size == 2 }
+        // What the app's next process finds, for the very page alone. The first card was swiped away before it started.
+        java.io.File(pictureFolder, pictureFiles()[0] + ".part").writeText("half a picture")
+        val next = main { PagePictures().apply { follow(targetContext, listOf(second)) } }
+        assertEquals(1, pictureFiles().size)
+        assertNull(main { next.of(first) })
+        assertNull(main { next.of(second.copy(url = second.url + "x")) })
+        assertEquals(picture(second)!!.width, main { next.of(second) }!!.width)
+        // Nothing is kept of a page that shows a failure, its own or the reader's.
+        bringForward(second)
+        waitDrawn()
+        val was = picture(second)
+        evaluateReader("document.getElementById('root').insertAdjacentHTML('beforeend', '<p role=\"alert\">Made-up failure</p>')")
+        home(); Thread.sleep(1500)
+        assertSame(was, picture(second))
+        control("front-door")
+        bringForward(second)
+        rule.waitUntil(15000) { rule.onAllNodesWithText("Couldn't check your household access").fetchSemanticsNodes().isNotEmpty() }
+        home(); Thread.sleep(1500)
+        assertSame(was, picture(second))
+        // Someone else signed in.
+        control("signed-in-other")
+        main { OpenPages.show(targetContext, first) }
+        rule.waitUntil(15000) { readerTasks().isEmpty() && pictureFiles().isEmpty() }
+        assertNull(picture(second))
+        // The household's sign-in page, where someone else may: every picture goes when it opens, and it leaves none.
+        leave(first)
+        rule.waitUntil(5000) { pictureFiles().size == 1 }
+        val signIn = ReaderPage(origin, householdSignIn(origin), "Household sign-in")
+        bringForward(signIn)
+        rule.waitUntil(5000) { pictureFiles().isEmpty() && picture(first) == null }
+        rule.waitUntil(15000) { !openingCovers() }
+        home(); Thread.sleep(1500)
+        assertNull(picture(signIn))
+        assertTrue(pictureFiles().isEmpty())
+    }
+
+    // Three dashboards whose foot leads to the next one, to the next one at its fifth ticket, and to a star (fixture-server.mjs).
+    @Test fun aDashboardOpenedFromInsideAnotherGetsItsOwnCardAndTheFirstStaysAsItWas() {
+        control("signed-in")
+        val pages = (1..3).map { reader("00000000-0000-4000-8000-00000000020$it") }
+        // What the page says of itself: a mark it makes once as it loads, its tab, its open ticket and its scroll.
+        fun said(page: ReaderPage) = org.json.JSONObject(org.json.JSONTokener(evaluateIn(running(page).let { reader -> main { reader.web.view!! } },
+            "localStorage.getItem('rhythm-of-life.kept.${page.card.substringAfter(':')}')")).nextValue().toString())
+            .let { listOf(it.get("mark"), it.get("tab"), it.get("open"), it.getInt("scroll")) }
+        fun box() = android.graphics.Rect().also { box -> onMain { a -> webViews(a.window.decorView).last().getGlobalVisibleRect(box) } }
+        // A finger on the [button]th of the foot's three.
+        fun lead(button: Int) = box().let { box ->
+            val at = Offset(box.left + box.width() * (button + .5f) / 3, box.bottom - 24 * targetContext.resources.displayMetrics.density)
+            nativeStroke(at, at)
+        }
+        // Somewhere down the page, with the ticket there unfolded.
+        fun settleIn(page: ReaderPage): List<Any> {
+            val box = box()
+            nativeStroke(Offset(box.exactCenterX(), box.top + box.height() * .7f), Offset(box.exactCenterX(), box.top + box.height() * .3f), 300)
+            Thread.sleep(1200)
+            val ticket = Offset(box.exactCenterX(), box.exactCenterY())
+            nativeStroke(ticket, ticket)
+            rule.waitUntil(5000) { said(page).let { it[2] != -1 && it[3] as Int > 0 } }
+            Thread.sleep(500)
+            return said(page)
+        }
+        fun inFront(page: ReaderPage) {
+            rule.waitUntil(15000) { (front() as? ReaderActivity)?.page?.url == page.url }
+            waitDrawn()
+            assertTrue(address(page)!!.contains(page.card.substringAfter(':')))
+        }
+        bringForward(pages[0]); waitDrawn()
+        val left = mutableListOf(settleIn(pages[0]))
+        for (next in 1..2) {
+            lead(0)
+            inFront(pages[next])
+            assertEquals(next + 1, readerTasks().size)
+            assertEquals("the page that led here is as it was", left[next - 1], said(pages[next - 1]))
+            left += settleIn(pages[next])
+        }
+        // Each comes back as it was left, the first one from Home included, and none is loaded again.
+        home()
+        for (at in listOf(0, 2, 1)) { bringForward(pages[at]); inFront(pages[at]); assertEquals(left[at], said(pages[at])) }
+        // At a ticket: the second one is open already, and unfolds it without loading again.
+        bringForward(pages[0]); inFront(pages[0])
+        lead(1)
+        inFront(pages[1])
+        rule.waitUntil(5000) { said(pages[1])[2] == 4 }
+        assertEquals(left[1][0], said(pages[1])[0])
+        assertEquals(left[0], said(pages[0]))
+        // Closed, it opens at the ticket.
+        main { OpenPages.close(targetContext, pages[1]) }
+        bringForward(pages[0]); inFront(pages[0])
+        lead(1)
+        inFront(pages[1])
+        rule.waitUntil(5000) { said(pages[1]).let { it[0] != left[1][0] && it[2] == 4 } }
+        // A star opens in the sky's card.
+        bringForward(pages[0]); inFront(pages[0])
+        lead(2)
+        rule.waitUntil(15000) { (front() as? ReaderActivity)?.page?.card == "place:sky" }
+        assertEquals(4, readerTasks().size)
+        assertEquals(left[0], said(pages[0]))
+        // Asked for without a tap, nothing opens and the page stays.
+        bringForward(pages[0]); inFront(pages[0])
+        Thread.sleep(6000)
+        evaluateReader("window.open('/launcher.html?open=1#rhythm-launcher=dashboard:${pages[2].card.substringAfter(':')}', '_self'); 0")
+        Thread.sleep(1500)
+        assertEquals(pages[0].url, (front() as ReaderActivity).page?.url)
+        assertEquals(left[0], said(pages[0]))
+    }
+
+    @Test fun onceForgottenAnOpenPageLeavesNoPictureUntilTheHouseholdAnsweredAgain() {
+        val page = waiting(1)
+        val signIn = ReaderPage(origin, householdSignIn(origin), "Household sign-in")
+        bringForward(signIn)
+        val signInReader = running(signIn)
+        bringForward(page); waitDrawn()
+        val reader = running(page)
+        fun answered() = rule.waitUntil(10000) { main { reader.cleared == OpenPages.forgotten } }
+        answered()
+        // Everything is forgotten while the page is in front, checked and open. Its pause comes after that.
+        val before = main { OpenPages.forgotten }
+        main { signInReader.finishAndRemoveTask() }
+        rule.waitUntil(10000) { main { signInReader.isDestroyed && OpenPages.forgotten > before } }
+        assertSame(reader, front())
+        home(); Thread.sleep(1500)
+        assertNull(picture(page))
+        assertTrue(pictureFiles().isEmpty())
+        assertEquals("its card stays", 1, readerTasks().size)
+        // The next answered check gives it back.
+        bringForward(page); answered(); home()
+        rule.waitUntil(5000) { picture(page) != null && pictureFiles().size == 1 }
+        // Closed in front, one card or all of them, and paused only then: none, not even until the card has ended.
+        for (close in listOf({ OpenPages.close(targetContext, page) }, { OpenPages.closeAll(targetContext) })) {
+            bringForward(page); waitDrawn()
+            val closing = running(page)
+            rule.waitUntil(10000) { main { closing.cleared == OpenPages.forgotten } }
+            main { close(); closing.keepPicture() }
+            val until = android.os.SystemClock.uptimeMillis() + 1500
+            while (android.os.SystemClock.uptimeMillis() < until) { assertNull(picture(page)); Thread.sleep(10) }
+            assertTrue(pictureFiles().isEmpty())
+            rule.waitUntil(10000) { readerTasks().isEmpty() && front() is MainActivity }
+        }
+    }
+
+    @Test fun pagesDroppedForMemoryKeepTheirCardsAndComeBackBehindTheirPictures() {
+        val pages = (1..4).map(::waiting)
+        for (page in pages) { bringForward(page); waitDrawn(); home(); rule.waitUntil(5000) { picture(page) != null } }
+        assertTrue("with room every one of them stays", pages.all(::loaded))
+        val first = running(pages[0])
+        main { (targetContext.applicationContext as android.app.Application)
+            .onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) }
+        assertTrue("leaving the screen alone drops nothing", pages.all(::loaded))
+        @Suppress("DEPRECATION")
+        main { (targetContext.applicationContext as android.app.Application)
+            .onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) }
+        assertEquals("the three used last stay", listOf(false, true, true, true), pages.map(::loaded))
+        assertEquals(4, readerTasks().size)
+        assertTrue(main { webViews(first.window.decorView).isEmpty() })
+        // Back behind how it was left, with the mark that says it is a return, and as one of those used last.
+        val waitingBefore = fixtureReads("/launcher.html")
+        bringForward(pages[0])
+        assertSame(first, front())
+        assertTrue(behindPicture())
+        assertFalse(openingCovers())
+        capture("reader-back-behind-picture")
+        waitDrawn()
+        assertEquals(pages[0].returnUrl, address(pages[0]))
+        assertEquals(1, fixtureReads("/launcher.html") - waitingBefore)
+        home()
+        main { OpenPages.makeRoom(targetContext, short = true) }
+        assertEquals(listOf(true, false, true, true), pages.map(::loaded))
+        // An install from before the mark opens its page as it always did.
+        control("old-pages")
+        bringForward(pages[1])
+        // It has no mark to wait for, so it may be drawn before anyone can look for its picture.
+        rule.waitUntil(25000) { running(pages[1]).web.drawn && !behindPicture() }
+        assertEquals(pages[1].url, address(pages[1]))
+        // A reader Android itself made again is a return too.
+        control("normal")
+        onMain { it.recreate() }
+        rule.waitUntil(15000) { runCatching { running(pages[1]) }.isSuccess && behindPicture() }
+        waitDrawn()
+        assertEquals(pages[1].returnUrl, address(pages[1]))
+    }
+
+    @Test fun aDroppedPageWithoutSignalWaitsBehindItsPictureAndOpensOnceThereIsSome() {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+            .bufferedReader().use { it.readText().trim() }
+        val page = waiting(1)
+        bringForward(page); waitDrawn(); home()
+        rule.waitUntil(5000) { picture(page) != null }
+        val reader = running(page)
+        // As the limit does it: never while the reader is still leaving the screen.
+        fun drop() {
+            rule.waitUntil(5000) { main { !reader.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) } }
+            main { reader.web.drop() }
+        }
+        drop()
+        val connectivity = targetContext.getSystemService(android.net.ConnectivityManager::class.java)
+        try {
+            shell("svc data disable"); shell("svc wifi disable")
+            rule.waitUntil(15000) { connectivity.activeNetwork == null }
+            bringForward(page)
+            // What is seen over the picture is what a screen reader is told of it: that this is not the page.
+            fun says(words: String) = rule.onAllNodesWithContentDescription(words).fetchSemanticsNodes().isNotEmpty()
+            rule.waitUntil(5000) { says(NO_SIGNAL) }
+            assertTrue(behindPicture())
+            rule.onNodeWithTag("picture-notice", useUnmergedTree = true).assertIsDisplayed()
+            rule.onNodeWithContentDescription("Opening this page").assertDoesNotExist()
+            capture("reader-dropped-no-signal")
+            // It stands for the page for a while only. Then the words stand alone.
+            rule.mainClock.advanceTimeBy(OPEN_MS)
+            rule.waitUntil(5000) { !behindPicture() }
+            rule.onNodeWithText(NO_SIGNAL_NO_VIEW).assertExists()
+            capture("reader-dropped-no-signal-later")
+        } finally { shell("svc wifi enable"); shell("svc data enable") }
+        waitDrawn()
+        assertEquals(page.returnUrl, address(page))
+        // Signal and no answer: the reader says so, with a way to go on.
+        home()
+        drop()
+        control("offline")
+        bringForward(page)
+        rule.waitUntil(40000) { rule.onAllNodesWithText("Try again").fetchSemanticsNodes().isNotEmpty() }
+        assertFalse(behindPicture())
+        control("normal")
+        rule.onNodeWithText("Try again").performClick()
+        waitDrawn()
+        // It answers slowly: the picture says what it is.
+        home()
+        drop()
+        control("slow")
+        bringForward(page)
+        rule.waitUntil(5000) { behindPicture() }
+        // The words come by the test's clock and the page by the household's, 1.8 seconds an answer.
+        rule.mainClock.advanceTimeBy(LATE_MS)
+        rule.waitUntil(5000) { rule.onAllNodesWithContentDescription(REOPENING).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(behindPicture())
+        capture("reader-dropped-reopening")
+        control("normal")
+        waitDrawn()
+        // Made again by Android while nobody answers: the picture says so, and the page comes once somebody does.
+        control("offline")
+        onMain { it.recreate() }
+        rule.waitUntil(15000) { rule.onAllNodesWithContentDescription(NO_ANSWER).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(behindPicture())
+        capture("reader-again-no-answer")
+        control("normal")
+        waitDrawn()
+    }
+
+    @Test fun anEndedRendererLeavesEveryCardAndThePagesLoadAgain() {
+        Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 29)
+        val stopped = "Android System WebView stopped. Your apps are still available."
+        val (first, second) = listOf(waiting(1), waiting(2))
+        bringForward(first); waitDrawn(); home(); rule.waitUntil(5000) { picture(first) != null }
+        bringForward(second); waitDrawn()
+        val shown = front() as ReaderActivity
+        val ended = main { shown.web.view!! }
+        assertTrue(main { ended.webViewRenderProcess?.terminate() == true })
+        // The one looked at loads again by itself; the one that waits does when it is returned to.
+        rule.waitUntil(15000) { main { shown.web.view.let { it != null && it !== ended } } }
+        waitDrawn()
+        rule.onNodeWithText(stopped).assertDoesNotExist()
+        assertEquals(second.returnUrl, address(second))
+        assertFalse(loaded(first))
+        assertEquals(2, readerTasks().size)
+        home(); bringForward(first)
+        assertTrue(behindPicture())
+        waitDrawn()
+        assertEquals(first.returnUrl, address(first))
+        // Again and again in front of the person: theirs to open.
+        val again = running(first)
+        assertTrue(main { again.web.view!!.webViewRenderProcess?.terminate() == true })
+        rule.waitUntil(15000) { rule.onAllNodesWithText(stopped).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Try again").performClick()
+        waitDrawn()
+    }
+
+    @Test fun pagesStandStillWhileAnotherAppIsInFrontAndGoOnWithTheLauncher() {
+        val page = waiting(1)
+        bringForward(page); waitDrawn()
+        val ticking = "window.ticks = 0; setInterval(() => window.ticks++, 200); true"
+        assertTrue(readerBoolean(ticking))
+        val reader = running(page)
+        val view = main { reader.web.view!! }
+        fun counted(view: WebView, time: Long): Int {
+            val before = evaluateIn(view, "window.ticks").toInt()
+            Thread.sleep(time)
+            return evaluateIn(view, "window.ticks").toInt() - before
+        }
+        fun away() {
+            targetContext.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            rule.waitUntil(15000) { main { !reader.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) } }
+            Thread.sleep(1000)
+        }
+        assertTrue(counted(view, 2000) >= 5)
+        away()
+        assertEquals("nothing ticks behind another app", 0, counted(view, 4000))
+        bringForward(page)
+        assertTrue(counted(view, 2000) >= 5)
+        // The last page was dropped meanwhile: Home's own pages go on all the same.
+        away()
+        main { reader.web.drop() }
+        home()
+        rule.waitUntil(15000) { previewCards().isNotEmpty() }
+        val preview = previewCards().first()
+        evaluateIn(preview, ticking)
+        assertTrue(counted(preview, 3000) >= 2)
+    }
+
+    @Test fun anAnswerThatIsNotTheHouseholdsCoversAnOpenReaderUntilACheckPasses() {
+        rule.onNodeWithTag("tile:DASHBOARD:$board").performClick()
+        waitText("Garden overview")
+        rule.mainClock.autoAdvance = true
+        home()
+        control("front-door")
+        fromRecents()
+        rule.waitUntil(15000) { rule.onAllNodesWithText("Couldn't check your household access").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("An answer that is nobody's refusal closes no card", 1, readerTasks().size)
+        capture("reader-not-the-household")
+        // Asked again with the same answer, it stays covered.
+        rule.onNodeWithText("Try again").performClick()
+        rule.waitUntil(15000) { rule.onAllNodesWithText("Couldn't check your household access").fetchSemanticsNodes().isNotEmpty() }
+        control("normal")
+        rule.onNodeWithText("Try again").performClick()
+        waitText("Garden overview")
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithText("Couldn't check your household access").assertDoesNotExist()
         back()
     }
 
@@ -766,10 +1249,13 @@ class CompanionIntegrationTest {
         rule.mainClock.autoAdvance = true
         home()
         assertEquals(1, readerTasks().size)
+        rule.waitUntil(15000) { livePages.value >= 3 }
         rule.onNodeWithContentDescription("Settings").performClick()
         rule.onNodeWithText("Household connection").performClick()
         rule.onNodeWithText("Disconnect and clear web session").performScrollTo().performClick()
-        rule.waitUntil(10000) { store.origin.isEmpty() && readerTasks().isEmpty() }
+        rule.waitUntil(10000) { store.origin.isEmpty() && readerTasks().isEmpty() && pictureFiles().isEmpty() }
+        // The reader's page and Home's are gone. The Home this test began with is stopped behind it, with its two previews.
+        rule.waitUntil(10000) { livePages.value <= 2 }
         rule.waitUntil(10000) { rule.onAllNodesWithContentDescription("Settings").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(readerTasks().isEmpty())
     }
@@ -850,7 +1336,7 @@ class CompanionIntegrationTest {
         control("graph-denied")
         rule.onNodeWithTag("swipe-search").performClick()
         rule.onNodeWithTag("search-input").performTextInput("garden")
-        rule.waitUntil(15000) { rule.onAllNodesWithText("Household access denied").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(15000) { rule.onAllNodesWithText(CONNECT_AGAIN).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("drawer-handle").performClick()
         onMain { assertTrue(webViews(it.window.decorView).isEmpty()) }
     }
@@ -862,6 +1348,9 @@ class CompanionIntegrationTest {
         onMain { it.recreate() }
         rule.onNodeWithTag("tile:${sheet.key}").performClick()
         waitText("Open original")
+        // A tap reaches the page once its cover has faded.
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(15000) { !openingCovers() }
         val original = "https://docs.google.com/spreadsheets/d/synthetic-sheet/edit"
         assertTrue(readerBoolean("document.querySelector('.explorer-reader input').value === '$original' && !document.querySelector('.explorer-reader iframe')"))
         val target = AtomicReference<Offset>()
@@ -911,10 +1400,88 @@ class CompanionIntegrationTest {
         rule.onNodeWithTag("tile:${sheet.key}").assertExists()
     }
 
+    // Open in T3 (mode t3-links, fixture-server.mjs): the dashboard's own buttons ask for its sessions feed's links. Only the
+    // one under the household's own linkPrefix goes to Android; the others are refused with a notice, and the page stays.
+    @Test fun openInT3HandsTheHouseholdsLinkToAndroidAndRefusesAnyOtherWithThePageKept() {
+        val saved = store.load()
+        val id = "00000000-0000-4000-8000-000000000003"
+        val t3 = "https://t3.example.invalid/threads/env-fixture/thread-1"
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val received = ArrayBlockingQueue<android.content.Intent>(8)
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? {
+                if (intent.action == android.content.Intent.ACTION_VIEW) received.offer(intent)
+                return null // Let Android open it as it would on a phone.
+            }
+        }
+        try {
+            control("t3-links")
+            val html = """<style>body{margin:0;background:#14252b}button{position:fixed;left:0;width:100%;height:96px;font-size:20px}#t3{top:0}#shaped{top:120px}#plain{top:240px}</style><button id="t3">Open in T3</button><button id="shaped">Open elsewhere</button><button id="plain">Open a page</button><script>let links={};for(const name of ['t3','shaped','plain'])document.getElementById(name).addEventListener('click',()=>rhythm.openLink(links[name]));rhythm.onData(d=>{for(const s of d.feeds.agents.sessions)links[s.thread]=s.link})</script>"""
+            val draft = org.json.JSONObject().put("title", "Agent fixture").put("description", "Synthetic Open in T3 test").put("html", html)
+                .put("feeds", org.json.JSONArray().put(org.json.JSONObject().put("name", "agents").put("kind", "sessions")))
+            postFixture("/__fixture/create", draft.toString())
+            store.save(saved.showPreview(id)); onMain { it.recreate() }; rule.mainClock.autoAdvance = true
+            rule.showOnHome("tile:DASHBOARD:$id"); rule.onNodeWithTag("tile:DASHBOARD:$id").performClick()
+            waitText("Agent fixture"); assertReaderViewport(true)
+            rule.waitUntil(10000) { readerBoolean("Boolean(document.querySelector('iframe.dashboard-frame.drawn'))") }
+            // A mark on the reader's page: a page that was loaded again, or taken away, would lose it.
+            assertTrue(readerBoolean("(window.__fixtureKept = 'kept', true)"))
+            fun kept() = readerBoolean("window.__fixtureKept === 'kept' && Boolean(document.querySelector('iframe.dashboard-frame.drawn'))")
+            val frame = android.graphics.Rect()
+            onMain { a -> webViews(a.window.decorView).last().getGlobalVisibleRect(frame) }
+            val position = org.json.JSONObject(org.json.JSONTokener(evaluateReader(
+                "(()=>{const r=document.querySelector('.full-screen.native-reader .dashboard-frame').getBoundingClientRect();return JSON.stringify({x:r.left+r.width/2,top:r.top,w:innerWidth})})()"
+            )).nextValue().toString())
+            val scale = frame.width() / position.getDouble("w").toFloat()
+            fun button(y: Int) = Offset(frame.left + position.getDouble("x").toFloat() * scale,
+                frame.top + (position.getDouble("top").toFloat() + y) * scale)
+            instrumentation.addMonitor(monitor)
+            val connectionsBefore = fixtureReads("/api/connections")
+
+            // The household's own T3 link: Android gets exactly it, as a browser would, and Back returns to the same page.
+            rule.mainClock.autoAdvance = true
+            nativeStroke(button(48), button(48))
+            val outgoing = requireNotNull(received.poll(15, TimeUnit.SECONDS)) { "Open in T3 handed nothing to Android" }
+            assertEquals(t3, outgoing.dataString)
+            assertTrue(outgoing.hasCategory(android.content.Intent.CATEGORY_BROWSABLE))
+            assertNull("A T3 link is not forced into a browser: the T3 app may take it", outgoing.selector)
+            assertTrue("The launcher asked its household which links it vouches for", fixtureReads("/api/connections") > connectionsBefore)
+            val automation = instrumentation.uiAutomation
+            val own = instrumentation.targetContext.packageName
+            rule.waitUntil(15000) { automation.rootInActiveWindow?.packageName.let { it != null && it != own } }
+            assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+            rule.waitUntil(15000) { automation.rootInActiveWindow?.packageName == own }
+            rule.waitUntil(15000) { front() is ReaderActivity }
+            rule.waitUntil(15000) { kept() }
+
+            // A link shaped like a session's at another address, and a plain page elsewhere: refused, said, the page kept.
+            for (y in listOf(168, 288)) {
+                rule.mainClock.autoAdvance = true
+                nativeStroke(button(y), button(y))
+                rule.waitUntil(15000) { rule.onAllNodesWithTag("link-notice").fetchSemanticsNodes().isNotEmpty() }
+                rule.onNodeWithText(LINK_REFUSED).assertExists()
+                capture("open-in-t3-refused-$y")
+                assertNull("A refused link reached Android", received.poll(1, TimeUnit.SECONDS))
+                assertTrue(kept())
+                rule.onNodeWithText("This sign-in or link leaves your household. External navigation is not supported.").assertDoesNotExist()
+                rule.waitUntil(15000) { rule.onAllNodesWithTag("link-notice").fetchSemanticsNodes().isEmpty() }
+            }
+            back()
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            store.save(saved); postFixture("/__fixture/reset-created"); control("normal"); rule.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun failuresLoadingAndInterruptedOpenStayRecoverable() {
         control("slow")
         rule.showOnHome("tile:STAR:$star");rule.onNodeWithTag("tile:STAR:$star").performTouchInput { click(center) }
-        rule.onAllNodesWithText("Opening household…").onLast().assertExists(); capture("loading")
+        rule.waitUntil(5000) { openingCovers() }
+        // Its own name stands there, and no words about the household.
+        rule.onNode(hasText("Opening household…") and hasAnyAncestor(hasTestTag("full-household"))).assertDoesNotExist()
+        rule.onNodeWithTag("page-cover").assert(SemanticsMatcher("says what opens") { node ->
+            node.config.getOrElse(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription) { emptyList() }.any { it.startsWith("Opening ") }
+        }); capture("loading")
         back(); Thread.sleep(2200)
         rule.onNodeWithText("Rhythm OS").assertExists()
         control("old")
@@ -928,7 +1495,7 @@ class CompanionIntegrationTest {
         rule.onNode(hasText("Try again") and hasAnyAncestor(hasTestTag("full-household"))).performClick(); waitText("Fixture source opened successfully"); back()
         control("offline")
         rule.onNodeWithTag("tile:STAR:$star").performTouchInput { click(center) }
-        rule.waitUntil(12000) { rule.onAllNodesWithText("Cannot verify household access").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(12000) { rule.onAllNodesWithText("Couldn't check your household access").fetchSemanticsNodes().isNotEmpty() }
         capture("offline")
         control("normal")
         rule.onNode(hasText("Try again") and hasAnyAncestor(hasTestTag("full-household"))).performClick()
@@ -1073,8 +1640,14 @@ class CompanionIntegrationTest {
             assertEquals(before,store.load());capture(mode)
         }
         control("denied");onMain{it.recreate()}
-        rule.waitUntil(15000){rule.onAllNodesWithText("Household access denied").fetchSemanticsNodes().isNotEmpty()}
+        rule.waitUntil(15000){rule.onAllNodesWithText(CONNECT_AGAIN).fetchSemanticsNodes().isNotEmpty()}
         rule.onNodeWithText("A small window for your garden").assertDoesNotExist()
+        // Said once, with the way to where the household is connected.
+        rule.onNodeWithText(INSIGHT_LOST).assertExists()
+        rule.onNodeWithTag("connect-again").assertHeightIsAtLeast(48.dp);capture("access-lost")
+        rule.onNodeWithTag("connect-again").performClick()
+        rule.onNodeWithText("Household connection").assertExists();rule.onNodeWithText(ADDRESS_LABEL).assertExists()
+        rule.onNodeWithText("Back").performClick();rule.onNodeWithText("Done").performClick()
         control("normal");onMain{it.recreate()}
         rule.waitUntil(15000){rule.onAllNodesWithText("A small window for your garden").fetchSemanticsNodes().isNotEmpty()}
     }
@@ -1150,6 +1723,43 @@ class CompanionIntegrationTest {
         }
         return loaded.get(15, TimeUnit.SECONDS)
     }
+    // How many files of that cache name `url`. Asked of the phone's storage, so that looking loads nothing.
+    private fun cacheFiles(url: String): Int = targetContext.dataDir.walkTopDown()
+        .filter { it.isFile && it.path.contains("/HTTP Cache/Cache_Data/") }
+        .count { file -> runCatching { file.inputStream().use { val head = ByteArray(512); String(head, 0, it.read(head).coerceAtLeast(0), Charsets.ISO_8859_1) }.contains(url) }.getOrDefault(false) }
+    // The service workers and the stores of Cache Storage that WebView has for the household's address, as "workers,stores".
+    private fun workersKept(): String {
+        val answer = java.util.concurrent.CompletableFuture<String>()
+        instrumentation.runOnMainSync {
+            val view = WebView(instrumentation.targetContext)
+            // The view is in no window, so its own postDelayed would wait for one.
+            val later = android.os.Handler(android.os.Looper.getMainLooper())
+            view.settings.javaScriptEnabled = true
+            fun ask() {
+                view.evaluateJavascript("window.workersKept || ''") { said ->
+                    if (said.trim('"').isEmpty()) later.postDelayed({ ask() }, 100)
+                    else { answer.complete(said.trim('"')); view.destroy() }
+                }
+            }
+            view.webViewClient = object : android.webkit.WebViewClient() {
+                override fun onPageFinished(v: WebView, url: String) {
+                    v.evaluateJavascript("Promise.all([navigator.serviceWorker.getRegistrations(), caches.keys()])" +
+                        ".then(([workers, stores]) => { window.workersKept = workers.length + ',' + stores.length }," +
+                        " failure => { window.workersKept = String(failure) }); 0", null)
+                    ask()
+                }
+            }
+            // Not a page of the app: it registers nothing itself, and a worker would let it through.
+            view.loadUrl("$origin/launcher-companion.json")
+        }
+        return answer.get(15, TimeUnit.SECONDS)
+    }
+    // What a worker keeps of the household: its scripts and its Cache Storage. (A refused worker leaves only WebView's own log of
+    // the refusal and empty indexes, which go when the launcher next starts.)
+    private fun workerFiles(): List<String> = targetContext.dataDir.walkTopDown()
+        .filter { it.isFile && (it.path.contains("/Service Worker/CacheStorage/") || it.path.contains("/Service Worker/ScriptCache/")) }
+        .filter { it.name != "index" && it.name != "the-real-index" }
+        .map { it.relativeTo(targetContext.dataDir).path }.toList()
     private fun shell(command: String): String =
         android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
             .bufferedReader().use { it.readText().trim() }
@@ -1180,6 +1790,7 @@ class CompanionIntegrationTest {
             "performance.getEntriesByType('resource').map(e => e.name).find(n => /\\/assets\\/[^?#]+\\.js$/.test(n)) || ''").trim('"')
         assertTrue(script, script.startsWith("$origin/assets/"))
         assertTrue("A script the previews loaded is kept", cachedOnly(script))
+        rule.waitUntil(10000) { cacheFiles(script) > 0 }
         // New preview documents take the app's scripts and styles from the cache: under 20 KB of them over the network.
         repeat(2) { round ->
             onMain { it.recreate() }
@@ -1199,10 +1810,64 @@ class CompanionIntegrationTest {
         rule.onNodeWithText("Disconnect and clear web session").performScrollTo().performClick()
         rule.waitUntil(10000) { store.origin.isEmpty() }
         val end = android.os.SystemClock.uptimeMillis() + 15000
-        while (cachedOnly(script)) {
-            assertTrue("The cache still holds the household's scripts after signing out", android.os.SystemClock.uptimeMillis() < end)
-            Thread.sleep(250)
+        do {
+            assertTrue("After signing out ${livePages.value} pages are left and the cache holds ${cacheFiles(script)} of the household's scripts",
+                android.os.SystemClock.uptimeMillis() < end)
+            // Home drops its previews with its next frame, and only then is the cache cleared.
+            rule.waitForIdle(); Thread.sleep(250)
+        } while (livePages.value > 0 || cacheFiles(script) > 0)
+    }
+
+    @Test fun signingInThroughTheHouseholdsPageAndOutAgainLeavesNoServiceWorkerAndNoCacheStorage() {
+        control("sign-in")
+        fun connection() {
+            rule.onNodeWithContentDescription("Settings").performClick()
+            rule.onNodeWithText("Household connection").performClick()
         }
+        connection()
+        rule.waitUntil(15000) { rule.onAllNodesWithText("Open household sign-in").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Open household sign-in").performScrollTo().performClick()
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(15000) { front() is ReaderActivity }
+        val asked = fixtureReads("/sw.js")
+        // The code typed as a person types it: React hears the field's input event.
+        rule.waitUntil(20000) { evaluateReader("(() => { const field = document.querySelector('.household-signin input'); if (!field) return false;" +
+            " Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'FIXT-URES-CODE');" +
+            " field.dispatchEvent(new Event('input', {bubbles: true})); return true })()") == "true" }
+        rule.waitUntil(5000) { evaluateReader("(() => { const go = document.querySelector('.household-signin-primary'); if (!go || go.disabled) return false;" +
+            " go.click(); return true })()") == "true" }
+        rule.waitUntil(15000) { kotlinx.coroutines.runBlocking { runCatching { HouseholdClient(origin).signedIn() }.getOrNull()?.label == "Fixture person" } }
+        // Signed in, the page is the whole app. It asked for its worker as it opened, and asks again here for the answer.
+        rule.waitUntil(20000) { evaluateReader("document.readyState === 'complete' && !document.querySelector('.household-signin')") == "true" }
+        evaluateReader("navigator.serviceWorker.register('/sw.js').then(() => { window.workerSaid = 'let in' }, () => { window.workerSaid = 'refused' }); 0")
+        rule.waitUntil(15000) { evaluateReader("window.workerSaid || ''").trim('"').isNotEmpty() }
+        assertEquals("refused", evaluateReader("window.workerSaid").trim('"'))
+        assertEquals("The launcher answers for the worker's script itself", asked, fixtureReads("/sw.js"))
+        assertEquals("0,0", workersKept())
+        home()
+        connection()
+        rule.waitUntil(15000) { rule.onAllNodesWithText("Signed in as Fixture person").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Sign out").performScrollTo().performClick()
+        rule.waitUntil(15000) { rule.onAllNodesWithText(signedOutNotice(true)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("0,0", workersKept())
+        assertEquals(emptyList<String>(), workerFiles())
+    }
+
+    @Test fun returningHomeRefreshesTheSkyWhenAnItemWentPrivateAndTheDashboardsStillMatch() {
+        rule.onNodeWithText("More sky").performClick()
+        rule.waitUntil(15000) { rule.onAllNodesWithTag("sky:$star").fetchSemanticsNodes().isNotEmpty() }
+        val maps = fixtureReads("/api/graph")
+        val scenario = rule.activityRule.scenario
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+        control("collection-private")
+        scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+        rule.waitUntil(15000) { fixtureReads("/api/graph") > maps }
+        rule.waitUntil(15000) {
+            rule.onAllNodesWithTag("sky:$board").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithTag("sky:second-brain:fixture:note-2").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithTag("sky:$star").fetchSemanticsNodes().isEmpty()
+        }
+        rule.onNodeWithTag("tile:DASHBOARD:$board").assertExists()
     }
 
     @Test fun returningHomeShowsThePreviewsAtOnceAndOnlyLostAccessOrOfflineClearsThem() {
@@ -1225,23 +1890,24 @@ class CompanionIntegrationTest {
                 // The household answers slowly (1.8 s for its companion check): the previews do not wait for it.
                 control("slow")
                 // Compose draws here only as the test clock moves: it is moved on while waiting, as frames come on a phone.
-                fun shownWithin(ms: Long, visibility: Int): Boolean {
+                fun shownWithin(ms: Long, shown: Boolean): Boolean {
                     val deadline = android.os.SystemClock.uptimeMillis() + ms
                     while (true) {
-                        var all = false
-                        instrumentation.runOnMainSync { all = cards.all { it.isAttachedToWindow && it.visibility == visibility } }
-                        if (all) return true
+                        // They stay drawn, so Home's first frame has them; whether they work is what each page itself is told.
+                        var there = false
+                        instrumentation.runOnMainSync { there = cards.all { it.isAttachedToWindow && it.visibility == View.VISIBLE } }
+                        if (there && cards.all { evaluateIn(it, "document.hidden") == (!shown).toString() }) return true
                         if (android.os.SystemClock.uptimeMillis() >= deadline) return false
                         rule.mainClock.advanceTimeBy(16)
                         Thread.sleep(2)
                     }
                 }
                 scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
-                assertTrue("round $round: paused and hidden", shownWithin(3000, View.INVISIBLE))
+                assertTrue("round $round: paused, and still drawn", shownWithin(3000, false))
                 // Home is brought back on another thread while this one keeps the frames coming, as a phone's display does.
                 resumedAt.set(0)
                 val back = Thread { scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED) }.apply { start() }
-                val visible = shownWithin(3000, View.VISIBLE)
+                val visible = shownWithin(3000, true)
                 val shown = if (visible && resumedAt.get() > 0) android.os.SystemClock.uptimeMillis() - resumedAt.get() else -1L
                 back.join(10000)
                 // Shown long before the household's check answers (1.8 s): they no longer wait for it. This harness's frames
@@ -1252,7 +1918,7 @@ class CompanionIntegrationTest {
                 // The household is read again behind them; the map, read under five minutes ago, is not.
                 Thread.sleep(2500)
                 rule.waitForIdle()
-                assertEquals("round $round: no map read on a quick return", maps, fixtureReads("/api/graph"))
+                rule.waitUntil(15000) { fixtureReads("/api/graph") > maps }
                 assertEquals("round $round: nothing else moved", cards, previewCards())
             }
         } finally { app.unregisterActivityLifecycleCallbacks(watch) }
@@ -1260,7 +1926,7 @@ class CompanionIntegrationTest {
         scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
         control("denied")
         scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
-        rule.waitUntil(15000) { rule.onAllNodesWithText("Household access denied").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(15000) { rule.onAllNodesWithText(CONNECT_AGAIN).fetchSemanticsNodes().isNotEmpty() }
         rule.waitUntil(10000) { previewCards().isEmpty() }
         control("normal")
         scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)

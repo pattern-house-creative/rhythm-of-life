@@ -1,4 +1,5 @@
 import type { Dashboard, DashboardData } from "./dashboards";
+import { instance } from "./instance";
 
 // The last version and feed data read for each dashboard, in memory only, so
 // reopening one (or opening it from its corner card) draws at once while it is
@@ -8,16 +9,23 @@ import type { Dashboard, DashboardData } from "./dashboards";
 const versions = new Map<string, Dashboard>();
 const reads = new Map<string, DashboardData>();
 const key = (id: string, version?: number) => `${id}:${version ?? "latest"}`;
+const current = <T extends { readScope?: string }>(value: T | undefined) =>
+  value?.readScope === instance().readScope ? value : undefined;
 
 export const dashboardCache = {
-  version: (id: string, version?: number) => versions.get(key(id, version)),
-  data: (id: string, version: number) => reads.get(key(id, version)),
+  version: (id: string, version?: number) => current(versions.get(key(id, version))),
+  data: (id: string, version: number) => current(reads.get(key(id, version))),
   keepVersion(d: Dashboard, asked?: number) {
     versions.set(key(d.id, asked), d);
     versions.set(key(d.id, d.version), d);
   },
   keepData(read: DashboardData) {
     reads.set(key(read.dashboard.id, read.dashboard.version), read);
+  },
+  forget(id: string) {
+    for (const cache of [versions, reads]) {
+      for (const k of cache.keys()) if (k.startsWith(id + ":")) cache.delete(k);
+    }
   },
   clear() {
     versions.clear();

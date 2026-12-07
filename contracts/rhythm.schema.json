@@ -81,6 +81,11 @@
           "description": "The work tools. off: AI clients are offered no create_work, list_work or update_work, a call naming one is answered as an unknown tool and no memory has work properties, as before; on, with tools on too: they get the three (contracts/README.md 2.1), a project's backlog kept as memories with a type, a state and a priority, each change a version and an audit row naming the client (docs/dev/memory.md section 5). Absent or empty means off.",
           "enum": ["off", "on", null],
           "default": "off"
+        },
+        "grill": {
+          "description": "The grill. off: AI clients are offered no grill tool, a call naming it is answered as an unknown tool and rhythm grill as a command the engine does not know, as before; on, with tools on too: they get grill (contracts/README.md 2.1), which hands a client the grill's instructions as the install keeps them, and the operator gets rhythm grill, which shows and changes those words (docs/dev/grill.md). A project's charter slot is there either way. Absent or empty means off.",
+          "enum": ["off", "on", null],
+          "default": "off"
         }
       }
     },
@@ -108,8 +113,8 @@
             "type": "object", "additionalProperties": false, "required": ["host", "roles"],
             "properties": {
               "host": { "type": "string", "minLength": 1, "maxLength": 253 },
-              "roles": { "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": true,
-                "items": { "enum": ["harness", "reader", "app", "ingest", "capture", "work-hook"] } }
+              "roles": { "type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true,
+                "items": { "enum": ["harness", "reader", "app", "ingest", "capture", "work-hook", "share-door"] } }
             }
           }
         },
@@ -176,9 +181,35 @@
         },
         "credentialExpiry": { "type": ["string", "null"], "format": "date-time", "default": null },
         "viewers": {
-          "description": "off: everyone at the app sees the household view, as before; on: someone at the app can open a viewer session for one person with a one-time code the operator makes (rhythm viewer invite), held on the app's server (docs/security.md, Viewer sessions). Absent or empty means off. This version refuses on until the owner approves viewer sessions.",
+          "description": "off: everyone at the app sees the household view, as before; on: someone at the app can sign in as one person, or a shared screen as the household, with a one-time code (the Members page, or rhythm viewer invite on the host), held on the app's server (docs/security.md, Signing in); required: the same, and every data route answers 401 to a request with no session. Absent or empty means off.",
+          "enum": ["off", "on", "required", null],
+          "default": "off"
+        }
+      }
+    },
+    "sharing": {
+      "description": "Dashboard sharing (docs/security.md, The guest door; docs/dev/sharing.md): one dashboard at a time, read-only by default, with named people outside the household, through the share container behind Cloudflare Access. Eligible guest writes require Allow edits and the share's Guests' changes setting for the current version. Off on every install.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "off: none of it exists: no POST /share route, no share container, no Share item in the app; on: a person can share a dashboard from the app. Absent or empty means off. On needs address, team and audience.",
           "enum": ["off", "on", null],
           "default": "off"
+        },
+        "address": { "description": "The share address guests open, the share container's host name on the Cloudflare tunnel (https, no path).", "type": "string", "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" },
+        "team": { "description": "The Cloudflare Zero Trust team name: its sign-ins come from <team>.cloudflareaccess.com.", "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+        "audience": { "description": "The Access application's AUD tag (64 hexadecimal characters): the engine accepts only sign-ins made for that application.", "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "days": { "description": "How many days a new share lasts unless a person picks another end.", "type": "integer", "minimum": 1, "maximum": 365, "default": 30 },
+        "maxDays": { "description": "The longest a share may last, in days from when its end is set.", "type": "integer", "minimum": 1, "maximum": 365, "default": 365 },
+        "cloudflare": {
+          "description": "Optional: the Access policy Rhythm keeps matched to the shares' people, with a Cloudflare API token limited to Access settings in secrets/sharing_cloudflare_key. Without the file and both values it does nothing, and Cloudflare's list is kept by hand.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "account": { "description": "The Cloudflare account id (32 hexadecimal characters).", "type": "string", "pattern": "^[0-9a-f]{32}$" },
+            "policy": { "description": "The id of the reusable Access policy that allows the guests.", "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
+          }
         }
       }
     },

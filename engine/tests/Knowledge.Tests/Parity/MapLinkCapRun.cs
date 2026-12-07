@@ -145,11 +145,8 @@ public sealed class MapLinkCapRun(ITestOutputHelper output)
 
     async Task<Measured> Measure(ParityMode mode, int? cap, ParityCorpus corpus, ParityGolden golden, List<string> problems)
     {
-        var server = Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!;
         var name = "rhythm_linkcap_" + Guid.NewGuid().ToString("N")[..12];
-        await using (var admin = NpgsqlDataSource.Create(server))
-        await using (var create = admin.CreateCommand($"CREATE DATABASE {name}")) await create.ExecuteNonQueryAsync();
-        var source = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(server) { Database = name }.ConnectionString);
+        var source = await MemoryRows.NewDatabase(name);
         try
         {
             await using var load = await ParityLoader.Load(source, corpus, EmbeddingModels.Given(EmbeddingModels.MiniLm), mode,
@@ -178,11 +175,7 @@ public sealed class MapLinkCapRun(ITestOutputHelper output)
         }
         finally
         {
-            await source.DisposeAsync();
-            NpgsqlConnection.ClearAllPools();
-            await using var admin = NpgsqlDataSource.Create(server);
-            await using var drop = admin.CreateCommand($"DROP DATABASE IF EXISTS {name} WITH (FORCE)");
-            await drop.ExecuteNonQueryAsync();
+            await MemoryRows.DropDatabase(source, name);
             TestSettings.Use();
         }
     }

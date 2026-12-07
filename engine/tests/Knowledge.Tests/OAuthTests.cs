@@ -243,6 +243,38 @@ public sealed class OAuthDatabaseTests(DatabaseFixture fixture) : IClassFixture<
         Assert.Equal(HttpStatusCode.BadRequest, deniedRefresh.StatusCode);
     }
 
+    // docs/dev/family-accounts.md section 6, MCP and AI: a grant made with a person's token is that token's own
+    // login, so it reads what that person's own client reads (their Private and the Household, MemoryScopeTests) and no
+    // one else's; suspending the person ends the grant's access and its refresh at once, as it ends their token.
+    [PostgresFact] public async Task A_grant_from_a_persons_token_is_their_login_and_their_suspension_ends_access_and_refresh()
+    {
+        var directory = Temp();
+        var name = "oauth-alex-" + Guid.NewGuid().ToString("N")[..8];
+        var path = Path.Combine(directory, name);
+        var id = await new Principals(fixture.Source).Create(name, "harness", null, "alex", path, default);
+        var token = await File.ReadAllTextAsync(path);
+        await using var server = await Open(directory);
+        var verifier = Verifier();
+        var grant = await TokenResponse(await Exchange(server.Client, await Code(server.Client, token, verifier), verifier));
+        var access = grant.GetProperty("access_token").GetString();
+        var refresh = grant.GetProperty("refresh_token").GetString()!;
+        using (var answer = await Mcp(server.Client, access))
+        {
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+            Assert.Contains(id.ToString(), await answer.Content.ReadAsStringAsync());
+        }
+        Assert.Equal("alex", await Scoped.Scalar(fixture.Source, "SELECT person_id FROM principals WHERE id=@id", ("id", id)));
+        await new Principals(fixture.Source).Suspend("alex", default);
+        try
+        {
+            using var denied = await Mcp(server.Client, access);
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            using var deniedRefresh = await Refresh(server.Client, refresh);
+            Assert.Equal(HttpStatusCode.BadRequest, deniedRefresh.StatusCode);
+        }
+        finally { await new Principals(fixture.Source).Unsuspend("alex", default); }
+    }
+
     [PostgresFact] public async Task OAuth_rejects_wrong_resource_pkce_callbacks_csrf_and_foreign_origin()
     {
         var directory = Temp();

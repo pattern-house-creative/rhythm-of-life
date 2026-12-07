@@ -724,3 +724,51 @@ it("passes the brief on only while the engine serves it, as a read, and refuses 
     reason: "Memories can't be read right now. Try again later.",
   });
 });
+
+// Make private and Make it mine (docs/dev/family-accounts.md section 7): only while the engine's listing names the op,
+// which it does only with memory.share and memory scopes on.
+it("passes Make private on only while the listing names it, and says so in its GET", async () => {
+  const memory = "6d3c2a10-0000-4000-8000-00000000b202";
+  withEngine({ tools: on });
+  resetEngine(on, {
+    app_memories: ["op", "op=list", "op=share", "id", "scope", "expected"],
+  });
+  const fetcher = vi.fn();
+  expect(
+    (await read(handleMemories(ask({ op: "make_private", id: memory }), fetcher))).status,
+  ).toBe(400);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect((await read(handleMemories(ask()))).body).toEqual({ available: true, share: true });
+  resetEngine(on, {
+    app_memories: ["op", "op=list", "op=share", "op=make_private", "id", "scope", "expected"],
+  });
+  expect((await read(handleMemories(ask()))).body).toEqual({
+    available: true,
+    share: true,
+    levels: true,
+  });
+  for (const body of [
+    { op: "make_private" },
+    { op: "make_private", id: memory, scope: "private" },
+    { op: "make_private", id: memory, key: "make-private-0001" },
+  ])
+    expect(memoryRequest(body), JSON.stringify(body)).toBeNull();
+  const answered = vi.fn(async () =>
+    rpc(fixture("app_memories.make_private.example.json")),
+  );
+  const made = await read(
+    handleMemories(ask({ op: "make_private", id: memory, expected: 2 }), answered),
+  );
+  expect(called(answered.mock.calls[0][1] as RequestInit)).toEqual({
+    name: "app_memories",
+    arguments: { op: "make_private", id: memory, expected: 2 },
+  });
+  expect(made.body).toMatchObject({
+    available: true,
+    ok: true,
+    written: { op: "make_private", scope: "private", owner: "sam", madeMine: true, projectLeft: false },
+  });
+  // Without the share the levels are off as well.
+  resetEngine(on, { app_memories: ["op", "op=list", "op=make_private", "id", "expected"] });
+  expect((await read(handleMemories(ask()))).body).toEqual({ available: true });
+});

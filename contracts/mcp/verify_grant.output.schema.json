@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/verify_grant.output.schema.json",
   "title": "verify_grant answer",
-  "description": "The memory tool verify_grant's answer (docs/dev/dispatch.md, Verifying a grant; migrations 102, 106 and 109): the dispatch approval in force for one work item the caller reads, so a worker verifies the same scoped reference its coordinator sees. Never a claim's id or a receipt's words; no project while the item is held for review.",
+  "description": "The memory tool verify_grant's answer (docs/dev/dispatch.md, Verifying a grant; migrations 102, 106, 109 and 134): the dispatch approval in force for one work item the caller reads, so a worker verifies the same scoped reference its coordinator sees. Never a claim's id or a receipt's words; no project while the item is held for review.",
   "anyOf": [
     {
       "type": "object",
@@ -73,7 +73,9 @@
                 "projects",
                 "standing",
                 "owner",
-                "filed"
+                "filed",
+                "goal",
+                "reported"
               ]
             }
           ]
@@ -120,6 +122,21 @@
         },
         "notice": {
           "type": "string"
+        },
+        "goal": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Only when the source is goal: the goal whose Good to go approved this piece (migration 134)."
+        },
+        "hard_rules": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only while a grant is in force and the project's charter has a Hard rules section: that section word for word, as the project's capsule serves the charter (migration 134)."
+        },
+        "standing_rules": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For any work item whatever its project or grant, while the owner's standing rules for agents are set (migration 145): their words, word for word, as the Family core capsule serves its agent-rules slot; sections, each starting with a heading line."
         }
       },
       "description": "The approval in force for the work item."

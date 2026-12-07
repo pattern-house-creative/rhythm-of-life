@@ -1,11 +1,15 @@
 import { createRoot } from "react-dom/client";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import LauncherReader from "./LauncherReader";
-import { launcherTarget } from "./launcherNavigation";
-import { instance, loadInstance } from "./instance";
+import { sayWhenDrawn } from "./launcherDrawn";
+import { launcherReturns, launcherTarget } from "./launcherNavigation";
+import { checkInstance, instance } from "./instance";
 import { createApiSession } from "./apiClient";
 import { dashboardCache } from "./dashboardCache";
 import { earlyDashboardReads } from "./earlyDashboardReads";
+import { loginChanged, loginWatch } from "./loginStorage";
+import { keepPlaces, losePlaces } from "./pagePlace";
+import { ReadFailed } from "./readDeadline";
 import "./index.css";
 import "./App.css";
 import "./launcherPage.css";
@@ -17,9 +21,20 @@ const App = lazy(() => import("./App"));
 // An isolated entry using the existing readers. No service worker registration,
 // demo bootstrap or native bridge. The PWA navigation fallback excludes this page.
 // A dashboard is read first: its version and data are asked for as this script starts, beside the household check
-// below, and it draws without Home's reads (LauncherReader.tsx). Nothing is shown before the check passes.
+// below, and it draws without Home's reads (LauncherReader.tsx). Nothing is shown before the first check passes.
+//
+// Once open, a page stays as it was left until its card is swiped away (docs/dev/screens.md, the launcher's reader):
+// hidden, offline or on a return it is neither covered nor unmounted, so its scroll, tab and open ticket are there at
+// once. Each return, and the signal coming back, checks the household behind the page and reads its data again. The
+// page goes as soon as a check says it must: access refused, another login in this web view, or another read scope.
+// Nobody answering is none of those: the page stays and keeps saying when its data was read. The native reader
+// (ReaderActivity.kt) makes the same check and closes every open page. The browser app keeps its curtain (main.tsx).
 const opened = launcherTarget(location.hash);
+// Where the person is in it is kept from here on, and put back when the launcher brought this page back (pagePlace.ts).
+if (opened?.kind === "dashboard")
+  keepPlaces(opened.id, launcherReturns(location.hash));
 const live = createApiSession(false);
+const deniedEvent = "rhythm:reader-denied";
 const first =
   opened?.kind === "dashboard"
     ? earlyDashboardReads(live, opened.id, false)
@@ -31,87 +46,152 @@ function LauncherPage() {
   // App consumes the entry hash. A successful retry must reopen the original
   // native target after the refused reader and its private state were unmounted.
   const [entry] = useState(() => opened);
-  const [ready, setReady] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [scope, setScope] = useState<string>();
+  const reads = useMemo(() => {
+    const source = attempt === 0 ? (first?.session ?? live) : live;
+    async function checked<T extends { readScope?: string }>(request: Promise<T | null>, signal?: AbortSignal) {
+      try {
+        const value = await request;
+        if (signal?.aborted) return null;
+        if (value && value.readScope !== scope) {
+          window.dispatchEvent(new Event("observatory-access-lost"));
+          return null;
+        }
+        return value;
+      } catch (error) {
+        // Remove the entire old document, including its screen-reader title, when this dashboard becomes unreadable.
+        if (!signal?.aborted && error instanceof ReadFailed && error.status === 404)
+          window.dispatchEvent(new Event(deniedEvent));
+        throw error;
+      }
+    }
+    return {
+      ...source,
+      dashboard:
+        source.dashboard &&
+        (async (...args: Parameters<NonNullable<typeof source.dashboard>>) =>
+          checked(source.dashboard!(...args), args[2])),
+      dashboardData:
+        source.dashboardData &&
+        (async (
+          ...args: Parameters<NonNullable<typeof source.dashboardData>>
+        ) => checked(source.dashboardData!(...args), args[2])),
+    };
+  }, [scope, attempt]);
   useEffect(() => {
     let generation = 0;
     let closed = false;
-    const clear = () => {
+    let previousScope: string | undefined;
+    let checked = false;
+    const otherLogin = loginWatch();
+    const clear = (event?: Event) => {
       closed = true;
       generation++;
       dashboardCache.clear();
-      setReady(false);
       setMounted(false);
-      setFailed(true);
+      setFailure(event?.type === deniedEvent ? "Dashboard access unavailable" : "Household unavailable");
     };
-    // The first check opens the reader. Once it is open, the reader stays mounted while hidden (the native side keeps
-    // its WebView alive in the background): the app covers it with its privacy curtain, and each return
-    // checks the household again behind that curtain, closing the reader only when the check fails. No boot screen and
-    // no new dashboard frame on a plain return, so its scroll, filters and selection stay.
+    // Cleared by an answer, not for want of one: where the person was is forgotten too.
+    const drop = () => {
+      losePlaces();
+      clear();
+    };
+    // Opening, it decides whether the page may be shown. After that it runs behind the page.
     const verify = async () => {
       const request = ++generation;
-      setReady(false);
       if (closed || document.hidden) return;
-      const ok = await loadInstance();
+      const answer = await checkInstance();
       if (request !== generation || closed) return;
-      if (!ok || instance().mode !== "live" || !navigator.onLine) {
-        clear();
+      // Nobody answered: an open page stays as it is, and the next return or signal asks again. One not open yet waits for
+      // Try again or the signal, its place and the launcher's return mark kept.
+      if (answer === "unreachable") {
+        if (!checked) clear();
         return;
       }
+      if (answer !== "read" || instance().mode !== "live") {
+        drop();
+        return;
+      }
+      if (checked && previousScope !== instance().readScope) {
+        drop();
+        setAttempt((n) => n + 1);
+        return;
+      }
+      checked = true;
+      previousScope = instance().readScope;
+      setScope(previousScope);
       setMounted(true);
-      setReady(true);
     };
     const shown = () => {
-      if (!document.hidden) void verify();
-      else { generation++; setReady(false); }
+      // A check still out when the page was hidden no longer counts: the return makes its own.
+      if (document.hidden) {
+        generation++;
+        return;
+      }
+      // A paused page can miss the storage event that says someone else signed in here.
+      if (otherLogin()) return reopen();
+      void verify();
     };
-    window.addEventListener("offline", clear);
+    const reopen = () => {
+      drop();
+      setAttempt((n) => n + 1);
+    };
+    const reconnected = () => {
+      if (closed) setAttempt((n) => n + 1);
+      else void verify();
+    };
+    window.addEventListener("online", reconnected);
     window.addEventListener("pageshow", shown);
     window.addEventListener("observatory-access-lost", clear);
+    window.addEventListener(deniedEvent, clear);
+    const changed = (event: StorageEvent) => {
+      if (loginChanged(event)) reopen();
+    };
+    window.addEventListener("storage", changed);
     document.addEventListener("visibilitychange", shown);
     void verify();
     return () => {
       closed = true;
       dashboardCache.clear();
-      window.removeEventListener("offline", clear);
+      window.removeEventListener("online", reconnected);
       window.removeEventListener("pageshow", shown);
       window.removeEventListener("observatory-access-lost", clear);
+      window.removeEventListener(deniedEvent, clear);
+      window.removeEventListener("storage", changed);
       document.removeEventListener("visibilitychange", shown);
     };
   }, [attempt]);
   return (
     <>
-      {mounted && (
-        <div style={{ display: ready ? "contents" : "none" }}>
-          {entry?.kind === "dashboard" ? (
-            <LauncherReader
-              entry={entry as typeof entry & { kind: "dashboard" }}
-              // The first opening uses the reads already in flight; a retry after a refusal reads again.
-              session={attempt === 0 ? (first?.session ?? live) : live}
-              first={attempt === 0 ? first?.version : undefined}
-              ready={ready}
-            />
-          ) : (
-            <Suspense fallback={null}>
-              <App launcher entry={entry} />
-            </Suspense>
-          )}
-        </div>
-      )}
+      {mounted &&
+        (entry?.kind === "dashboard" ? (
+          <LauncherReader
+            entry={entry as typeof entry & { kind: "dashboard" }}
+            // The first opening uses the reads already in flight; a retry after a refusal reads again.
+            session={reads}
+            first={attempt === 0 ? first?.version : undefined}
+            scope={scope}
+          />
+        ) : (
+          <Suspense fallback={null}>
+            <App launcher entry={entry} />
+          </Suspense>
+        ))}
       {!mounted && (
         <main className="boot" role="status">
-          <h1>{failed ? "Household unavailable" : "Opening household"}</h1>
+          <h1>{failure || "Opening household"}</h1>
           <p>
-            {failed
+            {failure
               ? "Check your connection and household access."
               : "Verifying access to this household."}
           </p>
-          {failed && (
+          {failure && (
             <button
               onClick={() => {
-                setFailed(false);
+                setFailure("");
                 setAttempt((n) => n + 1);
               }}
             >
@@ -123,4 +203,6 @@ function LauncherPage() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<LauncherPage />);
+const page = document.getElementById("root")!;
+sayWhenDrawn(page);
+createRoot(page).render(<LauncherPage />);

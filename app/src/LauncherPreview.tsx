@@ -3,6 +3,7 @@ import { ArrowUpRight } from "lucide-react";
 import bodyFont from "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?inline";
 import displayFont from "@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2?inline";
 import { LauncherCheck } from "./LauncherCheck";
+import { accessRefused } from "./readDeadline";
 import { useDashboardSelection } from "./dashboardControls";
 import { sandboxDocument } from "./dashboardFrame";
 import type { Dashboard, DashboardData } from "./dashboards";
@@ -96,6 +97,10 @@ function Authored({
         shape: "launcher",
         edits: false,
         selection: currentControls.current?.selection,
+        // What the open page kept on this device is the open page's alone (kept.ts).
+        kept: null,
+        returning: false,
+        place: null,
       },
     }),
     [dashboard.id, dashboard.version, dashboard.title],
@@ -246,10 +251,15 @@ function Interactive({ dashboard, data, session, refresh }: {
 function PreviewRead({
   id,
   session,
+  acceptsScope,
   interactive = false,
 }: {
   id: string;
-  session: Pick<GraphSession, "dashboard" | "dashboardData" | "dashboardWrite" | "dashboardUndo">;
+  session: Pick<
+    GraphSession,
+    "dashboard" | "dashboardData" | "dashboardWrite" | "dashboardUndo"
+  >;
+  acceptsScope?: (scope?: string) => Promise<boolean>;
   interactive?: boolean;
 }) {
   const [read, setRead] = useState<{
@@ -257,73 +267,142 @@ function PreviewRead({
     data: DashboardData;
   } | null>(null);
   const [status, setStatus] = useState("Loading preview…");
-  const [title, setTitle] = useState("Dashboard");
+  const [stale, setStale] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
-    let gone = false,
-      busy = false;
+    let gone = false;
+    let request: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     let lastRead = 0;
-    const controller = new AbortController();
+    const retryAfter = () => {
+      const retry = failures++;
+      return retry < 3
+        ? 2000 * 2 ** retry + Math.floor(Math.random() * 400)
+        : previewRefreshMs;
+    };
     const refresh = async () => {
-      if (busy || gone || document.hidden) return;
-      busy = true;
-      const request = new AbortController();
-      const abort = () => request.abort();
-      controller.signal.addEventListener("abort", abort, { once: true });
-      const timeout = setTimeout(abort, 25_000);
+      if (request || gone || document.hidden || !navigator.onLine) return;
+      clearTimeout(timer);
+      const current = new AbortController();
+      request = current;
+      const timeout = setTimeout(() => current.abort(), 30_000);
+      let delay = previewRefreshMs;
       try {
         const dashboard = await session.dashboard?.(
           id,
           undefined,
-          request.signal,
+          current.signal,
         );
-        if (!dashboard) throw new Error("unavailable");
-        if (!gone && !request.signal.aborted) setTitle(dashboard.title);
-        // A card draws from the preview read: each feed's shape and freshness, fewer rows.
+        if (request !== current || gone) return;
+        if (!dashboard || dashboard.id !== id) throw new Error("unavailable");
+        setRead((old) =>
+          old?.dashboard.version === dashboard.version &&
+          old.dashboard.readScope === dashboard.readScope
+            ? old
+            : null,
+        );
+        if (acceptsScope && !(await acceptsScope(dashboard.readScope)))
+          throw new Error("unavailable");
+        if (request !== current || gone) return;
+        if (current.signal.aborted) throw new Error("unavailable");
+        setStale(true);
         const data = await session.dashboardData?.(
           id,
           dashboard.version,
-          request.signal,
+          current.signal,
           true,
         );
+        if (request !== current || gone) return;
         if (
+          current.signal.aborted ||
           !data ||
           data.dashboard.id !== id ||
-          data.dashboard.version !== dashboard.version
+          data.dashboard.version !== dashboard.version ||
+          data.readScope !== dashboard.readScope
         )
           throw new Error("unavailable");
-        if (!gone && !request.signal.aborted) {
-          lastRead = Date.now();
-          setRead({ dashboard, data });
-        }
-      } catch {
-        if (!gone) {
-          setRead(null);
-          setStatus("Preview unavailable. Open the dashboard to retry.");
-        }
+        if (
+          dashboard.feeds.some((feed) => data.feeds[feed.name]?.status !== "ok")
+        )
+          delay = retryAfter();
+        else failures = 0;
+        lastRead = Date.now();
+        setStale(false);
+        setRead({ dashboard, data });
+      } catch (error) {
+        if (request !== current || gone) return;
+        const denied = accessRefused(error);
+        // Version access alone cannot confirm that every row in the last feed result is
+        // still readable. Drop that result when a fresh feed read cannot confirm it.
+        setRead(null);
+        setStale(false);
+        setStatus(
+          denied
+            ? "Dashboard access unavailable."
+            : "Preview unavailable. Reconnecting…",
+        );
+        if (!denied) delay = retryAfter();
+        else failures = 0;
       } finally {
         clearTimeout(timeout);
-        controller.signal.removeEventListener("abort", abort);
-        busy = false;
+        if (!gone && request === current) {
+          request = undefined;
+          timer = setTimeout(refresh, delay);
+        }
       }
     };
-    const resume = () => { if (Date.now() - lastRead >= previewRefreshMs) void refresh(); };
+    const resume = () => {
+      // The launcher pauses a card's page whenever the card is off screen (another Home page, the app library,
+      // another app), so hidden is the ordinary state of a card nobody is looking at. It keeps its reading and
+      // lets a read already on its way finish, so coming back shows the card at once; it only starts no new read.
+      // A login that changed meanwhile is the card's to notice when it is shown again (launcherCard.tsx).
+      if (document.hidden) clearTimeout(timer);
+      else if (failures || Date.now() - lastRead >= previewRefreshMs)
+        void refresh();
+      else {
+        clearTimeout(timer);
+        timer = setTimeout(refresh, previewRefreshMs - (Date.now() - lastRead));
+      }
+    };
     document.addEventListener("visibilitychange", resume);
     void refresh();
-    const interval = setInterval(refresh, previewRefreshMs);
     return () => {
       gone = true;
-      controller.abort();
-      clearInterval(interval);
+      request?.abort();
+      clearTimeout(timer);
       document.removeEventListener("visibilitychange", resume);
     };
-  }, [id, session, revision]);
-  if (read && interactive) return <Interactive key={`${id}:${read.dashboard.version}`} {...read} session={session} refresh={() => setRevision(v => v + 1)} />;
+  }, [id, session, revision, acceptsScope]);
+  const partial =
+    read &&
+    read.dashboard.feeds.some(
+      (feed) => read.data.feeds[feed.name]?.status !== "ok",
+    );
+  const contentKey =
+    read &&
+    `${id}:${read.dashboard.version}:${read.dashboard.readScope ?? ""}:${partial}`;
+  if (read && interactive && !stale)
+    return (
+      <Interactive
+        key={contentKey}
+        {...read}
+        session={session}
+        refresh={() => setRevision((v) => v + 1)}
+      />
+    );
   return read ? (
-    <Content key={`${read.dashboard.id}:${read.dashboard.version}`} {...read} />
+    <>
+      <Content key={contentKey} {...read} />
+      {stale && (
+        <span className="preview-stale" role="status">
+          Last reading · refreshing
+        </span>
+      )}
+    </>
   ) : (
     <div className="preview-state" role="status">
-      <PreviewHead title={title} />
+      <PreviewHead title="Dashboard" />
       <p>{status}</p>
     </div>
   );
@@ -331,7 +410,11 @@ function PreviewRead({
 
 export default function LauncherPreview(props: {
   id: string;
-  session: Pick<GraphSession, "dashboard" | "dashboardData" | "dashboardWrite" | "dashboardUndo">;
+  session: Pick<
+    GraphSession,
+    "dashboard" | "dashboardData" | "dashboardWrite" | "dashboardUndo"
+  >;
+  acceptsScope?: (scope?: string) => Promise<boolean>;
   interactive?: boolean;
 }) {
   return <PreviewRead key={props.id} {...props} />;

@@ -15,6 +15,36 @@
   line-height: 1.7;
   color: var(--ui-soft);
 }
+/* Its page can't be shown: what happened and a way to ask again, on a phone in the middle of the screen. */
+.dashboard-unavailable h2 {
+  margin: 0;
+  font: 650 var(--ui-text-lead) / 1.3 var(--ui-display);
+  color: var(--ui-ink);
+}
+.dashboard-unavailable p {
+  margin: var(--ui-space-1) 0 var(--ui-space-3);
+}
+.dashboard-unavailable button {
+  min-height: var(--ui-target);
+  padding: 0 var(--ui-space-4);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  font-size: var(--ui-text-body);
+  color: var(--ui-mint);
+  background: var(--ui-raised);
+}
+@media (max-width: 760px), (max-height: 500px) {
+  .dashboard-unavailable {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding-inline: 16px;
+    text-align: center;
+    text-wrap: balance;
+  }
+}
 .dashboard-freshness {
   flex: none;
   margin: 0;
@@ -95,6 +125,40 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ui-mint);
+}
+/* Its level, with memory scopes on only (family-accounts.md section 7): a word
+   in the version tag's style, beside the version. */
+.level-badge {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ui-faint);
+}
+.level-badge.household,
+.level-badge.guests {
+  color: var(--ui-mint);
+}
+.level-sheet .level-line {
+  margin: 0;
+}
+.dashboard-level-step,
+.dashboard-level-cancel {
+  min-height: 36px;
+  padding: 0 var(--ui-space-3);
+  color: var(--ui-ink);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  font-size: var(--ui-text-small);
+}
+.dashboard-level-step:hover:not(:disabled) {
+  border-color: var(--ui-edge-strong);
+}
+.dashboard-level-cancel {
+  margin-left: var(--ui-space-2);
+  border-color: transparent;
 }
 .dashboard-versions {
   flex: none;

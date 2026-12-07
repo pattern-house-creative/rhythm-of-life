@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import {
   Check,
   House,
@@ -17,19 +17,26 @@ export interface DashboardScreen {
   saved?: (dashboard: string) => boolean;
   home: string | null;
   setHome: (dashboard: string) => void;
+  // Opens Settings → Sharing at a share (the reader's "Shared with N"). Only a host that offers Share gives it: never
+  // the launcher's reader or Studio, so a dashboard there has no Share item at all (ShareSheet.tsx).
+  openShare?: (share: string) => void;
 }
 
 export function DashboardSizeButton({
   exit = false,
   onClick,
+  ref,
 }: {
   exit?: boolean;
   onClick: () => void;
+  // A pane of Dashboards moves keyboard focus here as it goes full screen and back (DashboardBrowser.tsx).
+  ref?: Ref<HTMLButtonElement>;
 }) {
   const label = exit ? "Exit full screen" : "Full screen";
   const Icon = exit ? Minimize2 : Maximize2;
   return (
     <button
+      ref={ref}
       type="button"
       className="dashboard-icon"
       title={label}

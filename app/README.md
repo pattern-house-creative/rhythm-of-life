@@ -31,6 +31,7 @@ npm run dev       # Vite on http://127.0.0.1:5173 with the same /api handlers (d
 npm run verify    # tests, type check, build of the PWA and the server, smoke check
 npm run lint
 npm start         # the built server: http://127.0.0.1:8080 (HOST, PORT to change)
+npm run build:share  # the share container's server and guest page (share/), into build/share
 ```
 
 `npm run verify` is the build gate. The smoke check (`scripts/smoke.mjs`) runs the built server in
@@ -43,6 +44,12 @@ engine on 127.0.0.1.
 runtime dependencies (`yaml`, and `undici` for the engine connection), runs as the non-root `node`
 user and writes nothing, so it runs with a read-only root filesystem. It is the `app` service in
 `deploy/compose/app.compose.yaml`; health is `GET /api/health`.
+
+Its `share` target (`docker build --target share app`) is the share container
+(`deploy/compose/share.compose.yaml`, profile `share`, [docs/dev/sharing.md](../docs/dev/sharing.md)): the
+guest page (`share/page/`, which reuses the app's sealed `PageFrame`) and its small server
+(`share/server/`, which imports nothing from `server/`), with `yaml` as its one runtime dependency. It holds
+the share door's token and no other, and the default target stays the app.
 
 Everything the browser runs (React, pdf.js, recharts, d3, motion, the service worker) is a
 `devDependency`: Vite bundles it into `dist/` at build time, so the runtime image needs none of it.

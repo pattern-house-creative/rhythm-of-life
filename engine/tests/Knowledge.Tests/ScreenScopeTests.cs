@@ -36,11 +36,12 @@ public sealed class ScreenScopeTests(ScopeCorpusFixture fixture) : IClassFixture
         .Select(m => fixture.Load.ByGraphId.Any(p => p.Value.Contains(m.Id)) ? fixture.Load.GraphId(m.Id) : null).OfType<string>().First();
     // A person's viewer session (D-070): an app login bound to its person, a new one each time.
     Task<Guid> ViewerOf(string person) => Scoped.Principal(Source, $"screen-viewer-{person}-{Guid.NewGuid():N}", "app", person);
-    async Task<Guid> Board(string by, string title, string star, DashboardLayout? layout = null)
+    // A Family board is marked the Household's from the start: a person's new dashboard lands in their Private (migration 127).
+    async Task<Guid> Board(string by, string title, string star, DashboardLayout? layout = null, bool household = false)
     {
         DashboardFeed[] feeds = [new("about", "contents", star)];
         var (id, _) = await Dashboards.Save(fixture.Readers[by], null, null, new DashboardDraft(title, "DEMO · screen scope fixture", "<p>DEMO</p>", feeds,
-            "First version."), [new DashboardStar(star, "DEMO")], "First version.", default, layout);
+            "First version."), [new DashboardStar(star, "DEMO")], "First version.", default, layout, household: household);
         return id;
     }
 
@@ -91,7 +92,7 @@ public sealed class ScreenScopeTests(ScopeCorpusFixture fixture) : IClassFixture
         var alexViewer = await ViewerOf("alex"); var alexTablet = await ViewerOf("alex");
         var alexsOwn = Star("personal:alex"); var home = Star("family");
         var mine = await Board("alex", "DEMO · Alex's own board", alexsOwn);
-        var ours = await Board("alex", "DEMO · Family board", home);
+        var ours = await Board("alex", "DEMO · Family board", home, household: true);
         Assert.Equal(("alex", "household"), ((string?)await Scoped.Scalar(Source, "SELECT subject_id FROM dashboards WHERE id=@d", ("d", mine)),
             (string?)await Scoped.Scalar(Source, "SELECT subject_id FROM dashboards WHERE id=@d", ("d", ours))));
         var phone = NewScreen("alex-phone");
@@ -230,7 +231,7 @@ public sealed class ScreenScopeTests(ScopeCorpusFixture fixture) : IClassFixture
         var alexViewer = await ViewerOf("alex"); var samViewer = await ViewerOf("sam");
         var alexsOwn = Star("personal:alex"); var samsOwn = Star("personal:sam"); var home = Star("family");
         var mine = await Board("alex", "DEMO · Alex's own board", alexsOwn);
-        var ours = await Board("alex", "DEMO · Family board", home);
+        var ours = await Board("alex", "DEMO · Family board", home, household: true);
         const string Secret = "DEMO · Alex's own note";
         var tiles = new { main = "main", recovery = "recovery", training = "training", changed = "changed" };
         // Alex's phone shows her private board; its every report names her note. The kitchen (the household view) and
@@ -315,7 +316,7 @@ public sealed class ScreenScopeTests(ScopeCorpusFixture fixture) : IClassFixture
             // A focus star is carried as a star is: Sam refocuses a Family map on Alex's phone onto a Family star, not
             // onto his own.
             var mapped = await Board("alex", "DEMO · Family map", home,
-                new DashboardLayout([new("map", "map", 0, 0, 8, 12, new MapFocus(Near: new(home))), new("page", "page", 8, 0, 4, 12)]));
+                new DashboardLayout([new("map", "map", 0, 0, 8, 12, new MapFocus(Near: new(home))), new("page", "page", 8, 0, 4, 12)]), household: true);
             Assert.Equal(Elsewhere, await Refused(sam, ScreenAction.FocusMap, phone, dashboard: mapped, focus: new MapFocus(Near: new(samsOwn))));
             Assert.Equal("shown", (string?)(await Control(sam, ScreenAction.FocusMap, phone, dashboard: mapped, focus: new MapFocus(Near: new(home))))["result"]);
             // From Alex's phone (app_screens send, as her session): her star and her board reach neither the kitchen nor

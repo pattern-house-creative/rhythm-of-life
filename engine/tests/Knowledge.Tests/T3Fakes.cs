@@ -30,6 +30,13 @@ namespace Knowledge.Tests;
 // models are made up (acct-a, acct-b and acct-c; drivera and driverb; model-one, model-two, model-three). Driver drivera
 // stands for one that writes T3's usage-limit notice (as T3's Claude adapter does); driverb for one that writes none (as
 // Codex's): its stop is the error item alone.
+// A thread may hold a key card a person fills in T3 (request_secret), as T3 v0.1.13 keeps one (apps/server
+// OrchestratorMcpService.requestSecret, dispatchSecretRequestRecord, turnItemText): a turn item of type secret_request on the
+// run that asked, status waiting while it is open, completed once saved and cancelled once declined, timed out or its run
+// ended, titled with its label, its text "Asked the user for <label>: <pending, saved, declined or cancelled>.", its id
+// "turn-item:secret-request:<thread>:<run>:<key>"; next to it the request_secret call (a dynamic_tool item, running while
+// the card waits). It counts in no pendingRequestCount and t3_pending_request lists none; a list item's itemCount counts it
+// with every other turn item; it leaves the thread's update time and status as they were. Never a value.
 internal sealed class FakeT3
 {
     public const string Origin = "https://t3.example.invalid";
@@ -112,6 +119,11 @@ internal sealed class FakeT3
     // T3 refuses launches on these models, in a usage limit's words. T3's launch does not refuse for usage (a limited model
     // fails its run instead): this only exercises the engine's guard for such a refusal.
     public HashSet<string> RefuseLaunchModels { get; } = [];
+    // t3_thread_wait answers naming this thread instead of the one asked about (a T3 that mixes its answers up).
+    public string? WaitAnswersFor { get; set; }
+    // Runs as each tool call arrives, before T3 answers it (its name and arguments): a test changes the world at an exact
+    // point of the engine's work, as a person's save from another page would land then.
+    public Action<string, JsonObject>? BeforeTool { get; set; }
 
     readonly Dictionary<string, (string Challenge, string Client, string Redirect, string Resource, string Access)> codes = [];
     // Each client registered and the redirects it registered.
@@ -174,6 +186,25 @@ internal sealed class FakeT3
         // text the failure's message), and system notices (a usage-limit notice's item id names its window and reset).
         public List<(string Run, string Title, string Text)> Errors = [];
         public List<(string Run, string Text, DateTimeOffset At, string? ItemId)> Notices = [];
+        // Key cards opened in it, oldest first.
+        public List<Card> Cards = [];
+        // What each run handed back as its result (t3_submit_output against the launch's outputSchema), by run id: T3 keeps
+        // it on the run, and t3_thread_wait answers it as output.
+        public Dictionary<string, JsonNode?> Outputs = [];
+        // Its turn items as T3's list item counts them (itemCount): messages, tool calls, notices, errors, and each key card
+        // with its request_secret call.
+        public int ItemCount => Items.Count + ToolActivity.Count + Notices.Count + Errors.Count + 2 * Cards.Count;
+    }
+    // A key card: its T3 item id, the run that asked, its label, the reason and field labels the request_secret call gave,
+    // its secretStatus (pending, saved, declined, cancelled; T3's item status waiting, completed or cancelled) and when T3
+    // recorded it.
+    public sealed class Card
+    {
+        public required string Id, Run, Label, Reason;
+        public string[] Fields = [];
+        public string SecretStatus = "pending";
+        public DateTimeOffset At = DateTimeOffset.UtcNow;
+        public string Status => SecretStatus switch { "pending" => "waiting", "saved" => "completed", _ => "cancelled" };
     }
     public Dictionary<string, Thread> Threads { get; } = new()
     {
@@ -303,6 +334,22 @@ internal sealed class FakeT3
         }
     }
     public int Count(string tool) { lock (this) return Applied.Count(a => a.Tool == tool); }
+
+    // A thread's agent opens a key card (request_secret) on its running turn: T3 records the card waiting and the agent's
+    // call waits on it. Its status, update time and held-request count stay as they were.
+    public Card OpenCard(string thread, string label, string reason = "DEMO the deploy needs it", params string[] fields)
+    {
+        lock (this)
+        {
+            var t = Threads[thread];
+            var run = t.Runs.LastOrDefault(r => r.Status is "preparing" or "starting" or "running" or "waiting").Id
+                ?? throw new InvalidOperationException("T3 refuses a key card without an active run (parent_not_active).");
+            var card = new Card { Id = $"turn-item:secret-request:{Uri.EscapeDataString(thread)}:{Uri.EscapeDataString(run)}%3Amcp-{t.Cards.Count + 1}",
+                Run = run, Label = label, Reason = reason, Fields = fields };
+            t.Cards.Add(card);
+            return card;
+        }
+    }
 
     // The item id T3 gives a provider's native item: each part URI-encoded and joined with ':' (IdAllocator.joinId).
     public static string ItemId(string driver, string native) => "turn-item:provider:" + Uri.EscapeDataString(driver) + ":native-item:" + Uri.EscapeDataString(native);
@@ -510,6 +557,7 @@ internal sealed class FakeT3
         internal JsonObject Tool(string name, JsonObject args, (int Session, string Access, bool Revoked) session)
         {
             t3.Calls.Add(name);
+            t3.BeforeTool?.Invoke(name, args);
             static JsonObject Ok(JsonObject o) => new() { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = o.ToJsonString() }), ["structuredContent"] = o };
             static JsonObject Fail(string code, string? message = null) => new() { ["isError"] = true, ["content"] = new JsonArray(new JsonObject { ["type"] = "text",
                 ["text"] = new JsonObject { ["code"] = code, ["message"] = message ?? "DEMO refusal " + code }.ToJsonString() }) };
@@ -581,6 +629,24 @@ internal sealed class FakeT3
                     return Ok(new JsonObject { ["parentThreadId"] = null, ["inheritedProviderInstanceId"] = null, ["inheritedModel"] = null,
                         ["runtimeMode"] = ceiling, ["interactionMode"] = "default", ["providers"] = new JsonArray([.. t3.Instances.Select(i => (JsonNode)Provider(i))]) });
                 }
+                // T3 v0.1.13's wait (OrchestratorMcpService.waitForThread, a read): the run asked for (none: the newest), its
+                // status, timedOut while it has not ended (Rhythm asks it to wait a millisecond), and the result the run
+                // handed back, when it did.
+                case "t3_thread_wait":
+                {
+                    if (!t3.Threads.TryGetValue((string?)args["threadId"] ?? "", out var waited)) return Fail("thread_not_found");
+                    var asked = (string?)args["runId"];
+                    var run = asked is null ? waited.Runs.LastOrDefault() : waited.Runs.FirstOrDefault(r => r.Id == asked);
+                    if (asked is not null && run.Id is null) return Fail("run_not_found");
+                    var status = run.Id is null ? "idle" : run.Status;
+                    var waitAnswer = new JsonObject
+                    {
+                        ["threadId"] = t3.WaitAnswersFor ?? waited.Id, ["runId"] = run.Id, ["status"] = status,
+                        ["timedOut"] = status is not ("idle" or "completed" or "interrupted" or "failed" or "cancelled" or "rolled_back"),
+                    };
+                    if (run.Id is not null && waited.Outputs.TryGetValue(run.Id, out var submitted)) waitAnswer["output"] = submitted?.DeepClone();
+                    return Ok(waitAnswer);
+                }
                 case "t3_project_list":
                     return Ok(new JsonObject { ["projects"] = new JsonArray(new JsonObject { ["projectId"] = MappedProject, ["title"] = "DEMO project A",
                         ["defaultModelSelection"] = t3.DefaultModel ? new JsonObject { ["model"] = "model-demo" } : null },
@@ -598,9 +664,9 @@ internal sealed class FakeT3
                             ["threadId"] = t.Id, ["projectId"] = t.Project, ["title"] = t.Title, ["createdBy"] = t.CreatedBy, ["creationSource"] = t.Source,
                             ["status"] = t.Status, ["latestRunId"] = t.Runs.LastOrDefault().Id, ["providerInstanceId"] = t.Provider, ["model"] = t.Model,
                             ["runtimeMode"] = t.RuntimeMode, ["interactionMode"] = "default", ["linkedPullRequest"] = null,
-                            ["settled"] = t.Settled, ["settledAt"] = null, ["snoozed"] = Snoozed(t), ["snoozedUntil"] = Snoozed(t) ? t.SnoozedUntil!.Value.ToString("O") : null,
-                            ["pinned"] = false, ["blockedOnThreadWait"] = t.BlockedOnWait, ["pendingBackgroundTasks"] = Background(t),
-                            ["parentThreadId"] = t.Parent, ["relationshipToParent"] = t.Relationship, ["itemCount"] = t.Items.Count,
+                            ["settled"] = t.Settled, ["settledAt"] = t.Settled ? t.Updated.ToString("O") : null, ["snoozed"] = Snoozed(t), ["snoozedUntil"] = Snoozed(t) ? t.SnoozedUntil!.Value.ToString("O") : null,
+                            ["openPullRequestCount"] = 0, ["pinned"] = false, ["blockedOnThreadWait"] = t.BlockedOnWait, ["pendingBackgroundTasks"] = Background(t),
+                            ["parentThreadId"] = t.Parent, ["relationshipToParent"] = t.Relationship, ["itemCount"] = t.ItemCount,
                             ["createdAt"] = t.Created.ToString("O"), ["updatedAt"] = t.Updated.ToString("O"),
                         })]),
                         ["nextCursor"] = from + limit < all.Length ? from + limit : null, ["total"] = all.Length,
@@ -650,7 +716,23 @@ internal sealed class FakeT3
                         history = history.Concat(t.ToolActivity.Select(Cut))
                             .Concat(t.Notices.Select(n => { var o = Item(n.Run, "system_notice", "completed", n.Text, n.Text,
                                 n.ItemId ?? ItemId("drivera", $"notice:{n.Run}:{n.At.ToUnixTimeMilliseconds()}")); o["updatedAt"] = n.At.ToString("O"); return (JsonNode)o; }))
-                            .Concat(t.Errors.Select(e => (JsonNode)Item(e.Run, "error", "failed", e.Title, e.Text, ItemId("drivera", $"terminal-failure:{e.Run}"))));
+                            .Concat(t.Errors.Select(e => (JsonNode)Item(e.Run, "error", "failed", e.Title, e.Text, ItemId("drivera", $"terminal-failure:{e.Run}"))))
+                            // Each key card after the request_secret call that opened it: the call's text is T3's JSON of
+                            // {toolName, input, output}, cut like every other item's; the card's is turnItemText's line.
+                            .Concat(t.Cards.SelectMany(card =>
+                            {
+                                var input = new JsonObject { ["label"] = card.Label, ["reason"] = card.Reason, ["timeoutMs"] = 3_600_000 };
+                                if (card.Fields.Length > 0)
+                                    input["fields"] = new JsonArray([.. card.Fields.Select((f, i) => (JsonNode)new JsonObject { ["name"] = $"field{i + 1}", ["label"] = f })]);
+                                var call = new JsonObject { ["toolName"] = "mcp__t3-code__request_secret", ["input"] = input };
+                                if (card.SecretStatus != "pending") call["output"] = new JsonObject { ["status"] = card.SecretStatus };
+                                var tool = Item(card.Run, "dynamic_tool", card.SecretStatus == "pending" ? "running" : "completed", "request_secret",
+                                    call.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ItemId("claudeAgent", $"toolu_{Uri.EscapeDataString(card.Id)}"));
+                                tool["updatedAt"] = card.At.ToString("O");
+                                var item = Item(card.Run, "secret_request", card.Status, card.Label, $"Asked the user for {card.Label}: {card.SecretStatus}.", card.Id);
+                                item["updatedAt"] = card.At.ToString("O");
+                                return new JsonNode[] { tool, item };
+                            }));
                     }
                     var limit = args["limit"]?.GetValue<int>() ?? 20;
                     // Each item's position is its place in the thread's timeline, as T3 numbers it.
@@ -677,8 +759,8 @@ internal sealed class FakeT3
                             ["linkedPullRequest"] = null, ["titleRegeneration"] = null, ["branch"] = t.Branch,
                             ["worktreePath"] = t.IsolatedCheckout ? t.CheckoutPath : null, ["parentThreadId"] = t.Parent, ["relationshipToParent"] = t.Relationship,
                             ["runCount"] = t.Runs.Count, ["itemCount"] = t.Items.Count, ["pendingRequestCount"] = t.Pending, ["archived"] = t.Archived,
-                            ["settled"] = t.Settled, ["settledAt"] = null, ["snoozed"] = Snoozed(t), ["snoozedUntil"] = Snoozed(t) ? t.SnoozedUntil!.Value.ToString("O") : null,
-                            ["pinned"] = false,
+                            ["settled"] = t.Settled, ["settledAt"] = t.Settled ? t.Updated.ToString("O") : null, ["snoozed"] = Snoozed(t), ["snoozedUntil"] = Snoozed(t) ? t.SnoozedUntil!.Value.ToString("O") : null,
+                            ["openPullRequestCount"] = 0, ["pinned"] = false,
                             ["blockedOnThreadWait"] = t.BlockedOnWait, ["pendingBackgroundTasks"] = Background(t),
                             ["createdAt"] = t.Created.ToString("O"), ["updatedAt"] = t.Updated.ToString("O"),
                         },
@@ -838,6 +920,12 @@ internal sealed class FakeT3
                 {
                     // With modelSelection T3 dispatches the change and answers its sequence (OrchestrationV2DispatchCommandResult).
                     if (!t3.Threads.TryGetValue((string)args["threadId"]!, out var t)) return Fail("thread_not_found");
+                    if (args["modelSelection"] is null)
+                    {
+                        var options = t3.Selections.LastOrDefault(x => x.Thread == t.Id && (string?)x.Selection["instanceId"] == t.Provider && (string?)x.Selection["model"] == t.Model).Selection?["options"];
+                        return Ok(new JsonObject { ["threadId"]=t.Id, ["modelSelection"]=new JsonObject
+                        { ["instanceId"]=t.Provider, ["model"]=t.Model, ["options"]=options?.DeepClone() ?? new JsonArray() } });
+                    }
                     t.Provider = (string)args["modelSelection"]!["instanceId"]!;
                     t.Model = (string)args["modelSelection"]!["model"]!;
                     t3.Configured.Add((t.Id, t.Model));

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12 and later put the app's icon in front while a screen starts. Only the night it stands on comes before it. -->
+    <style name="DashboardReader" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/reader_night</item>
+        <item name="android:colorBackground">@color/reader_night</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenBackground">@color/reader_night</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+    <!-- From Android 12 on, what the phone's Home app opens starts behind a window of Android's whatever its theme says, unless
+         that is see-through. ReaderActivity covers what is under it as soon as its first frame is there. -->
+    <style name="PageReader" parent="DashboardReader">
+        <item name="android:windowIsTranslucent">true</item>
+    </style>
+</resources>

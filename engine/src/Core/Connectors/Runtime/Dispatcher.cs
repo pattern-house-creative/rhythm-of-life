@@ -10,7 +10,8 @@ namespace Knowledge.Connectors;
 // 1. A lead whose launch was sent: running once T3 confirms it, closed (its approvals given back) when T3 refused it, held
 //    when the answer was lost (never launched twice).
 // 2. dispatch_follow: Review entered, Ready again in its lane with no claim, cancelled, waiting on another ticket and no
-//    longer, each told to the lead once; a working ticket's claim renewed while its lane's threads run.
+//    longer, each told to the lead once; a working ticket's claim renewed while its lane's threads run (one no live thread
+//    can use, such as the lead's own from an earlier session, is ended by its lead: DispatchRecovery.cs).
 // 3. The thread of each live dispatched claim is read from T3 (DispatcherClaims.cs); the lanes learn their threads (on
 //    their branch, or holding a live claim on their tickets); a require pin's backstop ends a claim no thread on its
 //    branch may work.
@@ -20,7 +21,8 @@ namespace Knowledge.Connectors;
 // 7. (on) Wakes: the notices not told yet, one message per thread.
 // 8. (on) Auto-approval, admission (each approval handed to its project's lead, or the orchestrator asked) and the
 //    launches of the leads the orchestrator appointed.
-// Paused: steps 1-4 and 6, so nothing launches, wakes or moves (it drains). A lead decides by itself who works a ticket
+// 9. The checker's looks (DispatchChecker.cs): each one started is followed; (on) each one a goal's lead asked for starts.
+// Paused: steps 1-4, 6 and the following of 9, so nothing launches, wakes or moves (it drains). A lead decides by itself who works a ticket
 // (D21): Rhythm checks every claim against the approval and the ticket's pin instead (dispatch_claim_guard).
 public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, ConnectorStore connectors, Principals principals, TimeProvider? clock = null)
 {
@@ -46,13 +48,21 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         ? "This project's lead may merge and deploy without asking: your verification (report_work verified) makes a ticket Done, and a merge report (merged) closes its lane."
         : "This project's lead may not merge and deploy without asking: after your verification (report_work verified) the ticket waits in Review with a check under Needs you, and the owner's Mark completed makes it Done. Do not merge or deploy before then.";
 
+    const string ArrivalTiming = "You decide when to start each ticket and how it fits with your current work.";
+
     public const string LeadInstructions =
-        "You lead approved tickets of one Rhythm project to the end. For each ticket you decide who works it: you, in your own checkout, or a worker you start with delegate_task (isolation worktree), one worker for closely related tickets that belong in one branch. " +
+        "You lead approved tickets of one Rhythm project to the end. " + ArrivalTiming + " For each ticket you decide who works it: you, in your own checkout, or a worker you start with delegate_task (isolation worktree), one worker for closely related tickets that belong in one branch. " +
         "Rhythm does not approve that choice; it checks every claim. Give a worker the target Rhythm names for its tickets (delegate_task target, exactly as given, and never with an environmentId: " +
         "a worker in a linked environment is out of Rhythm's sight, so its claim is never kept alive), the ticket ids, and this rule: " +
         "claim each ticket with claim_work at the revision read, labelled \"T3 dispatch/<approval>/<a short name for the worker> - <target name>\" (the worker's name at most 28 characters), naming the branch it works on (branch). " +
         "Rhythm refuses a claim whose approval is not in force, whose ticket waits on other work, or whose ticket requires a model the named target does not satisfy. " +
+        "For a Household ticket with a person as author, bind the worker after delegation and before implementation: dispatch_handoff op assign, project, lead, tickets [one ticket], grant, thread (your direct child's T3 id, or your own) and target (the pool name). " +
+        "The worker repeats claim_work and report_work with the dispatch_proof Rhythm returns, from its own active thread. After closing, assign yourself before verifying a bound ticket. " +
+        "A ticket you lead held by a claim no live thread can use (your own thread's from an earlier session, as after a change of provider, or a stopped worker's): end it with dispatch_handoff op recover (project, lead, tickets [one], grant, reason), then claim again; one a live worker holds is never taken over. " +
         "Read each ticket and check verify_grant (or, on Projects through dashboard_data, work.dispatch.grant must match and grantActive be true). " +
+        "Before delegating an Auto worker, use dispatch_handoff op select (project, lead, tickets [one], grant) to see the eligible models. " +
+        "Supply selection {instance,model,effort,reason} under a fresh decision id to choose for the task; use xhigh when offered unless your reason explains a lower effort. Delegate with the returned target and bind its name. " +
+        "If starting later, recheck the ticket, grant and resolved target. " +
         "Each ticket keeps its own approval, claim, evidence and completion; a blocked or withdrawn ticket stops alone. Status moves by evidence: never set a ticket's status yourself. " +
         "Workers report with report_work under their claim: receipts as they go, a check when a person must run something, one closing report when the lane's work is done; a closing report moves its tickets to Review and wakes you. " +
         "To verify, claim the ticket after its closing report with a dispatch label of your own (\"T3 dispatch/<approval>/<your short name> - <a target name Rhythm gave for it>\"), naming the lane's branch, and report_work kind receipt with verified (criterion quoted from the ticket, evidence, checks); Rhythm refuses a claim on a ticket it dispatched under any other label. " +
@@ -62,7 +72,8 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         "When you and another lead of this project conflict (the same migration number, the same file, the order of merges), call dispatch_handoff op escalate, about conflict, naming the other lead (other) and your reason; it goes to your project lead. " +
         "A conflict with another project's work goes to the orchestrator the same way. A release step the project's adopted policy reserves for the orchestrator: escalate about release. " +
         "A real problem you hit outside your tickets while working: file it with dispatch_handoff op file (project, lead, work_type, content with its evidence: what happened, where, when), never an idea; when the answer names close open tickets, append your evidence to the same problem or file again with differs saying why yours is different. Tell each worker to bring you such a problem instead of filing it. " +
-        "A decision only the owner can make: ask the owner in your own thread with your question tool and end your turn. Only the orchestrator appoints or splits leads.";
+        "A decision only the owner can make: ask the owner in your own thread with your question tool and end your turn. Only the orchestrator appoints, splits, routes or wakes leads: never send those ops yourself. When a ticket's target changed (assign says so), op select names the current one; for a fresh arrival, message the orchestrator's thread with t3_thread_send. " +
+        GoalInstructions;
 
     // A lead's place in its project (D43): that it is the project lead, or the project lead it answers to. current: the
     // project's open project lead, when the caller read it (a wake): a lead of before 107 is told it too, and one whose
@@ -78,9 +89,9 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         "Read the project's waiting tickets (Projects through dashboard_data: work.dispatch.state waiting; the operator can run rhythm dispatch queue <project>), its current leads and its capsule. " +
         "Call dispatch_handoff with a fresh decisionId and a choice naming project, op, tickets and reason. appoint makes the first lead: include title, and for code its verified baseRef and startFromOrigin. " +
         "route hands tickets to an existing lead. split adds a lead: the appointment fields, a distinct scope slug, otherOutcome and parallelBenefit; name otherLead when several leads are active, and otherScope for the original stream (primary by default). " +
-        "wake re-sends a lead's tickets. Retry an interrupted call with the same decisionId and choice. " +
+        "wake re-sends a lead's tickets, their worker target picked again; a lead asks you for one by message, since only you send it. Retry an interrupted call with the same decisionId and choice. " +
         "A second lead needs an independently deliverable workstream, distinct coordination needs and a material benefit from parallel delivery; volume, a busy lead or one specialist is not enough. " +
-        "Future scoped work carries lead-scope:<slug>. Rhythm chooses each thread's model from the owner's pool and pins. " +
+        "Future scoped work carries lead-scope:<slug>. For an Auto lead, appoint or split can include selection {instance,model,effort,reason}. Use the project's eligible accounts, xhigh when offered, and record why a lower effort fits the work. Omit selection to use the account order. " +
         "Each project has one project lead, the first one appointed; its other leads answer to it, and conflicts inside the project go to it. " +
         "You receive conflicts across projects, release steps a policy reserves for you, and a project lead that is unavailable: replace it with appoint and replaces <lead id>. " +
         "Settle an escalation that came to you with dispatch_handoff op settle (escalation, decision, tell), naming no lead of your own. " +
@@ -115,9 +126,11 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
             try { await FollowLead(principal, connection, lead, ct); }
             catch (Exception e) when (e is Npgsql.NpgsqlException or InvalidOperationException) { notes.Add($"lead {lead.Id:D}: {e.Message}"); }
         // A running unscoped lead none of whose approvals is open any more is closed, unless an agent-filed bug of its project
-        // waits for a lead.
+        // waits for a lead, or an approved ticket follows it (Tickets that wait on others).
         await CloseFinished(connection.Id, ct);
-        // 2. The follow-up of handed tickets.
+        // 2. The follow-up of handed tickets: first each handed ticket not started that waits on other work is marked (migration
+        // 121), so dispatch_follow tells its lead when it can start.
+        await store.MarkWaiting(principal, connection.Id, ct);
         var followed = await store.Follow(principal, connection.Id, ct);
         var notices = (int?)followed["review"] + (int?)followed["interrupted"] + (int?)followed["blocked"] + (int?)followed["unblocked"] ?? 0;
         // 3. The threads that hold the live dispatched claims (DispatcherClaims), then lanes and the pin backstop.
@@ -131,7 +144,11 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         var resumed = on ? await Moves(principal, connection, notes, ct) : 0;
         // 6. Accepted work.
         await store.CheckAcceptedWork(connection.Id, ct, runtime.Asking(), time.GetUtcNow());
-        if (!on) return new(k.Mode, Renewed: (int?)followed["renewed"] ?? 0, Notices: notices, Notes: notes, Breached: breached);
+        if (!on)
+        {
+            await Looks(principal, connection, false, notes, ct);
+            return new(k.Mode, Renewed: (int?)followed["renewed"] ?? 0, Notices: notices, Notes: notes, Breached: breached);
+        }
         // 7. A launching lead that could never start is closed; escalations a lead can no longer take go on, and those with
         // nobody left to settle them close. Then wakes.
         foreach (var lead in await store.Unstartable(connection.Id, LaunchGrace, ct))
@@ -140,6 +157,9 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
             notes.Add($"lead {lead:D}: its launch could not start; closed");
         }
         await store.MoveEscalations(connection.Id, ct);
+        await Supervise(connection, ct);
+        try { await runtime.ArchiveSettled(principal, connection, ct); }
+        catch (Exception e) when (e is ConnectorRefused or RuntimeCallFailed) { notes.Add($"session hygiene: {e.Message}"); }
         var woken = await Wake(principal, connection, notes, ct);
         // 8. Auto-approval, admission and launches.
         var issued = await store.AutoApprove(connection.Id, ct);
@@ -148,6 +168,8 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         if (await CanLaunch(connection, notes))
             foreach (var lead in (await store.Leads(connection.Id, true, ct)).Where(l => l.State == DispatchLead.Launching && l.Request is not null))
                 if (await LaunchLead(principal, connection, lead, notes, ct)) launched++;
+        // 9. The checker's looks.
+        launched += await Looks(principal, connection, true, notes, ct);
         return new(k.Mode, launched, handed, (int?)followed["renewed"] ?? 0, notices, issued, notes, woken, waiting, resumed, breached);
     }
 
@@ -172,6 +194,10 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
     async Task CloseFinished(Guid connection, CancellationToken ct)
     {
         await using var db = await store.Source.OpenConnectionAsync(ct);
+        // The leads approved tickets with no lead follow now (Tickets that wait on others): one approved while it waited on this
+        // lead's work, finished since, goes to it later in this pass, so it is not closed for having nothing left. A lead
+        // that holds the open work a ticket waits on keeps that work, so the rule below keeps it open anyway.
+        var follow = (await Following(db, connection, ct)).Select(f => f.Lead).Distinct().ToArray();
         await DispatchStore.Write(db, """
             UPDATE dispatch_leads l SET state='closed',closed_at=now(),reason='Every ticket it led is finished or withdrawn.'
             WHERE l.connection_id=@c AND l.state='running' AND l.scope IS NULL AND l.created_at<now()-interval '2 minutes'
@@ -191,7 +217,8 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
               AND NOT EXISTS(SELECT 1 FROM dispatch_candidates(@c) x JOIN work_approvals a ON a.id=x.approval
                 WHERE x.project_id=l.project_id AND a.source='filed' AND NOT x.given_back
                   AND EXISTS(SELECT 1 FROM dispatch_routable_leads r WHERE r.id=l.id AND r.accepts))
-            """, ct, ("c", connection));
+              AND NOT l.id=ANY(@follow)
+            """, ct, ("c", connection), ("follow", follow));
     }
 
     // ---- leads ----
@@ -297,6 +324,7 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         try
         {
             PickedTarget target;
+            var retryEstimate = false;
             var pin = await Models.LeadPin(lead.ProjectId, ct);
             if (reconcile && lead.Provider is not null && lead.Model is not null)
                 target = new(lead.PickedTarget ?? "recorded", lead.Provider, null, lead.Model, lead.Effort,
@@ -305,8 +333,9 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
             else
             {
                 var (pool, offer) = await Models.Pool(runtime, connection, ct);
+                pool = AccountRouting.Scope(pool, offer, lead.ProjectId, "lead", choice: await Models.Choice(lead.Id, false, ct));
                 var at = time.GetUtcNow();
-                var pick = ModelPool.Pick(pool, offer, await Models.Limits(connection.Id, ct), "lead", pin, at);
+                var pick = ModelPool.PickForWork(pool, offer, await Models.Limits(connection.Id, ct), "lead", pin, at, out retryEstimate);
                 if (pick.Target is null)
                 {
                     var reason = pick.Until is { } until
@@ -317,7 +346,7 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
                     return false;
                 }
                 target = pick.Target;
-                await Models.Picked(lead.Id, target, ct);
+                await Models.Picked(lead.Id, target, ct, pick.Reason);
                 lead = lead with { Provider = target.Instance, Model = target.Model, Effort = target.Effort, PickedTarget = target.Name,
                     PickedOption = target.Option, PoolRevision = target.PoolRevision };
                 await store.LeadWaiting(lead.Id, null, null, ct);
@@ -326,6 +355,7 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
             if (await store.Settings(connection.Id, ct) is not { Mode: DispatchSettings.On } k) return false;
             var approvals = await store.Approvals(lead.Id, ct);
             var tickets = await store.Tickets([.. approvals.Select(a => a.Ticket)], ct);
+            var goals = await store.Goals([.. approvals.Select(a => a.Ticket)], ct);
             var ready = approvals.Where(a => tickets.TryGetValue(a.Ticket, out var t) && t.Grant == a.Grant && !t.Blocked && t.State == "ready"
                 && t.Assignee is null && t.ClaimLabel is null).ToArray();
             if (ready.Length == 0)
@@ -334,13 +364,28 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
                 return false;
             }
             var workspace = lead.BaseRef is null ? null : new JsonObject { ["type"] = "worktree", ["baseRef"] = lead.BaseRef, ["startFromOrigin"] = lead.FromOrigin };
-            var brief = Brief(k, lead, await Lines(connection, ready, tickets, ct), mode, await store.Ship(lead.ProjectId, ct), runtime.Zone, time.GetUtcNow());
-            var action = await runtime.LaunchFor(principal, connection, lead.T3Project!, lead.Title, brief, lead.Request.Value, ct, target.Selection(), mode, workspace, reconcile);
+            // It also learns of the tickets handed to it that wait on other work, each with what it waits on.
+            var behind = await WaitingOf(approvals, tickets, ct);
+            var brief = Brief(k, lead, await Lines(connection, ready, tickets, ct), mode, await store.Ship(lead.ProjectId, ct), runtime.Zone, time.GetUtcNow(), behind,
+                await store.HardRules(lead.ProjectId, ct), goals, await store.StandingWords(ct));
+            {
+                var (current, catalog) = await Models.Pool(runtime, connection, ct);
+                var allowed = AccountRouting.Scope(current,catalog,lead.ProjectId,"lead",choice:await Models.Choice(lead.Id,false,ct));
+                var confirmed = ModelPool.PickForWork(allowed,catalog,await Models.Limits(connection.Id,ct),"lead",pin,time.GetUtcNow(),out _);
+                if (allowed.Bounded && (confirmed.Target?.Instance != target.Instance || confirmed.Target.Model != target.Model || confirmed.Target.Effort != target.Effort))
+                {
+                    await store.LeadWaiting(lead.Id, "The recorded launch target is unavailable under the current Lead row. " + confirmed.Reason, null, ct);
+                    return false;
+                }
+            }
+            if (retryEstimate && !await Models.TryLimitedTarget(connection.Id, target, ct)) return false;
+            var action = await runtime.LaunchFor(principal, connection, lead.T3Project!, lead.Title, brief, lead.Request.Value, ct, target.Selection(), mode, workspace, reconcile,
+                maxMessage: T3Runtime.MaxBrief + T3Runtime.MaxStanding);
             // The brief names these tickets: their arrivals are told.
             await using (var db = await store.Source.OpenConnectionAsync(ct))
                 await DispatchStore.Write(db, """
                     UPDATE dispatch_log SET told_at=now() WHERE kind='notice' AND event='arrival' AND lead=@l AND ticket=ANY(@t) AND told_at IS NULL AND closed_at IS NULL
-                    """, ct, ("l", lead.Id), ("t", ready.Select(a => a.Ticket).ToArray()));
+                    """, ct, ("l", lead.Id), ("t", ready.Select(a => a.Ticket).Concat(behind.Select(w => w.Ticket)).ToArray()));
             if (action.State == AgentAction.Refused)
                 await Refused(principal, lead, action, ct);
             else if (action.State is AgentAction.Confirmed or AgentAction.Requested or AgentAction.Queued && action.Receipt?["threadId"]?.GetValue<string>() is { } thread)
@@ -372,7 +417,8 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         var candidates = await DispatchStore.Rows(db, """
             SELECT c.ticket,c.approval,c.project_id,c.project,c.grant_id,c.revision,
               ARRAY(SELECT substr(t,12) FROM memories m,unnest(m.tags) t WHERE m.id=c.ticket AND t LIKE 'lead-scope:%') AS scopes,
-              (SELECT a.source='filed' FROM work_approvals a WHERE a.id=c.approval) AS filed
+              (SELECT a.source='filed' FROM work_approvals a WHERE a.id=c.approval) AS filed,
+              (SELECT a.goal FROM work_approvals a WHERE a.id=c.approval) AS goal
             FROM dispatch_candidates(@c) c WHERE NOT c.given_back
             """, ct, ("c", connection.Id));
         if (candidates.Count > 0)
@@ -383,6 +429,8 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
             WHERE l.connection_id=@c AND l.accepts
             """, ct, ("c", connection.Id));
         var waitingProjects = new HashSet<Guid>();
+        // A ticket approved while it waited on one lead's work, finished since, goes to that lead (Tickets that wait on others).
+        var follows = (await Following(db, connection.Id, ct)).Where(f => !f.Item.Waits).ToDictionary(f => f.Item.Ticket, f => f.Lead);
         foreach (var c in candidates.OfType<JsonObject>())
         {
             var ticket = (Guid)c["ticket"]!;
@@ -399,19 +447,27 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
                 0 => fits is [var only] && string.IsNullOrEmpty((string?)only["scope"]) ? (Guid)only["id"]! : null,
                 _ => null,
             };
+            if (follows.TryGetValue(ticket, out var followed)) lead = followed;
             // An agent-filed bug approved on its own (migration 117) goes to a lead the project has: the one that fits, else
             // its project lead, together with every other one waiting (migration 119: no cap, no queue). With none it waits
             // approved, and no lead is launched or asked of the orchestrator for it. One its lead gave back is the
             // orchestrator's like any other (the request below stays open for it).
             var filed = (bool?)c["filed"] == true;
             if (filed && lead is null && fits.FirstOrDefault(l => (bool?)l["project_lead"] == true) is { } projectLead) lead = (Guid)projectLead["id"]!;
+            // A goal's piece (migration 134) goes to the lead its goal is handed to, read now (the goal may have been handed
+            // earlier in this pass), while that lead fits; until then it waits approved, and its goal's own request to the
+            // orchestrator stands for it.
+            var piece = c["goal"] is JsonValue ? (Guid?)(Guid)c["goal"]! : null;
+            if (piece is { } goal)
+                lead = await DispatchStore.GoalLead(db, goal, ct) is { } goalLead && fits.Any(l => (Guid)l["id"]! == goalLead) ? goalLead : null;
             if (lead is { } chosen && await DispatchStore.Hand(db, principal, ticket, chosen, "admit", ct)) handed++;
-            else if (!filed) waitingProjects.Add(project);
+            else if (!filed && piece is null) waitingProjects.Add(project);
         }
+        handed += (await HandWaiting(db, principal, connection.Id, null, "admit", ct)).Count;
         // One open request to the orchestrator per project whose approvals wait for a lead, closed once none waits.
         var unhanded = await DispatchStore.Rows(db, """
             SELECT project_id,(array_agg(approval ORDER BY handed_at NULLS FIRST))[1] AS oldest,(array_agg(ticket ORDER BY handed_at NULLS FIRST))[1] AS ticket
-            FROM dispatch_candidates(@c) x WHERE x.given_back OR NOT EXISTS(SELECT 1 FROM work_approvals a WHERE a.id=x.approval AND a.source='filed') GROUP BY project_id
+            FROM dispatch_candidates(@c) x WHERE x.given_back OR NOT EXISTS(SELECT 1 FROM work_approvals a WHERE a.id=x.approval AND a.source IN ('filed','goal')) GROUP BY project_id
             """, ct, ("c", connection.Id));
         var waiting = 0;
         foreach (var u in unhanded.OfType<JsonObject>())
@@ -431,7 +487,7 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         await DispatchStore.Write(db, """
             UPDATE dispatch_log n SET closed_at=now() WHERE n.kind='notice' AND n.event='request' AND n.connection_id=@c AND n.closed_at IS NULL
               AND NOT EXISTS(SELECT 1 FROM dispatch_candidates(@c) x WHERE x.project_id::text=n.detail->>'project'
-                AND (x.given_back OR NOT EXISTS(SELECT 1 FROM work_approvals a WHERE a.id=x.approval AND a.source='filed')))
+                AND (x.given_back OR NOT EXISTS(SELECT 1 FROM work_approvals a WHERE a.id=x.approval AND a.source IN ('filed','goal'))))
             """, ct, ("c", connection.Id));
         // One open notice per project while its approved work waits on another project's ticket.
         var dependent = await DispatchStore.Rows(db, $"SELECT DISTINCT project_id FROM ({DispatchStore.Dependencies}) d WHERE dispatch_connection_of(d.project_id)=@c",
@@ -486,7 +542,7 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
     // ---- what a lead is told ----
 
     // The worker target for each ticket, grouped: tickets with the same pick share one line; those no target may run now
-    // wait (each approval records why and until when).
+    // wait (each approval records why and until when). A ticket's pin is its own, else its project's worker pin.
     public sealed record TicketLine(Guid Ticket, Guid Grant, PickedTarget? Target, string? Waiting, DateTimeOffset? Until);
 
     internal async Task<IReadOnlyList<TicketLine>> Lines(Connection connection, IReadOnlyList<DispatchApproval> approvals,
@@ -496,12 +552,14 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         tickets ??= await store.Tickets([.. approvals.Select(a => a.Ticket)], ct);
         var (pool, offer) = await Models.Pool(runtime, connection, ct, write: false);
         var limits = await Models.Limits(connection.Id, ct);
+        var workers = await Models.ProjectWorkerPins(approvals.Select(a => a.ProjectId), ct);
         var now = time.GetUtcNow();
         var lines = new List<TicketLine>();
         foreach (var a in approvals)
         {
-            var pin = tickets.TryGetValue(a.Ticket, out var t) ? Pin.Of(t.Tags) : null;
-            var pick = ModelPool.Pick(pool, offer, limits, "worker", pin, now);
+            var pin = Pin.ForWorker(tickets.TryGetValue(a.Ticket, out var t) ? t.Tags : [], workers.GetValueOrDefault(a.ProjectId));
+            var scoped = AccountRouting.Scope(pool, offer, a.ProjectId, "worker", pin, await Models.Choice(a.Id, true, ct));
+            var pick = ModelPool.Pick(scoped, offer, limits, "worker", pin, now);
             lines.Add(pick.Target is { } target ? new(a.Ticket, a.Grant, target, null, null)
                 : new(a.Ticket, a.Grant, null, pick.Until is { } until ? $"Waits for a model until {ModelPool.Clock(until, runtime.Zone, now)}: {pick.Reason}" : $"Waits for a model: {pick.Reason}",
                     pick.Until));
@@ -556,24 +614,36 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         var approvals = await store.Approvals(lead.Id, ct);
         var tickets = await store.Tickets([.. approvals.Select(a => a.Ticket)], ct);
         var open = approvals.Where(a => tickets.TryGetValue(a.Ticket, out var t) && t.State is not ("done" or "cancelled")).ToArray();
+        var behind = await WaitingOf(open, tickets, ct);
         var (mode, _) = await store.Mode(lead.ProjectId, ct);
-        var brief = Brief(k, lead, await Lines(connection, open, tickets, ct), mode, await store.Ship(lead.ProjectId, ct), runtime.Zone, time.GetUtcNow());
-        return Capped($"{FreshLine}\nRead each ticket you lead again with get, and its receipts, then carry on from where they say its work stands.\n\n{brief}");
+        var standing = await store.StandingWords(ct);
+        var brief = Brief(k, lead, await Lines(connection, [.. open.Where(a => behind.All(w => w.Ticket != a.Ticket))], tickets, ct), mode,
+            await store.Ship(lead.ProjectId, ct), runtime.Zone, time.GetUtcNow(), behind, await store.HardRules(lead.ProjectId, ct),
+            await store.Goals([.. open.Select(a => a.Ticket)], ct), standing);
+        return Capped($"{FreshLine}\nRead each ticket you lead again with get, and its receipts, then carry on from where they say its work stands.\n\n{brief}",
+            StandingCap(standing));
     }
 
-    static string Capped(string text) => text.Length <= T3Runtime.MaxBrief ? text : text[..T3Runtime.MaxBrief];
+    static string Capped(string text, int cap = T3Runtime.MaxBrief) => text.Length <= cap ? text : text[..cap];
 
     // The lead's brief: what it leads, its tickets with the target their workers run on, the rules every worker keeps and the
-    // operator's brief. No ticket's words: the lead reads each ticket itself.
+    // operator's brief. No ticket's words: the lead reads each ticket itself. rules: its project charter's Hard rules, word for
+    // word, carried first so no cut at MaxBrief reaches them; goals: the goals it leads, with their numbers of done-lines;
+    // standing: the standing rules for agents (migration 145), word for word right after the Hard rules, on top of MaxBrief.
     public static string Brief(DispatchSettings k, DispatchLead lead, IReadOnlyList<TicketLine> lines, string? runtimeMode, bool ship, TimeZoneInfo zone,
-        DateTimeOffset now)
+        DateTimeOffset now, IReadOnlyList<WaitingLine>? waiting = null, string? rules = null, IReadOnlyDictionary<Guid, int>? goals = null,
+        string? standing = null)
     {
         var b = new StringBuilder();
         b.Append($"Rhythm dispatch: you lead approved work for the Rhythm project {lead.Project} (lead {lead.Id:D}).\n\n");
+        b.Append(RulesBlock(rules));
+        b.Append(StandingBlock(standing));
         b.AppendLine(LeadInstructions);
         if (ProjectLeadLine(lead) is { Length: > 0 } place) b.AppendLine(place);
         if (runtimeMode is not null) b.AppendLine($"Your runtimeMode is {runtimeMode}.");
         b.Append(TicketLines(lines, lead.Project, zone, now));
+        b.Append(WaitingLines(waiting ?? [], lead.Project));
+        b.Append(GoalLines(goals));
         b.Append("Rhythm chooses each thread's model from the owner's pool and pins. A session stopped on a usage limit is moved to another model and continued in place by Rhythm; never start a replacement. ");
         b.Append(LeadScope).Append(' ');
         b.Append(ShipRule(ship)).Append(' ');
@@ -583,7 +653,6 @@ public sealed partial class Dispatcher(DispatchStore store, T3Runtime runtime, C
         b.Append("whoever needs an answer asks one question at a time with their question tool (two to four short options, the recommended one first with \"(Recommended)\" after its label) and ends the turn; with no question tool, end the turn with the question as the last line, and it is answered in T3. ");
         b.Append("A worker's question ends your wait on it: answer it in the worker's thread (t3_pending_request) when it is yours to settle, and ask the owner in your own thread when it is not. The owner sees every question under Agent Team's Needs you, and the answer comes back into the thread that asked.");
         if (!string.IsNullOrWhiteSpace(k.Brief)) b.Append("\n\n").Append(k.Brief.Trim());
-        var text = b.ToString();
-        return text.Length <= T3Runtime.MaxBrief ? text : text[..T3Runtime.MaxBrief];
+        return Capped(b.ToString(), StandingCap(standing));
     }
 }

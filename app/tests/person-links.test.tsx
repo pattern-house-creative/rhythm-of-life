@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import MemoryView from "../src/MemoryView";
+import { openMore } from "./memoryReach";
 import type {
   Memory,
   MemoryClient,
@@ -332,6 +333,7 @@ describe.each(["phone", "desktop"] as const)(
       await within(region).findByText(
         "DEMO: the Wendle shed roof was fixed on Saturday.",
       );
+      await openMore();
       await userEvent.click(
         within(region).getByRole("button", { name: "Links" }),
       );
@@ -469,6 +471,7 @@ describe.each(["phone", "desktop"] as const)(
       await within(region).findByText(
         "DEMO: the Wendle shed roof was fixed on Saturday.",
       );
+      await openMore();
       await userEvent.click(
         within(region).getByRole("button", { name: "Links" }),
       );
@@ -655,6 +658,7 @@ describe.each(["phone", "desktop"] as const)(
       await within(region).findByText(
         "DEMO: the Wendle shed roof was fixed on Saturday.",
       );
+      await openMore();
       await userEvent.click(
         within(region).getByRole("button", { name: "Links" }),
       );
@@ -747,6 +751,7 @@ describe.each(["phone", "desktop"] as const)(
       await within(region).findByText(
         "DEMO: the Wendle shed roof was fixed on Saturday.",
       );
+      await openMore();
       await userEvent.click(
         within(region).getByRole("button", { name: "Links" }),
       );

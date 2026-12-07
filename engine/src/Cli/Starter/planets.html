@@ -1,0 +1,1708 @@
+<style>
+  /* Agent Team · Planets (docs/dev/agent-team.md), a view of the shared core (team-core.html), which the starter puts it
+     into: its style here, its picture (the markup between this style and the script) and its script, which defines VIEW.
+     The picture: every project as a little ball planet in a night sky of its own, whatever the page's palette (the colours
+     of state the night sky's). Every class and id of it starts with pl; its robots are the core's kit. */
+  .pl-root { color: #eef4f3; font-family: var(--rhythm-font); }
+  .pl-scene { position: relative; max-width: 560px; margin: 0 auto; }
+  /* On a phone the scene runs edge to edge, as the sky and the tower do. */
+  @media (max-width: 560px) { .pl-scene { width: 100vw; margin-left: calc(50% - 50vw); } }
+  .pl-stage { position: relative; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  .pl-svg { display: block; width: 100%; height: auto; border-radius: 18px; overflow: hidden; }
+  /* The robots: each a small picture of its own over the scene, moved as a layer of its own (so a robot that walks or
+     swings its hammer never paints the scene again), its name under it. */
+  .pl-bots { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; border-radius: 18px; pointer-events: none; }
+  .pl-bots.pl-hide { visibility: hidden; }
+  @media (max-width: 560px) { .pl-svg, .pl-bots { border-radius: 0; } }
+  .pl-bot { position: absolute; left: -70px; top: -70px; width: 140px; height: 100px; transform-origin: 70px 70px; will-change: transform; contain: layout paint; }
+  /* Only the robot itself takes a finger (its drawing and the circle round it), never the empty corners of its picture. */
+  .pl-bot > svg { position: absolute; left: 34px; top: 0; width: 72px; height: 86px; overflow: visible; pointer-events: none; cursor: grab; }
+  .pl-bot > svg .pl-in { pointer-events: visiblePainted; }
+  .pl-bot:focus-visible { outline: none; } .pl-bot:focus-visible > svg .pl-hit { stroke: #a4daca; stroke-width: 2; }
+  /* At rest a robot holds its pose (a hammer raised at work, an arm up under its "?", its battery, its zZ): its kit's
+     moves run only while it is alive, for a moment after a tap, at a roll call and in play, or while the scene is dizzy. A
+     moving part of a robot is painted by the main thread every frame, which a phone at rest is spared. */
+  .pl-stage:not(.pl-dizzy) .pl-bot:not(.pl-live) * { animation-play-state: paused !important; }
+  /* A name stays level, however its robot leans at the rim. */
+  .pl-name { position: absolute; left: 0; top: 72px; width: 140px; transform-origin: 70px 7px; text-align: center; font-weight: 650; font-size: 11px; line-height: 1.2; color: #eef4f3; white-space: nowrap;
+    text-shadow: 0 0 3px rgba(4, 16, 28, .95), 0 0 2px rgba(4, 16, 28, .95); pointer-events: none; }
+  .pl-name.pl-ask { color: #ffe08a; } .pl-name.pl-limit { color: #cfe6f0; } .pl-name.pl-lead { color: #ffe3c4; } .pl-name.pl-stuck { color: #f3b3bd; } .pl-name.pl-out { color: #b9dcea; }
+  .pl-svg text { pointer-events: none; font-family: var(--rhythm-font); }
+  .pl-svg [data-k] { cursor: pointer; outline: none; }
+  .pl-svg [data-k^="bot"], .pl-svg [data-k^="crate"], .pl-svg [data-k^="tok"], .pl-svg [data-k="sol"], .pl-svg [data-k="cloud"] { cursor: grab; }
+  .pl-svg [data-k]:focus-visible > .pl-hit, .pl-svg [data-k]:focus-visible .pl-hit { stroke: #a4daca; stroke-width: 2; }
+  .pl-nm { font-weight: 650; font-size: 11px; fill: #eef4f3; text-anchor: middle; stroke: rgba(4, 16, 28, .7); stroke-width: 2.6px; paint-order: stroke; stroke-linejoin: round; }
+  .pl-nm.pl-ask { fill: #ffe08a; } .pl-nm.pl-limit { fill: #cfe6f0; } .pl-nm.pl-lead { fill: #ffe3c4; } .pl-nm.pl-stuck { fill: #f3b3bd; } .pl-nm.pl-out { fill: #b9dcea; }
+  .pl-sb { font-size: 10.5px; fill: #9fb4ba; text-anchor: middle; }
+  .pl-sb.pl-ask { fill: #ffe08a; }
+  .pl-cap { font-size: 10.5px; letter-spacing: .06em; fill: #9fb4ba; }
+  .pl-pn { font-weight: 700; font-size: 14px; fill: #fff; stroke: rgba(4, 16, 28, .6); stroke-width: 3px; paint-order: stroke; stroke-linejoin: round; text-anchor: middle; }
+  .pl-pc { font-size: 11.5px; font-weight: 600; fill: #e8f3f6; stroke: rgba(4, 16, 28, .55); stroke-width: 2.6px; paint-order: stroke; stroke-linejoin: round; text-anchor: middle; }
+  /* Going between your system and a planet: the system grows past the screen as the planet comes up from small. */
+  #plSys, #plWorld { transition: transform .6s cubic-bezier(.3, .7, .2, 1), opacity .4s ease, visibility 0s; }
+  #plSys.pl-out { transform: scale(3.2); opacity: 0; pointer-events: none; visibility: hidden; transition: transform .6s cubic-bezier(.3, .7, .2, 1), opacity .4s ease, visibility 0s .6s; }
+  #plWorld.pl-out { transform: scale(.24); opacity: 0; pointer-events: none; visibility: hidden; transition: transform .6s cubic-bezier(.3, .7, .2, 1), opacity .4s ease, visibility 0s .6s; }
+  .pl-fast #plSys, .pl-fast #plWorld { transition: none; }
+  /* The scene itself holds still at rest (a moving part of one big picture paints it all again): what moves at rest is
+     the robots' own (a hammer at work, an arm waving for you, a sleeper's zZ), each in its robot's own small picture,
+     none with a filter; the scene's play moves (smoke, a flag fluttering, a flame) run only for a moment after a tap. */
+  .pl-smk { opacity: 0; animation: pl-smk 2.6s ease-out infinite; } .pl-smk.pl-s2 { animation-delay: 1.3s; }
+  @keyframes pl-smk { from { transform: translateY(4px); opacity: .55; } to { transform: translateY(-10px); opacity: 0; } }
+  .pl-flag { transform-box: fill-box; transform-origin: 100% 50%; }
+  @keyframes pl-flag { from { transform: scaleX(1); } to { transform: scaleX(.8); } }
+  .pl-flag.pl-quick { animation: pl-flag .18s ease-in-out infinite alternate; }
+  .pl-fl { animation: pl-pulse 1.2s ease-in-out infinite; } .pl-f2 { animation-delay: .3s; }
+  @keyframes pl-pulse { 50% { opacity: .35; } }
+  .pl-zz { animation: pl-pulse 2.4s ease-in-out infinite; }
+  .pl-flm { animation: pl-pulse .5s steps(2) infinite; }
+  .pl-bob { animation: pl-bob 2.2s ease-in-out infinite alternate; }
+  @keyframes pl-bob { from { transform: translateY(-2.5px); } to { transform: translateY(2.5px); } }
+  /* Play: one-off moves, each ending by itself. */
+  .pl-hop { animation: pl-hop .46s ease-out; }
+  @keyframes pl-hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-9px); } 70% { transform: translateY(-2px); } }
+  .pl-shk { transform-box: fill-box; transform-origin: 50% 100%; animation: pl-shk .5s ease-in-out; }
+  @keyframes pl-shk { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
+  .pl-dong { transform-box: fill-box; transform-origin: 50% 0; animation: pl-shk .25s ease-in-out 3; }
+  .pl-dizzy .pl-in { transform-box: fill-box; transform-origin: 50% 100%; animation: pl-shk .32s ease-in-out infinite; }
+  .pl-spin .pl-in { transform-box: fill-box; transform-origin: 50% 60%; animation: pl-loop .6s ease-in-out 2; }
+  @keyframes pl-loop { to { transform: rotate(360deg); } }
+  .pl-dance .pl-in { animation: pl-hop .4s ease-out infinite; }
+  .pl-steam .pl-in { animation: pl-shk .2s linear infinite; }
+  .pl-rip { transform-box: fill-box; transform-origin: 50% 50%; animation: pl-rip .6s ease-out forwards; }
+  @keyframes pl-rip { from { transform: scale(.3); opacity: .8; } to { transform: scale(1.7); opacity: 0; } }
+  .pl-puff { transform-box: fill-box; transform-origin: 50% 50%; animation: pl-puff .5s ease-out forwards; }
+  @keyframes pl-puff { from { transform: scale(.4); opacity: .85; } to { transform: scale(1.9); opacity: 0; } }
+  /* Rain falls only while it rains: an animation under a hidden group still runs, and asks for every frame. */
+  #plRain.pl-on .pl-drop { animation: pl-drop .6s linear infinite; }
+  @keyframes pl-drop { from { transform: translateY(0); opacity: 1; } to { transform: translateY(16px); opacity: 0; } }
+  .pl-dangle { transform-origin: 0 -36px; animation: pl-dangle .5s ease-in-out infinite alternate; }
+  @keyframes pl-dangle { from { transform: rotate(-8deg); } to { transform: rotate(8deg); } }
+  .pl-ring { animation: pl-pulse .9s ease-in-out infinite; }
+  .pl-tw { animation: pl-pulse 2.6s ease-in-out infinite; }
+  .pl-shoot { animation: pl-shoot 1.1s ease-in forwards; }
+  @keyframes pl-shoot { from { transform: translate(0, 0); opacity: 1; } to { transform: translate(-150px, 70px); opacity: 0; } }
+  /* Unseen or off the screen: nothing animates. */
+  .pl-off * { animation: none !important; transition: none !important; }
+  @media (prefers-reduced-motion: reduce) { .pl-root *, .pl-root *::before, .pl-root *::after { animation: none !important; transition: none !important; } }
+  /* The line under the scene: what a play did, in a word or two ("Splash. Nothing changed."). */
+  .pl-say { min-height: 20px; margin: 6px 4px 0; font-size: 12.5px; line-height: 1.35; color: var(--soft); }
+  /* The card under the scene: who or what was tapped, with the real controls; never a dialog. */
+  .pl-card { margin: 6px 2px 0; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--ink); font-size: 13px; line-height: 1.4; min-height: 64px;
+    overflow-wrap: anywhere; }
+  .pl-card h3 { margin: 0; font-size: 14.5px; font-weight: 650; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  .pl-card p { margin: 3px 0 0; color: var(--text-soft); }
+  .pl-card ul { margin: 4px 0 0; padding-left: 18px; color: var(--text-soft); }
+  .pl-card .pl-acts { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-top: 8px; }
+  .team .pl-card .pl-acts button:not(.team-link) { min-height: 36px; }
+  .pl-pill { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--soft); font-weight: 600; white-space: nowrap; }
+  .pl-pill.pl-run { color: var(--run); border-color: var(--run); } .pl-pill.pl-wait { color: var(--wait); border-color: var(--wait); }
+  .pl-pill.pl-stuck { color: var(--stuck); border-color: var(--stuck); } .pl-pill.pl-limit { color: var(--limit); border-color: var(--limit); }
+  /* The "?": what each place on a planet means, beside the scene, never over the page as a dialog. */
+  .pl-keyb { position: absolute; top: 8px; right: 10px; z-index: 2; }
+  .team .pl-keyb > button { width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; font-weight: 700; color: var(--soft); background: rgba(12, 24, 32, .7); }
+  .pl-key { position: absolute; top: 38px; right: 0; width: min(330px, 86vw); display: grid; gap: 3px; padding: 9px 12px; font-size: 12px; line-height: 1.35; color: #c7d6d9;
+    background: rgba(8, 18, 28, .96); border: 1px solid rgba(156, 207, 224, .3); border-radius: 12px; }
+  .pl-key[hidden] { display: none; }
+  .pl-key b { color: #eef4f3; font-weight: 650; }
+</style>
+    <div class="pl-root" id="plRoot">
+      <div class="pl-scene" id="plScene" role="region" aria-label="Pocket planets: each project a little ball planet with its lead's house, its workshops and its robots; roll it, play with it">
+        <div class="pl-stage" id="plStage">
+        <svg class="pl-svg" id="plSvg" viewBox="0 0 390 500" aria-label="Your planets">
+          <defs id="plDefs"></defs>
+          <rect width="390" height="500" fill="url(#plSky)"/>
+          <g id="plBg" aria-hidden="true"></g>
+          <g id="plSys"></g>
+          <g id="plWorld" class="pl-out">
+            <rect data-k="sky" x="0" y="0" width="390" height="500" fill="transparent"/>
+            <g id="plBack"></g><g id="plGlobe"></g><g id="plFront"></g><g id="plOver"></g>
+          </g>
+          <g id="plFx" aria-hidden="true"></g>
+          <g id="plHud"></g>
+        </svg>
+        <div class="pl-bots" id="plBots"></div>
+        </div>
+        <div class="pl-keyb">
+          <button type="button" id="plKeyButton" aria-expanded="false" aria-controls="plKey" aria-label="What the places mean">?</button>
+          <div class="pl-key" id="plKey" hidden></div>
+        </div>
+        <p class="pl-say" id="plSay" aria-live="polite"></p>
+        <div class="pl-card" id="plCard" role="group" aria-label="What you tapped"></div>
+      </div>
+    </div>
+<script>
+    // ---- Pocket planets: each project a little ball planet you can roll and play with ----
+
+    // The core's model (agents(), projects(), each session's state and lead exactly as the Sky and the Tower have them),
+    // drawn as small ball planets: first your system, every project with agents (or something that needs you) a planet,
+    // amber where one needs you, and Sol, the orchestrator, resting on its station; one tap flies to a planet, shown whole.
+    // On a planet the lead lives in a house with a flag and a bell, Ready tickets wait as crates on its landing pad, and each
+    // working robot has a workshop by its ticket's type; a usage limit sleeps in the bunkhouse until it wakes, archive is the
+    // rocket, free robots fish at the pond and sit by the fire, and sessions started outside T3 stand on the visitors' pad.
+    // Play (rolling, flinging, dropping robots in the pond, ringing the bell...) never sends anything and never means
+    // anything; a real change plays its own move (a robot walks to its new place, a new one flies in, one that left boards
+    // the rocket, Sol flies to the planet it hands work to). The real actions are the core's own, each with its way back.
+    // It rests while unseen (no frame, timer or animation) and holds still with less motion.
+    const planets = (() => {
+      const byId = (id) => document.getElementById(id);
+      if (!byId("plRoot")) return { draw() {}, rest() {}, asOf() {}, at() {}, back() {} };
+      const svgEl = byId("plSvg"), gSys = byId("plSys"), gWorld = byId("plWorld"), gBack = byId("plBack"), gGlobe = byId("plGlobe"), gFront = byId("plFront"),
+        botsEl = byId("plBots"), stage = byId("plStage"), gOver = byId("plOver"), gFx = byId("plFx"), gHud = byId("plHud"), cardEl = byId("plCard"), sayEl = byId("plSay"), root = byId("plRoot");
+      const esc = kit.esc;
+      const W = 390, H = 500, CX = 195, CY = 252, R = 148, BS = .86, K = .5, POND_A = .19, SPEED = .0006;
+      const rad = (d) => (d * Math.PI) / 180, f1 = (n) => (+n).toFixed(1), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+      const ease = (t) => (t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+      let seed = 11;
+      const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+
+      // ---- the art: the places of a planet (each in its own units, its foot at 0,0) ----
+      // Each working robot's workshop by its ticket's type: a feature or an improvement builds in the workshop, a bug is mended
+      // in the repair bay, a task (a chore) is tended in the greenhouse, and research (a ticket tagged research or spike) or a
+      // session with no ticket studies at the lookout.
+      const KIND = {
+        build: { c: "#ffd166", n: "feature", v: "building", w: "Building", pl: "the workshop" },
+        fix: { c: "#ff8f8f", n: "bug", v: "fixing", w: "Fixing", pl: "the repair bay" },
+        grow: { c: "#6fdc8c", n: "chore", v: "tending", w: "Tending", pl: "the greenhouse" },
+        look: { c: "#8fc7ff", n: "research", v: "studying", w: "Studying", pl: "the lookout" },
+      };
+      const STARD = "M0 -8l2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.6-4.8 2.6 1-5.4-4-3.8 5.4-.7z";
+      const STAR = `<path d="${STARD}" fill="#ffd166"/>`;
+      const HIT = (x, y, w, h) => `<rect class="pl-hit" x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="transparent"/>`;
+      const SH = (r) => `<ellipse cx="0" cy="1" rx="${r}" ry="${(r * .3).toFixed(1)}" fill="#04101c" opacity=".22"/>`;
+      const RING = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="#b5e7da" stroke-width="1.6" opacity=".9"/>`;
+      const crate = (c) => `<rect x="-8" y="-7" width="16" height="14" rx="2" fill="#c89b5a" stroke="#8a6a3a"/><path d="M-8 0H8" stroke="#8a6a3a"/><circle r="3.2" fill="${c}" stroke="#8a6a3a" stroke-width=".8"/>`;
+      const CHUTE = '<path d="M-12 -22A12 10 0 0 1 12 -22Z" fill="#ff8fb8"/><path d="M-12 -22L-6 -7M12 -22L6 -7M0 -22V-7" stroke="#e8ecff" stroke-width=".8"/>';
+      const BOLT = '<path d="M3 -12L-7 2H-1L-4 12L8 -3H1Z" fill="#ffd166" stroke="#a87b00" stroke-width=".8" stroke-linejoin="round"/>';
+      const SPARK = '<path d="M0 -11l2.6 7 7.4 1-5.6 5 1.6 7.4L0 5.8-6 9.4l1.6-7.4-5.6-5 7.4-1z" fill="#8fe3ff" stroke="#3a8fb0" stroke-width=".8" stroke-linejoin="round"/>';
+      const ART = {
+        tree: '<rect x="-2" y="-12" width="4" height="13" fill="#7a5c3a"/><circle cx="-4" cy="-17" r="7.5" fill="#2f9d6a"/><circle cx="5" cy="-18" r="7" fill="#37ad76"/><circle cx="0" cy="-24" r="8" fill="#46c088"/>',
+        pine: '<rect x="-1.5" y="-6" width="3" height="7" fill="#7a5c3a"/><path d="M-9 -5L0 -17L9 -5Z" fill="#2f8d6a"/><path d="M-7 -13L0 -24L7 -13Z" fill="#37a077"/><path d="M-5 -20L0 -30L5 -20Z" fill="#46b488"/>',
+        bush: '<circle cx="-5" cy="-4" r="5.5" fill="#2f9d6a"/><circle cx="3" cy="-6" r="6.5" fill="#46c088"/><circle cx="8" cy="-3" r="4" fill="#37ad76"/><circle cx="2" cy="-8" r="1.3" fill="#ff8fb8"/>',
+        rock: '<path d="M-9 1Q-8 -9 -1 -10Q8 -9 9 1Z" fill="#8791ad"/><path d="M3 1Q4 -5 8 -5Q12 -4 12 1Z" fill="#a4adc6"/>',
+        flw: '<path d="M-4 0v-7M1 0v-10M6 0v-6" stroke="#4fbf86" stroke-width="1.3"/><circle cx="-4" cy="-8" r="2.2" fill="#ff8fb8"/><circle cx="1" cy="-11" r="2.4" fill="#ffd166"/><circle cx="6" cy="-7" r="2.1" fill="#b7a0ff"/>',
+        sapling: '<path d="M0 0V-9" stroke="#7a5c3a" stroke-width="1.6"/><ellipse cx="-3" cy="-9" rx="3.4" ry="2" fill="#6fdc8c"/><ellipse cx="3" cy="-11" rx="3.4" ry="2" fill="#4fbf86"/>',
+      };
+      // A workshop by kind; age is how long its robot's turn has run, 0 to 4 (time, never progress), on when it works.
+      function shop(k, age, on) {
+        const hit = HIT(-28, -47, 56, 50);
+        const lamp = `<path d="M0 -40v6" stroke="#55608c" stroke-width="1.2"/><circle cx="0" cy="-32" r="2.6" fill="${on ? "#ffe08a" : "#55608c"}"/>${on ? '<circle cx="0" cy="-32" r="9" fill="#ffe08a" opacity=".15"/>' : ""}`;
+        if (k === "build") return hit + `<path d="M-25 3V-27L0 -40L25 -27V3Z" fill="#2c3558"/><path d="M-29 -25L0 -42L29 -25" fill="none" stroke="#e0915a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>${lamp}<rect x="3" y="-13" width="22" height="4" rx="1.5" fill="#a07a50"/><path d="M6 -9V3M22 -9V3" stroke="#7a5c3a" stroke-width="2.5"/><g transform="translate(14,-22)"><path d="${STARD}" fill="#2c3558" stroke="#ffd166" stroke-width="1" stroke-dasharray="2 1.6"/>${age ? `<g transform="scale(${(.28 + .18 * Math.min(age, 4)).toFixed(2)})">${STAR}</g>` : ""}</g>`;
+        if (k === "fix") return hit + `<rect x="-25" y="-39" width="50" height="42" fill="#2c3558" opacity=".7"/><path d="M-25 3V-39H25V3" fill="none" stroke="#7f8aa8" stroke-width="3.5" stroke-linejoin="round"/><path d="M-19 -39h38" stroke="#ffd166" stroke-width="3.5" stroke-dasharray="5 5"/><circle cx="-19" cy="-45" r="2.6" fill="${on ? "#ff8f8f" : "#55608c"}"/><g transform="translate(14,-19)"><circle r="8" fill="none" stroke="#8fa0c8" stroke-width="4" stroke-dasharray="3.14 3.14"/><circle r="7.5" fill="#8fa0c8"/><circle r="3" fill="#2c3558"/><circle cx="5" cy="-5" r="1.8" fill="${age >= 3 ? "#8ef0b0" : "#ff6b6b"}"/></g>${on && age < 3 ? '<circle cx="19" cy="-31" r="2.8" fill="#cfd8e3" opacity=".5"/>' : ""}<rect x="15" y="-5" width="11" height="7" rx="1.5" fill="#ff6b6b"/>`;
+        if (k === "grow") {
+          let sp = "";
+          for (let i = 0; i < 4; i++) { const x = 6 + i * 5.6, h = 3 + Math.min(age, 4) * 2.4 + (i % 2); sp += `<path d="M${x} -2v${-h}" stroke="#6fdc8c" stroke-width="1.6" stroke-linecap="round"/><ellipse cx="${x + 2}" cy="${-2 - h}" rx="2.4" ry="1.4" fill="#6fdc8c"/>`; }
+          return hit + `<path d="M-25 3V-22A25 25 0 0 1 25 -22V3Z" fill="#bfe8d4" fill-opacity="${on ? .16 : .08}" stroke="#bfe8d4" stroke-opacity=".75" stroke-width="1.6"/><path d="M0 -47V3M-25 -22H25" stroke="#bfe8d4" stroke-opacity=".3"/><path d="M2 3Q14 -6 27 3Z" fill="#6b4a2f"/>${sp}${lamp}`;
+        }
+        let sc = "";
+        for (let i = 0; i < Math.min(age, 3); i++) sc += `<path d="M-19 ${-27 + i * 3}h${8 - i * 2}" stroke="#dfe6fa" stroke-width="1" stroke-linecap="round"/>`;
+        return hit + `<path d="M-25 3V-20A25 25 0 0 1 25 -20V3Z" fill="#2c3558"/><rect x="-22" y="-31" width="14" height="11" rx="1.5" fill="#1d4a3a" stroke="#a07a50" stroke-width="1.2"/>${sc}<path d="M11 -28L6 3M11 -28L17 3" stroke="#7f8aa8" stroke-width="1.8"/><path d="M2 -22L20 -36" stroke="#cfd8e3" stroke-width="7" stroke-linecap="round"/><path d="M18 -34.5L23 -38.5" stroke="#8fa0c8" stroke-width="10"/>${on ? `<g transform="translate(30,-48) scale(.5)">${STAR}</g>` : ""}`;
+      }
+      // The lead's house: its flag, its bell, a chimney that smokes while its lead works, lit windows while someone is home.
+      function house(c, home, working) {
+        return HIT(-31, -66, 62, 70) + `<ellipse cx="0" cy="-26" rx="46" ry="38" fill="url(#plWarm)" opacity="${home ? 1 : .35}"/><path d="M-27 3V-22Q-27 -29 -20 -29H20Q27 -29 27 -22V3Z" fill="#f1dfcd"/>`
+          + `<path d="M-7 3V-13A7 7 0 0 1 7 -13V3Z" fill="#8a5630"/><circle cx="4" cy="-7" r="1.1" fill="#ffd166"/>`
+          + `<circle cx="-17" cy="-15" r="5" fill="${home ? "#ffe9a8" : "#6a7390"}"/><path d="M-17 -20v10M-22 -15h10" stroke="#c98a5a" stroke-width="1"/><circle cx="17" cy="-15" r="5" fill="${home ? "#ffe9a8" : "#6a7390"}"/><path d="M17 -20v10M12 -15h10" stroke="#c98a5a" stroke-width="1"/>`
+          + `<path d="M-31 -29H31" stroke="#c98a5a" stroke-width="3" stroke-linecap="round"/><rect x="-17" y="-47" width="34" height="18" rx="4" fill="#f8ead9"/><rect x="-11" y="-43" width="22" height="9" rx="3" fill="${home ? "#ffe9a8" : "#8a90a8"}"/>`
+          + `<g data-k="chimney"><rect class="pl-hit" x="4" y="-78" width="14" height="28" fill="transparent"/><rect x="8" y="-63" width="5" height="12" fill="#b9764f"/>${working ? '<circle cx="10.5" cy="-67" r="2.6" fill="#dfe6fa" opacity=".55"/><circle cx="12.5" cy="-73" r="3.4" fill="#dfe6fa" opacity=".35"/>' : ""}</g>`
+          + `<path d="M-21 -46Q0 -67 21 -46Z" fill="${c}"/>`
+          + `<g data-k="flag"><rect class="pl-hit" x="-44" y="-76" width="20" height="18" fill="transparent"/><path d="M-27 -29V-71" stroke="#e8ecff" stroke-width="1.5"/><path class="pl-flag" id="plFlag" d="M-27 -71l-15 4.5 15 4.5z" fill="${c}"/></g>`
+          + `<g data-k="bell"><circle class="pl-hit" cx="27" cy="-39" r="11" fill="transparent"/><path d="M17 -44H27V-42" fill="none" stroke="#c98a5a" stroke-width="1.5"/><g id="plBell"><path d="M22.5 -35Q22.5 -42 27 -42Q31.5 -42 31.5 -35Z" fill="#ffd166"/><circle cx="27" cy="-34" r="1.4" fill="#c98a5a"/></g></g>`;
+      }
+      const PAD = HIT(-18, -32, 36, 36) + '<rect x="-16" y="-4" width="32" height="6" rx="2" fill="#8a6a4a"/><path d="M-17 -3V-24" stroke="#cfd8e3" stroke-width="1.3"/><rect x="-27" y="-31" width="13" height="9" rx="2" fill="#ffd166"/><path d="M-20.5 -29v4.5m-2.4 -2.2l2.4 2.4 2.4 -2.4" fill="none" stroke="#3a2a00" stroke-width="1.2"/>';
+      const HUT = HIT(-25, -58, 50, 62) + '<path d="M-21 2V-33H21V2Z" fill="#1d2444"/><path d="M-25 -32L0 -45L25 -32" fill="none" stroke="#7d89c9" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M-21 -17H21" stroke="#8a6a4a" stroke-width="2.5"/><g transform="translate(0,-52)"><rect x="-8" y="-5" width="15" height="9" rx="2" fill="#1d2444" stroke="#9ccfe0" stroke-width="1.4"/><rect x="7.5" y="-2.5" width="2" height="4" fill="#9ccfe0"/><rect x="-6" y="-3" width="9" height="5" fill="#9ccfe0"/></g>';
+      const ROCKET = HIT(-17, -54, 34, 58) + '<rect x="-15" y="-3" width="30" height="5" rx="2" fill="#59607f"/><g id="plRk"><path d="M-8 -5L-15 -5L-8 -19ZM8 -5L15 -5L8 -19Z" fill="#ff8f8f"/><path d="M-8 -5V-30Q-8 -43 0 -51Q8 -43 8 -30V-5Z" fill="#eef2ff"/><path d="M-8 -30Q-8 -43 0 -51Q8 -43 8 -30Z" fill="#ff8f8f"/><circle cx="0" cy="-22" r="4.2" fill="#7ad0ff" stroke="#59607f" stroke-width="1.2"/><path d="M-4 -5V-11A4 4 0 0 1 4 -11V-5Z" fill="#59607f"/></g>';
+      const FIRE = '<circle class="pl-hit" cx="0" cy="-6" r="15" fill="transparent"/><circle cx="0" cy="-5" r="13" fill="#ff9f43" opacity=".14"/><g id="plFire"><path d="M-8 1L8 -4M-8 -4L8 1" stroke="#7a5c3a" stroke-width="2.6" stroke-linecap="round"/><path d="M-5 -3Q-3 -14 0 -6Q3 -16 5 -3Z" fill="#ff9f43"/><path d="M-2 -3Q-1 -8 0 -5Q1 -9 2 -3Z" fill="#ffe08a"/></g>';
+      const POND = '<circle class="pl-hit" cx="0" cy="0" r="20" fill="transparent"/><path d="M-17 -7v-9M-14 -8v-12M-11 -8v-7" stroke="#4fbf86" stroke-width="1.4" stroke-linecap="round"/><circle cx="-14" cy="-21" r="1.7" fill="#a07a50"/><ellipse cx="9" cy="5" rx="4.5" ry="1.7" fill="#4fbf86"/>';
+      const PLOT = '<circle class="pl-hit" cx="0" cy="-6" r="14" fill="transparent"/><g opacity=".8"><path d="M-13 1h26" stroke="#e9d9b5" stroke-width="1.4" stroke-dasharray="3 3"/><path d="M0 1V-12" stroke="#a07a50" stroke-width="1.8"/><rect x="-8" y="-19" width="16" height="9" rx="2" fill="#a07a50"/></g>';
+      // The visitors' pad: sessions outside T3 land here, read-only, as outline robots.
+      const VISIT = HIT(-34, -36, 68, 40) + '<ellipse cx="2" cy="0" rx="34" ry="8" fill="rgba(156,207,224,.08)" stroke="#9ccfe0" stroke-width="1.2" stroke-dasharray="3 3"/><path d="M2 -2V-30" stroke="#9fb4ba" stroke-width="1.2"/><rect x="-10" y="-38" width="24" height="9" rx="2" fill="#1d2444" stroke="#9ccfe0" stroke-width=".8"/><text x="2" y="-31.4" font-size="6.2" text-anchor="middle" fill="#cfe6f0">OUTSIDE</text>';
+      // Overlays a planet draws on the kit's robot: a fishing rod, a pause plaque, zZ, a red alarm, an umbrella, drops,
+      // dizzy stars, steam, music notes and a jetpack's flame.
+      const ROD = '<path d="M9 -18L24 -34" stroke="#cfd8e3" stroke-width="1.5" stroke-linecap="round"/><path d="M24 -34Q33 -28 31 -12" fill="none" stroke="#9aa6c8" stroke-dasharray="1.5 2.5"/><circle class="pl-fl" cx="31" cy="-10" r="2" fill="#ff8fb8"/>';
+      const PAUSE = '<g transform="translate(13,-46)"><rect x="-7" y="-7" width="14" height="14" rx="3" fill="#1d2444" stroke="#e08a97" stroke-width="1"/><rect x="-3.6" y="-4" width="2.6" height="8" rx=".8" fill="#e08a97"/><rect x="1" y="-4" width="2.6" height="8" rx=".8" fill="#e08a97"/></g>';
+      const ZZ = '<g class="pl-zz" fill="#cfe6f0" font-weight="700"><text x="15" y="-36" font-size="9">z</text><text x="21" y="-44" font-size="11">Z</text></g>';
+      const ALARM = '<g transform="translate(-14,-40)"><circle r="3.4" fill="#e08a97" class="pl-fl"/></g>';
+      const UMB = '<path d="M10 -16V-46" stroke="#cfd8e3" stroke-width="1.4"/><path d="M-7 -46A17 13 0 0 1 27 -46Z" fill="#ff8fb8"/>';
+      const DROPS = '<g fill="#8fc7ff"><circle class="pl-fl" cx="-14" cy="-24" r="1.7"/><circle class="pl-fl pl-f2" cx="14" cy="-28" r="1.7"/><circle class="pl-fl" cx="-12" cy="-38" r="1.4"/></g>';
+      const DZ = '<g fill="#ffd166"><path d="M-12 -44l1.5 3 3 .4-2.2 2 .6 3-2.9-1.5-2.9 1.5.6-3-2.2-2 3-.4z"/><path d="M11 -48l1.2 2.4 2.6.3-1.9 1.8.5 2.6-2.4-1.3-2.4 1.3.5-2.6-1.9-1.8 2.6-.3z"/></g>';
+      const STEAM = '<circle class="pl-smk" cx="-5" cy="-40" r="3" fill="#dfe6fa"/><circle class="pl-smk pl-s2" cx="5" cy="-42" r="3" fill="#dfe6fa"/>';
+      const NOTES = '<g fill="#ffe08a" font-size="11" font-weight="700"><text class="pl-fl" x="-20" y="-34">♪</text><text class="pl-fl pl-f2" x="13" y="-42">♫</text></g>';
+      const JET = '<rect x="-14" y="-24" width="5" height="13" rx="2" fill="#7f8aa8"/><path class="pl-flm" d="M-14 -11Q-12 2 -11.5 7Q-10 0 -9 -11Z" fill="#ff9f43"/>';
+      const SEAT = '<path d="M-10 0H10" stroke="#8a6a4a" stroke-width="2"/>';
+
+      // ---- the sphere: a planet's own coordinates, x right, y up, z towards you on the side it shows first ----
+      const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const mv = (m, p) => [m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2], m[6] * p[0] + m[7] * p[1] + m[8] * p[2]];
+      const mt = (m, p) => [m[0] * p[0] + m[3] * p[1] + m[6] * p[2], m[1] * p[0] + m[4] * p[1] + m[7] * p[2], m[2] * p[0] + m[5] * p[1] + m[8] * p[2]];
+      function mm(a, b) { const r = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r.push(a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]); return r; }
+      function rotAxis(a, g) {
+        const [x, y, z] = a, c = Math.cos(g), s = Math.sin(g), t = 1 - c;
+        return [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c];
+      }
+      const perp = (v) => norm(cross(v, Math.abs(v[1]) > .9 ? [1, 0, 0] : [0, 1, 0]));
+      const angle = (a, b) => Math.acos(clamp(dot(a, b), -1, 1));
+      function along(a, b, g) { let ax = cross(a, b); if (Math.hypot(ax[0], ax[1], ax[2]) < 1e-6) ax = perp(a); return norm(mv(rotAxis(norm(ax), g), a)); }
+      function toward(p, q, step) { const d = angle(p, q); return d <= step ? [q.slice(), true] : [along(p, q, step), false]; }
+      const P3 = (x, y, back) => { const z = Math.sqrt(Math.max(0, 1 - x * x - y * y)); return [x, y, back ? -z : z]; };
+      function ring(v, a, n = 14) {
+        const e1 = perp(v), e2 = cross(v, e1), ca = Math.cos(a), sa = Math.sin(a), o = [];
+        for (let i = 0; i < n; i++) { const f = (i / n) * 2 * Math.PI, c = Math.cos(f) * sa, s = Math.sin(f) * sa; o.push([v[0] * ca + e1[0] * c + e2[0] * s, v[1] * ca + e1[1] * c + e2[1] * s, v[2] * ca + e1[2] * c + e2[2] * s]); }
+        return o;
+      }
+      // Where each place is: the house at the top of the side shown first, its pad beside it, seven plots for workshops round
+      // the middle, the pond and the fire below, the rocket on the left rim, the bunkhouse in the night patch on the right,
+      // the visitors' pad low on the left.
+      const SITES = [P3(.44, .4), P3(.64, .02), P3(.36, -.5), P3(-.5, -.36), P3(-.64, .02), P3(-.24, .14), P3(.24, .12)];
+      const HOUSEP = P3(0, .58), PADP = P3(-.42, .47), PONDP = P3(-.04, -.58), PONDSPOT = P3(-.26, -.54), FIREP = P3(.03, -.16), RKTP = P3(-.85, .33), HUTP = P3(.8, -.4),
+        VISITP = P3(-.78, -.3);
+      const SCN = [["tree", -.58, .72], ["tree", .62, .72], ["pine", -.9, -.36, 1], ["tree", -.6, -.74, 1], ["pine", .12, -.9], ["bush", .3, -.22], ["rock", -.3, -.2], ["flw", .14, .34], ["flw", -.5, .2],
+        ["bush", .9, .14], ["tree", 0, 0, 1], ["pine", -.5, .3, 1], ["tree", .5, .4, 1], ["rock", .3, -.5, 1], ["pine", -.4, -.5, 1], ["tree", .75, 0, 1], ["bush", -.8, .1, 1], ["tree", 0, .7, 1],
+        ["pine", 0, -.75, 1], ["flw", .2, .2, 1], ["rock", -.2, .4, 1], ["tree", -.3, -.1, 1]].map((q) => ({ t: q[0], p: P3(q[1], q[2], q[3]) }));
+      const BLOBS = [];
+      for (let i = 0; i < 16; i++) BLOBS.push({ pts: ring(norm([rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1]), .1 + rnd() * .2), l: i % 3 === 0 });
+      const RG = { green: ring(FIREP, .3, 18), night: ring(HUTP, .44, 22), base: [HOUSEP, PADP, HUTP, RKTP, VISITP].map((q) => ring(q, .13)), site: SITES.map((q) => ring(q, .125)),
+        p0: ring(PONDP, POND_A + .028, 18), p1: ring(PONDP, POND_A, 18), p2: ring(PONDP, POND_A * .6, 14) };
+      // A planet's colours, from its key: a ball, its shade and its roof.
+      const HUES = [["#5fd3a8", "#1f6a66", "#8ff0c4", "#ff8fb8"], ["#7aa8ff", "#2f4f9b", "#b3ccff", "#ffd166"], ["#a99bc9", "#4d456e", "#cfc4ea", "#ff8fb8"], ["#5fc3d8", "#1d5a6e", "#9fe3f0", "#ffb86b"],
+        ["#9bd36a", "#3f6a2a", "#cdf0a8", "#ff8f8f"], ["#e39bc1", "#6e3a5a", "#f6c8e0", "#8fe3ff"]];
+      const PERSONAL = ["#f0b56a", "#9b6a2f", "#ffd9a0", "#ff8fb8"];
+      const ballId = (p) => (p.kind === "personal" ? "plBall-p" : `plBall-${kit.hash(p.key) % HUES.length}`);
+
+      // ---- what the planets hold: the core's model, placed ----
+      const PL = { on: false, view: "system", cur: null, M: [1, 0, 0, 0, 1, 0, 0, 0, 1], spin: [0, 0], sel: null, sig: null, ver: 0, base: -1, model: null, bots: new Map(),
+        sprites: {}, spr: [], dirty: true, gdirty: true, moved: true, now: 0, timers: [], tweens: [], tid: 0, press: null, held: null, items: [], flowers: [], bubs: [],
+        cloud: { x: 46, y: 120, rain: 0, acc: 0, held: false }, off: false, uids: 0, botEls: {}, k: 1, sysHtml: null, hudHtml: null, solAt: null, seenAt: null, cardSig: null, pokes: { key: null, n: 0, at: 0 }, hint: 0, last: null, sol: null };
+      // What played, for anyone to read without a clock, how much it has scheduled (nothing while it rests), and how often it
+      // built its model from a delivery.
+      S.planets = { played: [], busy: () => PL.timers.length + PL.tweens.length + (loop.mode ? 1 : 0), built: 0, view: () => PL.view, cur: () => PL.cur,
+        at: (id) => { const b = PL.bots.get(id); return b ? { act: b.act, spot: b.spot, st: b.st, k: b.k, x: b.sx, y: b.sy, ss: b.ss, on: !!b.on } : null; },
+        // Where a place is on the screen now, in the scene's units (house, pad, pond, fire, rkt, hut, visit, st0..6, sc0..).
+        place: (name) => { const e = PL.sprites[name]; return e && e.vis ? [e.sx, e.sy, e.ss] : null; },
+        // What keeps its clock running, for a test or a measure to read.
+        why: () => ({ loop: loop.mode, press: PL.press?.mode ?? !!PL.press, held: PL.held?.kind || null, spin: Math.hypot(PL.spin[0], PL.spin[1]), rain: PL.cloud.rain, cloudHeld: PL.cloud.held,
+          tweens: PL.tweens.length, timers: PL.timers.length, walking: walkers(), live: Object.values(PL.botEls).filter((e) => e.live).length,
+          acts: [...PL.bots.values()].filter((b) => b.planet === PL.cur).map((b) => b.act).join(",") }) };
+      const ATT = { shop: 1, home: 1, bunk: 1, visit: 1, door: 1 }, OFF = { held: 1, space: 1, gone: 1 };
+      // What a robot does in play, when its kit's moves run (LIVE), and alive for a moment after a tap or a roll call.
+      const LIVE = { five: 1, dizzy: 1, dance: 1, steam: 1, tickle: 1, hot: 1, shake: 1, swim: 1, nom: 1, roof: 1 };
+      function wakeUp(b, ms) { b.liveUntil = PL.now + ms; PL.dirty = true; after(ms + 20, () => { PL.dirty = true; layout(); }); }
+      const works = () => new Map(records(feeds.work).map((m) => [m.id, m]));
+      // The kind of workshop a ticket asks for (KIND above).
+      function kindOf(m) {
+        if (!m) return "look";
+        if ((m.tags || []).some((t) => /^(research|spike|study|investigat)/i.test(String(t)))) return "look";
+        const t = m.work?.type;
+        return t === "bug" ? "fix" : t === "task" ? "grow" : t === "feature" || t === "improvement" ? "build" : "look";
+      }
+      // When a robot at its usage limit wakes: its lead's wait for a model, its own limit, or its model's.
+      function wakeOf(a) {
+        if (a.led?.waitingUntil) return a.led.waitingUntil;
+        if (a.s?.limit?.until && new Date(a.s.limit.until) > new Date()) return a.s.limit.until;
+        const m = a.s && (sessionsFeed()?.models || []).find((x) => (x.model === a.s.model || x.modelId === a.s.model) && x.limitedUntil && new Date(x.limitedUntil) > new Date());
+        if (m) return m.limitedUntil;
+        const g = a.s && (models()?.targets || []).find((x) => x.model === a.s.model && x.limit && new Date(x.limit.until) > new Date());
+        return g ? g.limit.until : null;
+      }
+      // Where a session outside T3 works: its branch's project, or its claim's.
+      const outsideProject = (a) => a.lane?.project || a.o?.project || null;
+      // The model: one planet per project with agents (or anything waiting for you), Personal when it has sessions, each
+      // agent on the planet of its project (outside T3 on the planet of the project it works in).
+      function build(as, ps) {
+        const t = team(), wk = works(), sun = sunSession(as);
+        const list = [], byKey = new Map();
+        const planet = (key, name, kind) => {
+          if (byKey.has(key)) return byKey.get(key);
+          const hue = kind === "personal" ? PERSONAL : HUES[kit.hash(key) % HUES.length];
+          const p = { key, name, kind: kind || "project", hue, bots: [], ready: [], needs: false };
+          list.push(p); byKey.set(key, p);
+          return p;
+        };
+        for (const p of ps) if (!p.kind) planet(p.key, p.name);
+        if (as.some((a) => a.p === HANDOFFS)) planet(HANDOFFS, "Personal", "personal");
+        const sorted = [...as].sort((x, y) => (Date.parse(x.s?.createdAt || x.o?.claimedAt || x.lane?.openedAt || "") || 0) - (Date.parse(y.s?.createdAt || y.o?.claimedAt || y.lane?.openedAt || "") || 0) || (x.id < y.id ? -1 : 1));
+        for (const a of sorted) {
+          if (a === sun || a.p === SUN) continue;
+          const key = a.outside ? outsideProject(a) || OUTSIDE : a.p;
+          const p = byKey.get(key) || planet(key, key === OUTSIDE ? "Outside T3" : key, key === OUTSIDE ? "outside" : "project");
+          const m = a.work && wk.get(a.work.id), ws = m?.work?.state || (a.s?.work || []).find((w) => w.id === a.work?.id)?.state || null;
+          const st = a.outside ? "out" : a.state === "idle" ? ((a.work && ws === "active") || a.s?.status === "interrupted" ? "stopped" : "free") : a.state;
+          const lead = a.role === "Lead";
+          p.bots.push({ id: a.id, a, name: nameOf(a), st, lead, chief: !!a.projectLead, k: kindOf(m), ticket: a.ticket, wake: st === "limit" ? wakeOf(a) : null,
+            graphId: m?.graphId || (a.s?.work || [])[0]?.graphId || a.o?.graphId || null, age: a.s?.runStartedAt ? Math.min(4, Math.floor((Date.now() - Date.parse(a.s.runStartedAt)) / 600000)) : 0 });
+        }
+        for (const r of t?.ready || []) if (byKey.has(r.project)) byKey.get(r.project).ready.push({ ...r, k: kindOf(wk.get(r.work)) });
+        // Amber where something waits for you there (pState's own rule), and its counts in words.
+        for (const p of list) p.needs = p.kind === "project" ? pState(p.key, as) === "wait" : p.bots.some((b) => b.st === "wait");
+        const keep = list.filter((p) => p.bots.length || p.needs || p.ready.length);
+        return { list: keep, byKey: new Map(keep.map((p) => [p.key, p])), sun, sunState: sun?.state || null, t, done: t ? t.doneThisWeek ?? 0 : null, seen: !!sessionsFeed(), teamOk: !!t };
+      }
+      const live = (p) => p.bots.filter((b) => b.st !== "gone");
+      function countsOf(p) {
+        const n = (s) => p.bots.filter((b) => b.st === s).length, o = [];
+        const w = n("run") + n("worker"), a = n("wait"), l = n("limit"), st = n("stuck") + n("stopped"), f = n("free"), out = n("out");
+        if (w) o.push(`${w} working`);
+        if (a) o.push(a === 1 ? "1 asks you" : `${a} ask you`);
+        if (l) o.push(`${l} asleep`);
+        if (st) o.push(`${st} stopped`);
+        if (f) o.push(`${f} free`);
+        if (out) o.push(`${out} outside T3`);
+        if (p.ready.length) o.push(p.ready.length === 1 ? "1 crate waits" : `${p.ready.length} crates wait`);
+        return o.join(" · ") || "quiet";
+      }
+      // A robot's words: its state on a planet.
+      function wordOf(b) {
+        if (b.st === "out") return b.a.lane?.ranOut.length ? "outside T3 · a claim ran out" : "outside T3";
+        if (b.st === "run") return b.lead ? "leading" : KIND[b.k].v;
+        if (b.st === "worker") return "waiting on its worker";
+        if (b.st === "limit") return b.wake ? `asleep until ${clock(b.wake)}` : "asleep at its usage limit";
+        return { wait: "asks you", stuck: "stuck", stopped: "stopped", free: "free" }[b.st] || b.st;
+      }
+
+      // ---- places: where each robot belongs on its planet now ----
+      // Seven plots: asking robots first, then working, stuck and stopped ones, oldest first; past seven, the rest of a kind
+      // wait at the door of a workshop of their kind (or the first) under a +N badge. A lead lives in the house (the project
+      // lead first, a second on the porch, more under the house's +N); a usage limit sleeps in the bunkhouse (two in bunks,
+      // more under its +N); free robots fish and sit by the fire (four of them, more under the fire's +N); outside T3 on the
+      // visitors' pad (two, more under its +N).
+      function place(p) {
+        const order = { wait: 0, run: 1, worker: 1, stuck: 2, stopped: 3 };
+        const leads = p.bots.filter((b) => b.lead && !["limit"].includes(b.st)).sort((x, y) => (y.chief ? 1 : 0) - (x.chief ? 1 : 0));
+        const shopBots = p.bots.filter((b) => !b.lead && b.st in order).sort((x, y) => order[x.st] - order[y.st]);
+        const sleep = p.bots.filter((b) => b.st === "limit"), free = p.bots.filter((b) => !b.lead && b.st === "free"), out = p.bots.filter((b) => b.st === "out");
+        const spots = new Map(), badges = [];
+        leads.forEach((b, i) => spots.set(b.id, i < 2 ? { at: "home", i } : { at: "hidden", group: "home" }));
+        if (leads.length > 2) badges.push({ group: "home", bots: leads.slice(2) });
+        const sites = [];
+        shopBots.slice(0, SITES.length).forEach((b, i) => { sites[i] = b; spots.set(b.id, { at: "shop", i }); });
+        const extra = shopBots.slice(SITES.length), doors = new Map();
+        for (const b of extra) {
+          let i = sites.findIndex((x) => x.k === b.k);
+          if (i < 0) i = 0;
+          if (!doors.has(i)) doors.set(i, []);
+          doors.get(i).push(b);
+        }
+        for (const [i, group] of doors) {
+          spots.set(group[0].id, { at: "door", i });
+          group.slice(1).forEach((b) => spots.set(b.id, { at: "hidden", group: `door:${i}` }));
+          badges.push({ group: `door:${i}`, at: i, lead: group[0], bots: group.slice(1), all: group });
+        }
+        sleep.forEach((b, i) => spots.set(b.id, i < 2 ? { at: "bunk", i } : { at: "hidden", group: "bunk" }));
+        if (sleep.length > 2) badges.push({ group: "bunk", bots: sleep.slice(2) });
+        free.forEach((b, i) => spots.set(b.id, i < 4 ? { at: "free", i } : { at: "hidden", group: "free" }));
+        if (free.length > 4) badges.push({ group: "free", bots: free.slice(4) });
+        out.forEach((b, i) => spots.set(b.id, i < 2 ? { at: "visit", i } : { at: "hidden", group: "visit" }));
+        if (out.length > 2) badges.push({ group: "visit", bots: out.slice(2) });
+        return { spots, sites, badges, leads };
+      }
+
+      // ---- the clock: everything that moves runs on it (a test steps it) ----
+      const after = (ms, fn) => { const id = ++PL.tid; PL.timers.push({ id, t: PL.now + ms, fn }); wake(); return id; };
+      const cancel = (id) => { PL.timers = PL.timers.filter((t) => t.id !== id); };
+      const tw = (ms, step, done) => { if (still()) { step(1); if (done) done(); return; } PL.tweens.push({ t0: PL.now, ms, step, done }); wake(); };
+      function advance(dt) {
+        PL.now += dt;
+        const due = PL.timers.filter((t) => t.t <= PL.now);
+        if (due.length) { PL.timers = PL.timers.filter((t) => t.t > PL.now); due.forEach((t) => t.fn()); }
+        const run = PL.tweens;
+        PL.tweens = [];
+        run.forEach((t) => { const k = Math.min(1, (PL.now - t.t0) / t.ms); t.step(k); if (k >= 1) { if (t.done) t.done(); } else PL.tweens.push(t); });
+        if (!(PL.press && PL.press.mode === "roll")) {
+          const sp = Math.hypot(PL.spin[0], PL.spin[1]);
+          if (sp > .004) { roll(PL.spin[0] * dt, PL.spin[1] * dt); const f = Math.pow(.95, dt / 16); PL.spin[0] *= f; PL.spin[1] *= f; } else PL.spin = [0, 0];
+        }
+        for (const b of PL.bots.values()) if (!b.gone) stepBot(b, dt);
+        rainStep(dt);
+      }
+      // The loop: every frame while something is held, rolled, spun or tweened; at most 10 a second while a robot walks; else
+      // asleep until its next timer (none at all with less motion, unseen, or off the screen).
+      const loop = { mode: null, id: 0, last: null };
+      const fast = () => !!(PL.press?.mode === "roll" || PL.held || PL.tweens.length || Math.hypot(PL.spin[0], PL.spin[1]) > .004 || PL.cloud.held || PL.cloud.rain > 0);
+      const walking = () => { for (const b of PL.bots.values()) if (!b.gone && b.act === "walk" && b.planet === PL.cur) return true; return false; };
+      // How long until the next thing it waits for: a timer, or a robot's own wait at its place (when it next wanders).
+      function nextDue() {
+        let due = PL.timers.length ? Math.min(...PL.timers.map((t) => t.t)) - PL.now : Infinity;
+        for (const b of PL.bots.values()) if (!b.gone && b.tm != null && b.planet === PL.cur && PL.view === "planet") due = Math.min(due, b.tm);
+        return due;
+      }
+      // Asleep, it wakes at most every quarter second (a timer due sooner, set meanwhile, waits at most that long).
+      function wake() {
+        if (!PL.on || PL.off) return;
+        const due = nextDue(), want = fast() ? "frame" : walking() ? "slow" : due < Infinity ? "sleep" : null;
+        if (want === loop.mode || (loop.mode === "frame" && want)) return;
+        stopLoop();
+        if (!want) return;
+        loop.mode = want;
+        if (want === "frame") { loop.last = null; loop.id = raf(frame); }
+        else {
+          const next = want === "slow" ? 100 : Math.max(16, Math.min(250, due));
+          loop.id = setTimeout(() => { loop.mode = null; loop.id = 0; advance(next); layout(); wake(); }, next);
+        }
+      }
+      function frame(ms) {
+        loop.mode = null; loop.id = 0;
+        const dt = loop.last == null ? 16 : Math.min(60, Math.max(0, ms - loop.last));
+        loop.last = ms;
+        advance(dt); layout();
+        if (PL.on && !PL.off && fast()) { loop.mode = "frame"; loop.id = raf(frame); } else { loop.last = null; wake(); }
+      }
+      function stopLoop() { if (loop.mode === "frame") caf(loop.id); else if (loop.id) clearTimeout(loop.id); loop.mode = null; loop.id = 0; }
+
+      // ---- a robot's day: where it walks, what it does there ----
+      const spotOf = (b) => b.spot || { at: "free", i: 0 };
+      function home(b) {
+        const s = spotOf(b);
+        return s.at === "shop" || s.at === "door" ? SITES[s.i] : s.at === "home" ? HOUSEP : s.at === "bunk" ? HUTP : s.at === "visit" ? VISITP : s.at === "hidden" ? null : null;
+      }
+      function go(b, dest, fn, run) { b.act = "walk"; b.dest = dest; b.cb = fn || null; b.tm = null; b.run = run || 1; PL.dirty = true; wake(); }
+      function hold(b, act, ms, fn) { b.act = act; b.tm = ms; b.cb = fn || null; b.dest = null; PL.dirty = true; if (ms != null) wake(); }
+      // Settled where it belongs, or walking there: each place's own act.
+      function settle(b) {
+        if (b.gone || b.planet !== PL.cur) return;
+        const s = spotOf(b);
+        if (s.at === "hidden") { b.act = "hidden"; PL.dirty = true; return; }
+        const to = home(b);
+        if (!to) { roam(b); return; }
+        const arrive = () => { b.pos = to.slice(); b.act = s.at; b.tm = null; b.cb = null; PL.dirty = true; if (s.at === "shop" && b.st === "run" && !still()) b.tm = 14000 + rnd() * 18000, b.cb = () => stroll(b); wake(); };
+        if (still() || angle(b.pos, to) < .01) arrive(); else go(b, to, arrive);
+      }
+      // A working robot steps out of its workshop now and then, and goes back in: background motion, never meaning anything.
+      function stroll(b) {
+        if (b.gone || b.st !== "run" || spotOf(b).at !== "shop" || walkers() >= 1) { if (!b.gone) { b.tm = 9000 + rnd() * 9000; b.cb = () => stroll(b); } return; }
+        const s = SITES[spotOf(b).i];
+        b.pos = s.slice();
+        go(b, near(s, .22), () => hold(b, "stand", 1200 + rnd() * 1200, () => settle(b)));
+      }
+      const walkers = () => { let n = 0; for (const b of PL.bots.values()) if (!b.gone && b.act === "walk" && b.planet === PL.cur) n++; return n; };
+      function near(p, a) { for (let i = 0; i < 6; i++) { const q = along(p, norm([rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1]), a * (.45 + .55 * rnd())); if (angle(q, PONDP) > POND_A + .06) return q; } return p.slice(); }
+      function bank() { for (let i = 0; i < 5; i++) { const q = along(PONDP, norm([rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1]), POND_A + .07); if (q[2] > .55) return q; } return PONDSPOT.slice(); }
+      function green() { for (let i = 0; i < 8; i++) { const q = P3(rnd() * 1.1 - .55, rnd() * 1.1 - .6); if (angle(q, PONDP) > POND_A + .07) return q; } return FIREP.slice(); }
+      // A free robot: fishing, by the fire, a stroll on the green; with less motion it sits by the fire.
+      function roam(b) {
+        if (b.gone) return;
+        if (still()) { b.pos = b.pos || near(FIREP, .13); b.act = (spotOf(b).i % 2) ? "fish" : "stand"; if (b.act === "fish") b.pos = bank(); PL.dirty = true; return; }
+        if (walkers() >= 1) { hold(b, "stand", 4000 + rnd() * 4000, () => roam(b)); return; }
+        const r = rnd();
+        if (r < .4) go(b, bank(), () => hold(b, "fish", 10000 + rnd() * 8000, () => roam(b)));
+        else if (r < .65) go(b, near(FIREP, .13), () => hold(b, "stand", 6000 + rnd() * 5000, () => roam(b)));
+        else go(b, green(), () => hold(b, "stand", 4000 + rnd() * 5000, () => roam(b)));
+      }
+      function stepBot(b, dt) {
+        if (b.act === "walk" && b.dest) {
+          const x0 = mv(PL.M, b.pos)[0], r = toward(b.pos, b.dest, (b.run || 1) * SPEED * dt);
+          b.pos = r[0];
+          const dx = mv(PL.M, b.pos)[0] - x0;
+          if (Math.abs(dx) > 2e-5) b.face = dx < 0 ? -1 : 1;
+          if (r[1]) { const f = b.cb; b.cb = null; b.dest = null; if (f) f(); else hold(b, "stand", null); }
+        } else if (b.tm != null) { b.tm -= dt; if (b.tm <= 0) { b.tm = null; const f = b.cb; b.cb = null; if (f) f(); } }
+      }
+
+      // ---- drawing a robot: the kit's, in the pose its place and state give it, with the planet's overlays ----
+      function pose(b) {
+        const a = b.act;
+        if (a === "walk" || a === "space" || a === "held") return "down";
+        if (b.st === "wait") return "wave";
+        if (a === "shop" || a === "home" || a === "door") return b.st === "run" ? (b.lead ? "clip" : "hammer") : "down";
+        if (a === "five" || a === "roof") return "wave";
+        return "down";
+      }
+      function botArt(b, up) {
+        const x = b.a.s || {};
+        const st = b.st === "out" ? (b.a.lane?.ranOut.length ? "stuck" : "idle") : b.st === "stopped" || b.st === "free" ? "idle" : b.st;
+        const fallen = b.st === "stuck" && !up && ATT[b.act];
+        let s = kit.robot({ state: st, provider: x.provider || null, ant: kit.antenna(b.id), k: K, pose: up ? "wave" : pose(b), x: 0, y: 0, lead: b.lead, outline: b.st === "out",
+          cls: b.st === "out" ? `tw-outline${b.a.lane?.ranOut.length ? " tw-bad" : ""}` : "", fallen, battery: b.st === "limit" && !up, left: b.face < 0 });
+        if (up) return s;
+        const a = b.act;
+        if (fallen) s += ALARM;
+        else if (b.st === "stopped" && ATT[a]) s += PAUSE;
+        if (b.st === "limit" && a === "bunk") s += ZZ;
+        if (a === "fish") s += ROD;
+        if (a === "shake") s += DROPS;
+        if (a === "dizzy") s += DZ;
+        if (a === "hot" || a === "steam") s += STEAM;
+        if (a === "dance") s += NOTES;
+        if (b.umb) s += UMB;
+        return s;
+      }
+      const cls = (b) => [b.cheer || b.act === "five" ? "tw-cheer" : "", b.act === "dizzy" ? "pl-dizzy" : "", b.act === "dance" ? "pl-dance" : "",
+        b.act === "steam" ? "pl-steam" : "", b.act === "tickle" ? "pl-spin" : ""].filter(Boolean).join(" ");
+
+      // ---- sprites: one node each, written again only when its picture changes ----
+      function spritesNow() {
+        const o = [], p = curPlanet();
+        if (!p) return o;
+        let n = 0;
+        const add = (id, k, pp, html, sc, x) => o.push({ id, k, p: pp, html, sc: sc || BS, ord: n++, ...x });
+        SCN.forEach((q, i) => add("sc" + i, "scn:" + i, q.p, `${HIT(-12, -32, 24, 34)}<g class="pl-in">${SH(8)}${ART[q.t]}</g>`));
+        PL.flowers.forEach((q) => add("fl" + q.id, "", q.p, `<path d="M0 0v-6" stroke="#4fbf86" stroke-width="1.2"/><circle cx="0" cy="-7.5" r="2.4" fill="${q.c}"/>`, 1));
+        PL.items.forEach((q) => { if (!q.fall) add("it" + q.id, "", q.p, q.kind === "sapling" ? ART.sapling : '<circle cx="0" cy="-3.5" r="3.8" fill="#ff5d5d"/>', 1); });
+        add("pond", "pond", PONDP, POND, 1);
+        add("fire", "fire", FIREP, FIRE);
+        const lay = PL.lay, leadsHome = p.bots.filter((b) => b.act === "home" && !b.gone);
+        const working = p.bots.some((b) => b.lead && b.st === "run" && b.act === "home");
+        const homeBadge = lay.badges.find((x) => x.group === "home");
+        add("house", "base", HOUSEP, SH(32) + house(p.hue[3], leadsHome.length > 0, working) + (homeBadge ? badge(homeBadge, 24, -70) : ""));
+        add("pad", "pad", PADP, SH(18) + PAD + p.ready.slice(0, 4).map((r, i) => (PL.held?.kind === "crate" && PL.held.i === i ? "" : `<g data-k="crate:${i}" tabindex="0" role="button" aria-label="${esc(r.title)}, Ready, waiting for your Good to go" transform="translate(${[-7, 8, .5, -7][i]},${[-11, -11, -25, -39][i]})"><g class="pl-in"><circle class="pl-hit" r="11" fill="transparent"/>${PL.sel === "crate:" + i ? RING(0, 0, 12.5) : ""}${crate(KIND[r.k || "build"].c)}</g></g>`)).join("")
+          + (p.ready.length > 4 ? `<g transform="translate(16,-36)"><circle r="8" fill="#ffd166"/><text y="3.6" font-size="9.5" font-weight="800" text-anchor="middle" fill="#3a2a00">+${p.ready.length - 4}</text></g>` : ""));
+        const bunkBadge = lay.badges.find((x) => x.group === "bunk");
+        add("hut", "hut", HUTP, SH(24) + HUT + (bunkBadge ? badge(bunkBadge, 22, -58) : ""));
+        add("rkt", "rocket", RKTP, SH(15) + ROCKET);
+        const visitBadge = lay.badges.find((x) => x.group === "visit");
+        if (p.bots.some((b) => b.st === "out")) add("visit", "visit", VISITP, SH(24) + VISIT + (visitBadge ? badge(visitBadge, 30, -40) : ""));
+        SITES.forEach((q, i) => {
+          const b = lay.sites[i];
+          const door = lay.badges.find((x) => x.at === i);
+          if (!b) { add("fp" + i, "plot:" + i, q, PLOT); return; }
+          const on = b.st === "run" || b.st === "wait" || b.st === "worker";
+          add("st" + i, "st:" + i, q, `${SH(27)}<g class="pl-in" opacity="${on ? 1 : .66}">${shop(b.k, b.st === "run" ? b.age : 0, on)}</g>` + (door ? badge(door, 34, -34) : ""));
+        });
+        return o;
+      }
+      // Where a robot stands at its place, in that place's own units: at a workshop (beside it, or at its door), at home,
+      // in the bunkhouse, on the visitors' pad.
+      function offset(b) {
+        const s = spotOf(b);
+        if (b.act === "shop" || b.act === "door") return ["st" + s.i, b.act === "door" ? 24 : -12, b.act === "door" ? 4 : 0];
+        if (b.act === "home") return ["house", s.i ? 34 : -38, 0];
+        if (b.act === "bunk") return ["hut", s.i ? 12 : -12, 0];
+        if (b.act === "visit") return ["visit", s.i ? 24 : -20, 0];
+        return null;
+      }
+      // Each robot of the planet shown: its own small picture in the robots' layer, its name under it (one waiting at a
+      // workshop's door is named by its badge's card and the list instead), written again only when it changes.
+      function ensureBots(p) {
+        const seen = {};
+        for (const b of p ? p.bots : []) {
+          if (b.gone || OFF[b.act] || b.act === "hidden") continue;
+          let e = PL.botEls[b.uid];
+          if (!e) {
+            const el = document.createElement("div");
+            el.className = "pl-bot";
+            el.setAttribute("data-k", "bot:" + b.id);
+            el.setAttribute("tabindex", "0");
+            el.setAttribute("role", "button");
+            e = PL.botEls[b.uid] = { el, html: null, tf: null, z: null, on: true, b };
+            botsEl.appendChild(el);
+          }
+          e.b = b;
+          const lab = `${b.name}, ${wordOf(b)}`, nm = b.act === "door" ? "" : `${b.name}${b.st === "limit" && b.wake ? " · " + clock(b.wake) : ""}`;
+          const html = `<svg viewBox="-36 -70 72 86" aria-hidden="true" focusable="false"><g class="pl-in ${cls(b)}"><circle class="pl-hit" cx="0" cy="-19" r="22" fill="transparent"/>${PL.sel === "bot:" + b.id ? RING(0, -19, 24) : ""}${botArt(b)}</g></svg>`
+            + (nm ? `<span class="pl-name${b.st === "wait" ? " pl-ask" : b.st === "limit" ? " pl-limit" : b.st === "stuck" ? " pl-stuck" : b.st === "out" ? " pl-out" : b.lead ? " pl-lead" : ""}">${esc(nm)}</span>` : "");
+          if (e.html !== html) { e.el.innerHTML = html; e.html = html; e.nm = e.el.querySelector(".pl-name"); e.nt = null; }
+          if (e.lab !== lab) { e.el.setAttribute("aria-label", lab); e.lab = lab; }
+          const live = !!(b.cheer || LIVE[b.act] || (b.liveUntil && b.liveUntil > PL.now));
+          if (live !== e.live) { e.el.classList.toggle("pl-live", live); e.live = live; }
+          seen[b.uid] = 1;
+        }
+        for (const uid in PL.botEls) if (!seen[uid]) { PL.botEls[uid].el.remove(); delete PL.botEls[uid]; }
+      }
+      // +N: the robots that wait there unseen, every one named in its card and in the list under the picture.
+      const badge = (g, x, y) => `<g data-k="badge:${g.group}" tabindex="0" role="button" aria-label="${g.bots.length} more: ${esc(g.bots.map((b) => b.name).join(", "))}" transform="translate(${x},${y})"><circle class="pl-hit" r="12" fill="transparent"/><circle r="9.5" fill="#ffd166" stroke="#3a2a00" stroke-width=".8"/><text y="3.8" font-size="10" font-weight="800" text-anchor="middle" fill="#3a2a00">+${g.bots.length}</text></g>`;
+      function ensure() {
+        const seen = {};
+        for (const d of spritesNow()) {
+          let e = PL.sprites[d.id];
+          if (!e) {
+            const el = document.createElementNS(NS, "g");
+            el.setAttribute("id", "plS-" + d.id);
+            if (d.k) el.setAttribute("data-k", d.k); else el.setAttribute("pointer-events", "none");
+            if (d.tab) { el.setAttribute("tabindex", "0"); el.setAttribute("role", "button"); }
+            e = PL.sprites[d.id] = { el, html: null, on: true, tf: null };
+            gFront.appendChild(el);
+          }
+          if (e.html !== d.html) { e.el.innerHTML = d.html; e.html = d.html; }
+          if (d.lab && e.lab !== d.lab) { e.el.setAttribute("aria-label", d.lab); e.lab = d.lab; }
+          Object.assign(e, { p: d.p, bot: d.bot, sc: d.sc, ord: d.ord });
+          seen[d.id] = 1;
+        }
+        for (const id in PL.sprites) if (!seen[id]) { PL.sprites[id].el.remove(); delete PL.sprites[id]; }
+        PL.spr = Object.values(PL.sprites);
+        ensureBots(curPlanet());
+        PL.gdirty = true;
+      }
+      // Each place's polygon on the visible half; a ring that crosses the rim hugs it.
+      function poly(pts, fill, op) {
+        let s = "", any = false;
+        for (const q of pts) { const w = mv(PL.M, q); let x = w[0], y = w[1]; if (w[2] >= 0) any = true; else { const l = Math.hypot(x, y) || 1; x /= l; y /= l; } s += f1(CX + R * x) + "," + f1(CY - R * y) + " "; }
+        return any ? `<polygon points="${s}" fill="${fill}" opacity="${op}"/>` : "";
+      }
+      function arc(a, b, stroke, op) {
+        const d = angle(a, b);
+        if (d < .02) return "";
+        const n = Math.max(4, Math.ceil(d / .09));
+        let s = "", pen = false;
+        for (let i = 0; i <= n; i++) { const w = mv(PL.M, along(a, b, (d * i) / n)); if (w[2] < .03) { pen = false; continue; } s += (pen ? "L" : "M") + f1(CX + R * w[0]) + " " + f1(CY - R * w[1]); pen = true; }
+        return s ? `<path d="${s}" fill="none" stroke="${stroke}" stroke-opacity="${op}" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="2 6"/>` : "";
+      }
+      // The ground: patches, the green, the night, each place's footing, the pond, and the paths from the house to each
+      // workshop its lead leads (amber to one that asks you). Drawn again only when the planet turned or a place changed.
+      function drawGround() {
+        const p = curPlanet(), g = byId("plGround");
+        if (!p || !g) return;
+        let s = "";
+        BLOBS.forEach((b) => (s += poly(b.pts, b.l ? "#ffffff" : p.hue[1], b.l ? .08 : .2)));
+        s += poly(RG.green, "#ffffff", .07) + poly(RG.night, "#050816", .38);
+        RG.base.forEach((q) => (s += poly(q, "#ecd9b0", .42)));
+        RG.site.forEach((q, i) => (s += poly(q, "#ecd9b0", PL.lay.sites[i] ? .42 : .2)));
+        s += poly(RG.p0, "#e9f7c9", .5) + poly(RG.p1, "#3f9be0", 1) + poly(RG.p2, "#63b4ee", 1);
+        if (PL.lay.leads.length) PL.lay.sites.forEach((b, i) => { if (b) s += arc(HOUSEP, SITES[i], b.st === "wait" ? "#ffd166" : "#ffffff", b.st === "run" || b.st === "wait" ? .65 : .28); });
+        if (p.ready.length) s += arc(HOUSEP, PADP, "#ffffff", .4);
+        g.innerHTML = s;
+        // A question on the far side: a name tag at the rim, which rolls the planet round to it.
+        byId("plFlares").innerHTML = p.bots.filter((b) => !b.gone && b.st === "wait" && b.pos && !OFF[b.act] && b.act !== "hidden").map((b) => {
+          const w = mv(PL.M, b.pos);
+          if (w[2] > .08) return "";
+          const l = Math.hypot(w[0], w[1]) || 1, t = b.name + " ?", wd = t.length * 6.6 + 16;
+          return `<g data-k="flare:${esc(b.id)}" tabindex="0" role="button" aria-label="${esc(b.name)} asks you a question: roll round to it" transform="translate(${f1(clamp(CX + ((R + 18) * w[0]) / l, wd / 2 + 4, W - wd / 2 - 4))},${f1(clamp(CY - ((R + 18) * w[1]) / l, 56, H - 64))})"><rect class="pl-hit" x="${f1(-wd / 2)}" y="-11" width="${f1(wd)}" height="22" rx="11" fill="#ffd166"/><text y="4.5" text-anchor="middle" font-size="12" font-weight="700" fill="#3a2a00">${esc(t)}</text></g>`;
+        }).join("");
+      }
+      // Every sprite where the planet's turn puts it: smaller towards the rim, leaning with it, hidden on the far side.
+      function layout() {
+        if (!PL.on || PL.view !== "planet") return;
+        if (PL.dirty) { PL.dirty = false; ensure(); }
+        const F = [];
+        for (const e of PL.spr) {
+          const w = mv(PL.M, e.bot ? e.bot.pos : e.p), z = w[2];
+          let s = e.sc * (.86 + .14 * Math.max(z, 0));
+          if (z >= 0) { const t = clamp((.3 - w[1]) / .6, 0, 1), k = clamp(z / .22, 0, 1); s *= 1 - (1 - k * k * (3 - 2 * k)) * t; }
+          const show = z > -.3 && s > .06;
+          e.vis = show && z >= 0; e.sx = CX + R * w[0]; e.sy = CY - R * w[1]; e.ss = s;
+          if (!show) { if (e.on) { e.el.setAttribute("display", "none"); e.on = false; } continue; }
+          if (!e.on) { e.el.removeAttribute("display"); e.on = true; }
+          const lean = 52 * Math.sign(w[0]) * Math.pow(Math.abs(w[0]), 2.4);
+          e.lean = lean;
+          const tf = `translate(${f1(e.sx)},${f1(e.sy)}) rotate(${f1(lean)}) scale(${s.toFixed(3)})`;
+          if (tf !== e.tf) { e.el.setAttribute("transform", tf); e.tf = tf; }
+          const par = z >= 0 ? gFront : gBack;
+          if (e.el.parentNode !== par) par.appendChild(e.el);
+          if (z >= 0) F.push(e);
+        }
+        F.sort((a, b) => a.sy - b.sy || a.ord - b.ord);
+        // Nearer the bottom of the screen drawn later (over what is behind it); put in order only when the order changed.
+        const kids = gFront.children;
+        if (F.some((e, i) => kids[i] !== e.el)) for (const e of F) gFront.appendChild(e.el);
+        const p = curPlanet(), k = PL.k;
+        for (const b of p ? p.bots : []) {
+          if (b.gone) continue;
+          // At its place: where that place is, its offset turned and scaled with it; anywhere else: its own point on the ball.
+          const at = offset(b);
+          let lean = 0, rs = 1;
+          if (at) {
+            const e = PL.sprites[at[0]];
+            if (e && e.vis) {
+              const c = Math.cos((e.lean * Math.PI) / 180), sn = Math.sin((e.lean * Math.PI) / 180);
+              b.sx = e.sx + (at[1] * c - at[2] * sn) * e.ss; b.sy = e.sy + (at[1] * sn + at[2] * c) * e.ss; b.ss = e.ss; b.on = true; lean = e.lean; rs = e.ss / BS;
+            } else b.on = false;
+          } else if (b.pos) {
+            const w = mv(PL.M, b.pos), z = w[2];
+            let s = .86 + .14 * Math.max(z, 0);
+            if (z >= 0) { const t = clamp((.3 - w[1]) / .6, 0, 1), q = clamp(z / .22, 0, 1); s *= 1 - (1 - q * q * (3 - 2 * q)) * t; }
+            b.on = z >= 0 && s > .06; b.sx = CX + R * w[0]; b.sy = CY - R * w[1]; b.ss = s; rs = s; lean = 52 * Math.sign(w[0]) * Math.pow(Math.abs(w[0]), 2.4);
+          } else b.on = false;
+          if (b.act === "fish" && PL.sprites.pond && b.on) { const f = PL.sprites.pond.sx < b.sx ? -1 : 1; if (f !== b.face) { b.face = f; PL.dirty = true; } }
+          const e = PL.botEls[b.uid];
+          if (!e) continue;
+          const show = b.on && b.act !== "hidden";
+          if (show !== e.on) { e.el.style.display = show ? "" : "none"; e.on = show; }
+          if (!show) continue;
+          // Walking, it bobs a little on its wheels, in its own transform.
+          const bob = b.act === "walk" && !still() ? Math.abs(Math.sin(PL.now / 90)) * -1.6 : 0;
+          const tf = `translate(${(b.sx * k).toFixed(1)}px,${((b.sy + bob) * k).toFixed(1)}px) rotate(${lean.toFixed(1)}deg) scale(${(rs * k).toFixed(3)})`;
+          if (tf !== e.tf) { e.el.style.transform = tf; e.tf = tf; }
+          const nt = `rotate(${(-lean).toFixed(1)}deg)`;
+          if (e.nm && nt !== e.nt) { e.nm.style.transform = nt; e.nt = nt; }
+          const z = String(Math.round(b.sy));
+          if (z !== e.z) { e.el.style.zIndex = z; e.z = z; }
+        }
+        for (const u of PL.bubs) {
+          const b = u.b;
+          if (b.on && !b.gone) { u.el.setAttribute("transform", `translate(${f1(clamp(b.sx, u.w / 2 + 4, W - u.w / 2 - 4))},${f1(Math.max(14, b.sy - 46 * b.ss - 6))})`); u.el.removeAttribute("display"); }
+          else u.el.setAttribute("display", "none");
+        }
+        if (PL.moved || PL.gdirty) { PL.moved = false; PL.gdirty = false; drawGround(); }
+        const c = byId("plCloud");
+        if (c) {
+          setAttr(c, "transform", `translate(${f1(PL.cloud.x)},${f1(PL.cloud.y)})`);
+          const rain = byId("plRain"), on = PL.cloud.rain > 0;
+          if (rain && rain.classList.contains("pl-on") !== on) { rain.classList.toggle("pl-on", on); rain.setAttribute("display", on ? "inline" : "none"); }
+        }
+        if (PL.held) drawTargets();
+      }
+      const setAttr = (el, k, v) => { if (el && el.getAttribute(k) !== v) el.setAttribute(k, v); };
+      const scr = (p) => { const w = mv(PL.M, p); return [CX + R * w[0], CY - R * w[1], w[2]]; };
+      function unproj(x, y) { const u = (x - CX) / R, v = -(y - CY) / R, d = u * u + v * v; return d >= .985 ? null : mt(PL.M, [u, v, Math.sqrt(1 - d)]); }
+      function roll(dx, dy) {
+        let M = mm(rotAxis([0, 1, 0], dx / R), mm(rotAxis([1, 0, 0], dy / R), PL.M));
+        const a = norm([M[0], M[1], M[2]]), k = dot(a, [M[3], M[4], M[5]]), b = norm([M[3] - k * a[0], M[4] - k * a[1], M[5] - k * a[2]]), c = cross(a, b);
+        PL.M = [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]];
+        PL.moved = true;
+      }
+      const curPlanet = () => (PL.view === "planet" && PL.model ? PL.model.byKey.get(PL.cur) || null : null);
+
+      // ---- little effects, each gone by itself ----
+      function fxNode(html, x, y) { const g = document.createElementNS(NS, "g"); g.innerHTML = html; if (x != null) g.setAttribute("transform", `translate(${f1(x)},${f1(y)})`); gFx.appendChild(g); return g; }
+      const setT = (g, x, y, r, s) => g.setAttribute("transform", `translate(${f1(x)},${f1(y)}) rotate(${f1(r || 0)}) scale(${s || 1})`);
+      function pulse(el, c, ms) { if (!el || still()) return; el.classList.add(c); after(ms, () => el.classList.remove(c)); }
+      const botNode = (b) => PL.botEls[b.uid]?.el.querySelector(".pl-in");
+      function bubble(b, t, ms) {
+        PL.bubs = PL.bubs.filter((u) => { if (u.b === b) { u.el.remove(); return false; } return true; });
+        const w = t.length * 6.2 + 16, el = fxNode(`<rect x="${f1(-w / 2)}" y="-10" width="${f1(w)}" height="20" rx="10" fill="#fff" opacity=".96"/><path d="M-4 9.5l4 5 4-5z" fill="#fff" opacity=".96"/><text y="4" text-anchor="middle" font-size="11" font-weight="600" fill="#1d2740">${esc(t)}</text>`), u = { b, el, w };
+        el.setAttribute("display", "none");
+        PL.bubs.push(u);
+        after(ms, () => { el.remove(); PL.bubs = PL.bubs.filter((x) => x !== u); });
+        layout();
+      }
+      const fx = (html, x, y, ms) => { const g = fxNode(html, x, y); after(ms, () => g.remove()); return g; };
+      const ripple = (x, y, c) => fx(`<circle class="pl-rip" r="12" fill="none" stroke="${c || "#fff"}" stroke-width="1.5"/>`, x, y, 620);
+      const dust = (x, y) => fx('<g fill="#efe3c8"><circle class="pl-puff" cx="-8" cy="-2" r="4"/><circle class="pl-puff" cx="8" cy="-2" r="4"/><circle class="pl-puff" cx="0" cy="-6" r="3"/></g>', x, y, 540);
+      const splash = (x, y) => { fx('<g fill="#bfe4ff"><circle class="pl-puff" cx="-10" cy="-8" r="3"/><circle class="pl-puff" cx="10" cy="-8" r="3"/><circle class="pl-puff" cx="0" cy="-15" r="3.6"/></g>', x, y, 540); ripple(x, y, "#bfe4ff"); };
+      // What a play did, in the line under the scene; never a toast, never sent.
+      function say(t) { sayEl.textContent = t; }
+      function played(what) { S.planets.played.push(what); if (S.planets.played.length > 40) S.planets.played.shift(); }
+      // ---- play: none of this changes anything, and none of it is ever sent ----
+      function dropBot(b, x, y, vx, vy) {
+        const q = unproj(x, y);
+        if (!q || Math.hypot(vx, vy) > .9) { space(b, x, y, vx, vy); return; }
+        b.pos = q;
+        if (angle(q, PONDP) < POND_A * .95) { swim(b); return; }
+        if (angle(q, FIREP) < .085) { hot(b); return; }
+        const h = PL.sprites.house;
+        if (h && h.vis && Math.abs(x - h.sx) < 24 * h.ss && y < h.sy - 40 * h.ss && y > h.sy - 72 * h.ss) { roof(b); return; }
+        const o = [...PL.bots.values()].find((o) => o !== b && !o.gone && o.on && o.planet === PL.cur && !OFF[o.act] && o.act !== "bunk" && Math.hypot(o.sx - x, o.sy - y) < 19);
+        if (o) { five(b, o, x, y); return; }
+        hold(b, "land", 420, () => settle(b));
+        dust(x, y);
+        say(`${b.name} dusts itself off and walks back. Nothing changed.`); played("land");
+      }
+      function swim(b) {
+        const c = scr(b.pos);
+        splash(c[0], c[1]);
+        say(`Splash. ${b.name} paddles about, then climbs out. Nothing changed.`); played("swim");
+        hold(b, "swim", 1700, () => { b.pos = angle(b.pos, PONDP) < .02 ? PONDSPOT.slice() : along(PONDP, b.pos, POND_A + .06); hold(b, "shake", 900, () => settle(b)); });
+      }
+      function hot(b) { say(`Hot! ${b.name} runs for the pond. Nothing changed.`); played("fire"); hold(b, "hot", 800, () => go(b, PONDP, () => swim(b), 2.6)); }
+      function five(b, o, x, y) {
+        hold(b, "five", 900, () => settle(b));
+        o.cheer = true; PL.dirty = true;
+        after(900, () => { o.cheer = false; PL.dirty = true; });
+        fx(`<g transform="scale(.9)">${STAR}</g>`, (x + o.sx) / 2, Math.min(y, o.sy) - 38, 900);
+        say(`${b.name} and ${o.name} high-five. Nothing changed.`); played("five");
+      }
+      // A robot on the house's roof sits up there and waves, then climbs down.
+      function roof(b) {
+        b.pos = HOUSEP.slice();
+        hold(b, "roof", 1800, () => settle(b));
+        bubble(b, "Hello up here!", 1500);
+        say(`${b.name} sits on the roof and waves, then climbs down. Nothing changed.`); played("roof");
+      }
+      // Where a robot thrown into space lands when its jetpack brings it back: its own place when that faces you, else near
+      // where it was thrown.
+      function landing(b, x, y) {
+        const h = home(b) || b.from;
+        if (h && mv(PL.M, h)[2] > .25) return near(h, .1);
+        const dx = x - CX, dy = y - CY, l = Math.hypot(dx, dy) || 1;
+        return unproj(CX + (dx / l) * R * .62, CY + (dy / l) * R * .62) || FIREP.slice();
+      }
+      function space(b, x, y, vx, vy) {
+        b.act = "space"; b.tm = null; b.cb = null; PL.dirty = true;
+        const sp = Math.hypot(vx, vy), far = clamp(sp * 230, 50, 150);
+        let ux, uy;
+        if (sp > .15) { ux = vx / sp; uy = vy / sp; } else { const l = Math.hypot(x - CX, y - CY) || 1; ux = (x - CX) / l; uy = (y - CY) / l; }
+        const x1 = clamp(x + ux * far, 20, W - 20), y1 = clamp(y + uy * far, 50, H - 70), L = landing(b, x1, y1), g = fxNode(botArt(b, true));
+        say(`${b.name} tumbles off into space…`); played("space");
+        tw(720, (k) => { const e = 1 - (1 - k) * (1 - k); setT(g, x + (x1 - x) * e, y + (y1 - y) * e, k * 500, .9); }, () => {
+          g.innerHTML = JET + botArt(b, true);
+          tw(1050, (k) => { const e = ease(k), c = scr(L); setT(g, x1 + (c[0] - x1) * e, y1 + (c[1] - y1) * e - 36 * Math.sin(Math.PI * e), 500 + 220 * e, .9); }, () => {
+            g.remove();
+            if (b.gone || b.act !== "space") return;
+            b.pos = L;
+            const c = scr(L);
+            dust(c[0], c[1]);
+            hold(b, "land", 420, () => settle(b));
+            say(`${b.name} fires its jetpack and lands. Nothing changed.`);
+          });
+        });
+      }
+      function shake(i) {
+        const e = PL.sprites["sc" + i], q0 = SCN[i].p;
+        if (!e) return;
+        pulse(e.el.querySelector(".pl-in"), "pl-shk", 520); played("shake");
+        if (SCN[i].t !== "tree" || !e.vis || PL.items.filter((x) => x.kind === "apple").length >= 3) { say(SCN[i].t === "tree" ? "Rustle." : "Just for show."); return; }
+        const it = { id: ++PL.tid, kind: "apple", p: near(q0, .07), fall: true };
+        PL.items.push(it);
+        const g = fxNode('<circle cx="0" cy="-3.5" r="3.8" fill="#ff5d5d"/>');
+        tw(480, (k) => { const c = scr(it.p); setT(g, c[0], c[1] - 30 * (1 - k * k)); }, () => {
+          g.remove(); it.fall = false; PL.dirty = true;
+          const c = scr(it.p), hit = [...PL.bots.values()].find((b) => !b.gone && b.on && b.planet === PL.cur && !ATT[b.act] && !OFF[b.act] && Math.hypot(b.sx - c[0], b.sy - c[1]) < 16);
+          if (hit) { PL.items = PL.items.filter((x) => x !== it); hold(hit, "dizzy", 1500, () => settle(hit)); say(`Bonk. ${hit.name} sees stars. Nothing changed.`); return; }
+          const f = [...PL.bots.values()].filter((b) => !b.gone && b.planet === PL.cur && b.st === "free" && !OFF[b.act] && ["stand", "fish", "walk"].includes(b.act)).sort((m, n) => angle(m.pos, it.p) - angle(n.pos, it.p))[0];
+          if (!f) { say("An apple. Nobody is free to fetch it."); after(6000, () => { PL.items = PL.items.filter((x) => x !== it); PL.dirty = true; layout(); }); return; }
+          say(`An apple. ${f.name} goes to get it. Only for show.`);
+          go(f, it.p, () => { PL.items = PL.items.filter((x) => x !== it); hold(f, "nom", 1100, () => settle(f)); });
+        });
+      }
+      function pondPoke() {
+        const c = scr(PONDP);
+        if (c[2] < .1) return;
+        const g = fxNode('<path d="M-4 0q4 -4 8 0q-4 4 -8 0zM-4 0l-3 -2.5v5z" fill="#ff9f43"/>');
+        tw(700, (k) => setT(g, c[0] - 6 + 12 * k, c[1] - 30 * Math.sin(Math.PI * k), -60 + 120 * k, 1.3), () => g.remove());
+        ripple(c[0], c[1], "#bfe4ff"); played("pond");
+        const f = [...PL.bots.values()].find((b) => !b.gone && b.planet === PL.cur && b.act === "fish");
+        if (f) { f.cheer = true; PL.dirty = true; after(1000, () => { f.cheer = false; PL.dirty = true; }); say(`A fish jumps, and ${f.name} catches it. Only for show.`); }
+        else say("A fish jumps. Only for show.");
+      }
+      // The words each says at a roll call: what it is on, in its place's words.
+      function callWord(b) {
+        const n = curPlanet()?.bots.filter((x) => !x.lead && !x.gone).length || 0;
+        if (b.st === "wait") return "Question!";
+        if (b.lead && b.st === "run") return `Leading ${n}`;
+        if (b.st === "run") return KIND[b.k].w + "!";
+        return { limit: b.wake ? `zZ till ${clock(b.wake)}` : "zZ", free: "Free!", stopped: "Stopped", stuck: "Stuck!", worker: "On my worker", out: "Visiting" }[b.st] || "Hi!";
+      }
+      function rollCall() {
+        pulse(byId("plBell"), "pl-dong", 760); played("bell");
+        const p = curPlanet();
+        (p?.bots || []).filter((b) => !b.gone && b.on).forEach((b) => { wakeUp(b, 2600); bubble(b, callWord(b), 2600); });
+        say("Roll call. Everyone says what they are on.");
+      }
+      function rainStep(dt) {
+        const c = PL.cloud, over = Math.hypot(c.x - CX, c.y + 50 - CY) < R;
+        if (c.held) c.rain = over ? 400 : 0; else if (c.rain > 0) c.rain -= dt;
+        const on = c.rain > 0;
+        if (on) {
+          c.acc += dt;
+          if (c.acc > 320) {
+            c.acc = 0;
+            const q = unproj(c.x + rnd() * 36 - 18, c.y + 46 + rnd() * 42);
+            if (q && angle(q, PONDP) > POND_A + .03) { PL.flowers.push({ id: ++PL.tid, p: q, c: ["#ff8fb8", "#ffd166", "#b7a0ff", "#8fe3ff"][PL.tid % 4] }); if (PL.flowers.length > 18) PL.flowers.shift(); PL.dirty = true; }
+          }
+        }
+        for (const b of PL.bots.values()) {
+          if (b.gone || b.planet !== PL.cur) continue;
+          const u = !!(on && b.on && Math.abs(b.sx - c.x) < 34 && b.sy > c.y && b.sy - c.y < 150 && b.act !== "bunk" && b.act !== "swim" && !OFF[b.act]);
+          if (!!b.umb !== u) { b.umb = u; PL.dirty = true; }
+        }
+      }
+      function dizzy() { stage.classList.add("pl-dizzy"); after(1400, () => stage.classList.remove("pl-dizzy")); say("Whee. Everyone is dizzy. Nothing changed."); played("dizzy"); }
+      // The new reactions: a long press dances, three quick pokes tickle, a double tap on the ground plants a sapling, the
+      // chimney blows a smoke ring, the flag flutters and its lead waves, a workshop clanks, the bunkhouse snores, a tap on the
+      // sky sends a shooting star, the night patch lights its fireflies, the rocket rumbles but stays, a robot dropped on the
+      // roof sits there (above), and Sol, dragged over a planet, waves and flies back to its station.
+      function dance(b) { hold(b, "dance", 2200, () => settle(b)); say(`${b.name} dances. Nothing changed.`); played("dance"); }
+      function tickle(b) { hold(b, "tickle", 1300, () => settle(b)); bubble(b, "Hee hee!", 1300); say(`${b.name} is ticklish. Nothing changed.`); played("tickle"); }
+      function sapling(x, y) {
+        const q = unproj(x, y);
+        if (!q || angle(q, PONDP) < POND_A + .04) return false;
+        PL.items.push({ id: ++PL.tid, kind: "sapling", p: q });
+        if (PL.items.filter((x) => x.kind === "sapling").length > 5) PL.items.splice(PL.items.findIndex((x) => x.kind === "sapling"), 1);
+        PL.dirty = true; layout();
+        say("A sapling sprouts. Only for show."); played("sapling");
+        return true;
+      }
+      function smokeRing() {
+        const h = PL.sprites.house;
+        if (!h || !h.vis) return;
+        const g = fx('<circle r="5" fill="none" stroke="#dfe6fa" stroke-width="2.4"/>', h.sx + 10 * h.ss, h.sy - 66 * h.ss, 1300);
+        tw(1200, (k) => setT(g, h.sx + 10 * h.ss + 6 * k, h.sy - 66 * h.ss - 40 * k, 0, 1 + 1.4 * k), () => g.remove());
+        say("Puff: a smoke ring. Only for show."); played("chimney");
+      }
+      function flagWave() {
+        const f = byId("plFlag");
+        if (f) { f.classList.add("pl-quick"); after(1500, () => f.classList.remove("pl-quick")); }
+        const l = curPlanet()?.bots.find((b) => b.lead && b.act === "home");
+        if (l) bubble(l, "Hello!", 1500);
+        say(l ? `The flag flutters and ${l.name} waves. Nothing changed.` : "The flag flutters. Nothing changed."); played("flag");
+      }
+      function clank(i) {
+        const b = PL.lay.sites[i], e = PL.sprites["st" + i];
+        if (!b || !e) return;
+        pulse(e.el.querySelector(".pl-in"), "pl-shk", 520);
+        fx('<g fill="#dfe6fa"><circle class="pl-puff" cx="-8" cy="-30" r="3"/><circle class="pl-puff" cx="6" cy="-36" r="3.4"/></g>', e.sx, e.sy, 540);
+        if (b.on) bubble(b, "Clank!", 1100);
+        say(`${KIND[b.k].pl[0].toUpperCase() + KIND[b.k].pl.slice(1)} clanks. Only for show.`); played("clank");
+      }
+      function snore() {
+        const z = curPlanet()?.bots.filter((b) => b.act === "bunk" && !b.gone) || [];
+        z.forEach((b) => bubble(b, "Zzz… zzz…", 1800));
+        say(z.length ? "Snoring. Nobody wakes before its limit resets. Nothing changed." : "The bunkhouse is empty."); played("snore");
+      }
+      function shootingStar(x) { const g = fx('<path d="M0 0L34 -14" stroke="#fffaf0" stroke-width="1.6" stroke-linecap="round"/>', clamp(x + 80, 120, W - 8), 40, 1150); g.firstChild?.setAttribute?.("class", "pl-shoot"); say("A shooting star. Make a wish. Nothing changed."); played("star"); }
+      function fireflies() {
+        const c = scr(HUTP);
+        if (c[2] < .1) return false;
+        let s = "";
+        for (let i = 0; i < 7; i++) s += `<circle class="pl-fl${i % 2 ? " pl-f2" : ""}" cx="${f1(c[0] - 40 + rnd() * 80)}" cy="${f1(c[1] - 50 + rnd() * 60)}" r="1.6" fill="#f6ffb0"/>`;
+        fx(s, null, null, 2600);
+        say("Fireflies on the night side. Only for show."); played("fireflies");
+        return true;
+      }
+      function rumble() { pulse(byId("plRk"), "pl-shk", 520); say("The rocket rumbles, but only a robot you put in it takes off. Nothing changed."); played("rocket"); }
+
+      // ---- real actions: the core's own, each with its way back ----
+      // A crate dropped on the house lands there, then the Projects board opens at that ticket: Good to go is given there.
+      function crateHome(i) {
+        const p = curPlanet(), r = p?.ready[i], h = PL.sprites.house;
+        if (!r) return;
+        if (h && h.vis) dust(h.sx, h.sy - 6 * h.ss);
+        say(`“${short(r.title, 60)}” lands at the house. The Projects board opens at it: give it your Good to go there.`); played("crate");
+        after(still() ? 0 : 520, () => actions.approve(r.graphId));
+      }
+      // Into the rocket: the core's archive, whose toast offers Undo; one that holds work, or that the engine would refuse,
+      // never gets this far (no target is drawn for it).
+      function sendHome(b) {
+        pulse(byId("plRk"), "pl-hop", 460);
+        b.pos = RKTP.slice(); hold(b, "land", 600, () => settle(b));
+        say(`${b.name} climbs into the rocket. Undo in the toast brings it back.`);
+        actions.archive(b.a);
+      }
+      const ctl = (b) => b.a?.s?.controls || {};
+      const canStop = (b) => b.st !== "out" && ["run", "worker", "wait"].includes(b.st) && ctl(b).interrupt?.ok;
+      const canFresh = (b) => b.st !== "out" && (b.lead || b.a.sun) && ctl(b).fresh?.ok;
+      const canHome = (b) => b.st !== "out" && ctl(b).archive?.ok && !(ctl(b).archive.ends || []).length;
+
+      // ---- the camera: roll something round to the front ----
+      function rollTo(p, cb) {
+        PL.spin = [0, 0];
+        const w = mv(PL.M, p), t = norm([0, .12, 1]), g = angle(w, t);
+        let ax = cross(w, t);
+        if (g < .02 || Math.hypot(ax[0], ax[1], ax[2]) < 1e-6) { if (cb) cb(); return; }
+        ax = norm(ax);
+        let d = 0;
+        tw(Math.min(900, 300 + g * 250), (k) => { const a = g * ease(k); PL.M = mm(rotAxis(ax, a - d), PL.M); d = a; PL.moved = true; }, cb);
+      }
+      const lookAt = (p, cb) => { if (mv(PL.M, p)[2] > .22) { if (cb) cb(); return; } rollTo(p, cb); };
+      function homeSide() {
+        PL.spin = [0, 0];
+        const M = PL.M, g = Math.acos(clamp((M[0] + M[4] + M[8] - 1) / 2, -1, 1));
+        if (g < .01) { PL.M = [1, 0, 0, 0, 1, 0, 0, 0, 1]; PL.moved = true; layout(); return; }
+        let ax = [M[7] - M[5], M[2] - M[6], M[3] - M[1]];
+        if (Math.hypot(ax[0], ax[1], ax[2]) < .02) { roll(9, 6); homeSide(); return; }
+        ax = norm(ax);
+        tw(Math.min(1000, 300 + g * 260), (k) => { PL.M = rotAxis(ax, g * (1 - ease(k))); PL.moved = true; });
+      }
+      function focusBot(id) {
+        const b = PL.bots.get(id);
+        if (!b || b.gone) return;
+        PL.sel = "bot:" + id; PL.dirty = true;
+        if (b.pos) lookAt(b.pos, () => { wakeUp(b, 1700); bubble(b, callWord(b), 1700); });
+        drawCard(); layout();
+        say(`${b.name}: ${wordOf(b)}.`);
+      }
+
+      // ---- taps ----
+      const HINTS = ["Roll the planet with your finger. Fling it if you like.", "Pick a robot up and drop it somewhere silly.", "Drag a crate from the pad onto the house: the board opens at it.",
+        "Shake a tree. Drag the cloud over. Ring the bell on the house."];
+      function tap(k, pr) {
+        const i = k.indexOf(":"), kind = i < 0 ? k : k.slice(0, i), id = i < 0 ? "" : k.slice(i + 1), p = curPlanet();
+        if (kind === "back") { toSystem(); return; }
+        if (kind === "planet" && PL.view === "system") { flyTo(id); return; }
+        if (kind === "sol") { PL.sel = "sol"; drawCard(); pulse(byId("plSolIn"), "pl-hop", 460); say("Sol hands your approved tickets to the leads, and flies to the planet it hands work to."); return; }
+        if (PL.view !== "planet" || !p) { if (kind === "sky") shootingStar(pr ? pr.x : W / 2); return; }
+        if (kind === "tray") return;
+        if (kind === "home") { homeSide(); say("Back to the side it shows first."); return; }
+        if (kind === "flare") { focusBot(id); return; }
+        if (kind === "st") { const b = PL.lay.sites[+id]; if (b && PL.sel === "bot:" + b.id) { clank(+id); return; } if (b) { tap("bot:" + b.id, pr); return; } }
+        if (kind === "bot") {
+          const b = PL.bots.get(id);
+          if (!b || b.gone) return;
+          const t = Date.now();
+          PL.pokes = PL.pokes.key === id && t - PL.pokes.at < 900 ? { key: id, n: PL.pokes.n + 1, at: t } : { key: id, n: 1, at: t };
+          if (PL.pokes.n >= 3) { PL.pokes = { key: null, n: 0, at: 0 }; tickle(b); return; }
+          PL.sel = k; wakeUp(b, 2400); drawCard(); layout();
+          pulse(botNode(b), "pl-hop", 460);
+          bubble(b, callWord(b), 1700);
+          say(b.st === "wait" ? `${b.name} has a question for you: answer it below.` : b.st === "limit" ? `${b.name} sleeps until its usage limit resets. Nothing is wrong.`
+            : b.st === "out" ? `${b.name} works outside T3: Rhythm sees it through its claims, read-only.` : `${b.name} looks up at you.`);
+          return;
+        }
+        if (kind === "badge") { PL.sel = k; drawCard(); say("More robots wait here: each is named below."); return; }
+        if (kind === "crate") { PL.sel = k; PL.dirty = true; drawCard(); layout(); say(`“${short(p.ready[+id]?.title || "", 60)}” waits for your Good to go. Drag it onto the house.`); return; }
+        if (kind === "tok") { pulse(byId("plTk-" + id), "pl-hop", 460); say(id === "stop" ? "Drag the bolt onto a working robot to stop its turn." : "Drag the spark onto a lead for a fresh start."); return; }
+        if (kind === "cloud") { PL.cloud.rain = 1600; wake(); say("Drag the cloud over the planet: robots under it open umbrellas, and flowers come up."); return; }
+        if (kind === "scn") { shake(+id); return; }
+        if (kind === "pond") { pondPoke(); PL.sel = "pond"; drawCard(); return; }
+        if (kind === "bell") { rollCall(); return; }
+        if (kind === "chimney") { smokeRing(); return; }
+        if (kind === "flag") { flagWave(); return; }
+        if (kind === "base" || kind === "pad") { PL.sel = "base"; drawCard(); say(kind === "pad" ? "The landing pad: Ready tickets wait here for your Good to go." : "The lead's home. Drop a crate on it to open the board at that ticket."); return; }
+        if (kind === "fire") { pulse(byId("plFire"), "pl-hop", 460); say("The campfire. Drop a robot on it and see. Only for show."); return; }
+        if (kind === "rocket") { PL.sel = "rocket"; drawCard(); rumble(); return; }
+        if (kind === "hut") { PL.sel = "hut"; drawCard(); snore(); return; }
+        if (kind === "visit") { PL.sel = "visit"; drawCard(); say("The visitors' pad: sessions started outside T3 land here."); return; }
+        if (kind === "plot") { say("A free plot: a workshop goes up here when a robot starts a ticket."); return; }
+        if (kind === "sky") { shootingStar(pr ? pr.x : W / 2); return; }
+        if (kind === "planet" && pr) {
+          const q = unproj(pr.x, pr.y);
+          if (q && angle(q, PONDP) < POND_A) { pondPoke(); return; }
+          if (q && angle(q, HUTP) < .4 && fireflies()) return;
+          if (PL.lastTap && Date.now() - PL.lastTap.at < 450 && Math.hypot(pr.x - PL.lastTap.x, pr.y - PL.lastTap.y) < 20 && sapling(pr.x, pr.y)) { PL.lastTap = null; return; }
+          PL.lastTap = { at: Date.now(), x: pr.x, y: pr.y };
+          ripple(pr.x, pr.y);
+        }
+        if (PL.sel) { PL.sel = null; PL.dirty = true; drawCard(); layout(); }
+        say(HINTS[PL.hint++ % HINTS.length]);
+      }
+
+      // ---- dragging: a robot, a crate, a pocket token, the cloud, Sol ----
+      const TOKXY = { stop: [70, 474], fresh: [196, 474] };
+      function targetsFor(d) {
+        const o = [], p = curPlanet();
+        if (d.kind === "crate") { if (team()?.board) o.push({ key: "base", at: () => { const e = PL.sprites.house; return e && e.vis ? [e.sx, e.sy - 26 * e.ss] : null; }, r: 34, label: "Open it on the board" }); }
+        else if (d.kind === "bot") { if (canHome(d.b) && edits) o.push({ key: "rocket", at: () => { const e = PL.sprites.rkt; return e && e.vis ? [e.sx, e.sy - 24 * e.ss] : null; }, r: 26, label: "Archive: into the rocket" }); }
+        else if (d.kind === "tok" && edits) {
+          const ok = d.id === "stop" ? canStop : canFresh;
+          for (const b of p?.bots || []) if (!b.gone && ok(b) && b.on) o.push({ key: "bot:" + b.id, at: () => (b.on ? [b.sx, b.sy - 16 * b.ss] : null), r: 19, label: `${d.id === "stop" ? "Stop" : "Fresh start for"} ${b.name}` });
+        }
+        return o;
+      }
+      function drawTargets() {
+        const g = byId("plTg");
+        if (!g || !PL.held) return;
+        let s = "";
+        for (const t of PL.held.tg) {
+          const q = t.at();
+          if (!q) continue;
+          const hot = t === PL.held.hot;
+          s += `<g transform="translate(${f1(q[0])},${f1(q[1])})"><circle ${hot ? "" : 'class="pl-ring" stroke-dasharray="4 4" '}r="${t.r}" fill="#ffd166" fill-opacity="${hot ? .24 : .06}" stroke="#ffd166" stroke-width="${hot ? 2.6 : 1.8}"/></g>`;
+        }
+        const t = PL.held.hot, q = t && t.at();
+        if (q) { const w = t.label.length * 6.6 + 18, x = clamp(q[0], w / 2 + 4, W - w / 2 - 4), y = Math.max(q[1] - t.r - 16, 14); s += `<g transform="translate(${f1(x)},${f1(y)})"><rect x="${f1(-w / 2)}" y="-11" width="${f1(w)}" height="22" rx="11" fill="#ffd166"/><text y="4.5" text-anchor="middle" font-size="12" font-weight="700" fill="#3a2a00">${esc(t.label)}</text></g>`; }
+        g.innerHTML = s;
+      }
+      function objMove(x, y) {
+        const d = PL.held;
+        d.x = x; d.y = y; d.o = d.kind === "tok" ? [x, y - 26] : [x, y - 22];
+        let h = byId("plHeld");
+        if (!h) {
+          h = document.createElementNS(NS, "g");
+          h.setAttribute("id", "plHeld");
+          h.innerHTML = d.kind === "bot" ? `<g class="pl-dangle">${botArt(d.b, true)}</g>` : d.kind === "crate" ? `<g transform="scale(1.2)">${crate(KIND.build.c)}</g>` : d.kind === "sol" ? kit.sol({ state: PL.model?.sunState || "idle", k: .5 })
+            : `<circle r="19" fill="#18223f" stroke="#ffd166" stroke-width="1.5" opacity=".92"/><g transform="scale(1.25)">${d.id === "stop" ? BOLT : SPARK}</g>`;
+          gFx.appendChild(h);
+        }
+        h.setAttribute("transform", d.kind === "bot" || d.kind === "sol" ? `translate(${f1(x)},${f1(y - 6)})` : `translate(${f1(d.o[0])},${f1(d.o[1])})`);
+        let hot = null, best = 1e9;
+        for (const t of d.tg) { const q = t.at(); if (!q) continue; const l = Math.hypot(d.o[0] - q[0], d.o[1] - q[1]); if (l < t.r + 10 && l < best) { best = l; hot = t; } }
+        d.hot = hot;
+      }
+      function startDrag() {
+        const k = PL.press.k, i = k.indexOf(":"), kind = i < 0 ? k : k.slice(0, i), id = i < 0 ? "" : k.slice(i + 1), p = curPlanet();
+        let hint = "";
+        if (kind === "bot" && p) {
+          const b = PL.bots.get(id);
+          if (b && !b.gone && !OFF[b.act]) {
+            PL.held = { kind: "bot", b }; b.from = b.pos ? b.pos.slice() : null; b.act = "held"; b.tm = null; b.cb = null; b.dest = null; b.umb = false; PL.dirty = true;
+            hint = canHome(b) && edits ? `Drop ${b.name} in the rocket to archive it, or anywhere for fun.` : `Drop ${b.name} anywhere: the pond, the fire, the roof, another robot, space.`;
+          }
+        } else if (kind === "crate" && p?.ready[+id]) { PL.held = { kind: "crate", i: +id }; PL.dirty = true; hint = team()?.board ? "Drop it on the house: the board opens at it." : "No board is set, so a crate can't go to the house."; }
+        else if (kind === "tok" && p) { PL.held = { kind: "tok", id }; hint = !edits ? "Edits are off for this page: turn on Allow edits to use your pocket." : id === "stop" ? "Drop the bolt on a working robot to stop its turn." : "Drop the spark on a lead for a fresh start."; }
+        else if (kind === "sol" && PL.view === "system") { PL.held = { kind: "sol" }; byId("plSolG")?.setAttribute("display", "none"); hint = "Sol flies back when you let go. Just for fun."; }
+        if (PL.held) {
+          PL.press.mode = "obj"; PL.spin = [0, 0];
+          PL.held.tg = targetsFor(PL.held); PL.held.hot = null;
+          const g = document.createElementNS(NS, "g");
+          g.setAttribute("id", "plTg");
+          gFx.appendChild(g);
+          layout(); say(hint); wake();
+          return;
+        }
+        if (kind === "cloud") { PL.press.mode = "cloud"; PL.cloud.held = true; wake(); return; }
+        PL.press.mode = PL.view === "planet" && kind !== "tray" && kind !== "home" && kind !== "back" && Math.hypot(PL.press.x0 - CX, PL.press.y0 - CY) < R + 26 ? "roll" : "none";
+        if (PL.press.mode === "roll") wake();
+      }
+      function clearHeld() { PL.held = null; byId("plHeld")?.remove(); byId("plTg")?.remove(); PL.dirty = true; }
+      function drop(pr) {
+        const d = PL.held, hot = d.hot;
+        if (d.kind === "sol") { clearHeld(); solHome(pr.x, pr.y); return; }
+        if (hot) {
+          clearHeld();
+          if (d.kind === "crate") { const h = PL.sprites.house; if (h && h.vis) { const g = fxNode(`<g transform="scale(1.2)">${crate(KIND.build.c)}</g>`); tw(300, (k) => setT(g, d.o[0] + (h.sx - d.o[0]) * k, d.o[1] + (h.sy - 20 * h.ss - d.o[1]) * k), () => g.remove()); } crateHome(d.i); }
+          else if (d.kind === "bot") sendHome(d.b);
+          else { const b = PL.bots.get(hot.key.slice(4)); if (b) { if (d.id === "stop") { stopZap(b); actions.interrupt(b.a); } else { sparkle(b); actions.fresh(b.a); } } }
+          layout();
+          return;
+        }
+        if (d.kind === "bot") {
+          const b = d.b, x = pr.x, y = pr.y - 6, e = PL.sprites.rkt;
+          clearHeld();
+          if (e && e.vis && Math.hypot(x - e.sx, y - 16 - (e.sy - 24 * e.ss)) < 36) {
+            b.pos = RKTP.slice(); hold(b, "land", 420, () => settle(b)); layout();
+            const c = ctl(b).archive;
+            say(b.st === "out" ? `${b.name} works outside T3: Rhythm can't archive it from here.` : !edits ? "Edits are off for this page: turn on Allow edits to archive."
+              : c && !c.ok ? `${b.name} stays: ${sentence(c.reason || "it can't be archived now")}` : c && (c.ends || []).length ? `${b.name} holds work: archiving it ends that. Open its Controls to archive it.`
+                : `${b.name} stays out of the rocket for now. Nothing changed.`);
+            return;
+          }
+          dropBot(b, x, y, pr.fresh ? pr.vx : 0, pr.fresh ? pr.vy : 0); layout();
+          return;
+        }
+        const from = d.o, to = d.kind === "tok" ? TOKXY[d.id] : PL.sprites.pad ? [PL.sprites.pad.sx, PL.sprites.pad.sy - 12] : from, h = byId("plHeld");
+        byId("plTg")?.remove();
+        PL.returning = true;
+        let why = d.kind === "crate" ? "Back on the pad. Nothing changed." : "Back in your pocket. Nothing changed.";
+        if (d.kind === "tok" && edits) {
+          const b = [...PL.bots.values()].find((q) => !q.gone && q.on && q.planet === PL.cur && Math.hypot(d.o[0] - q.sx, d.o[1] - (q.sy - 16 * q.ss)) < 24);
+          if (b && d.id === "stop") why = b.st === "out" ? `${b.name} works outside T3: it can't be stopped from here.` : ctl(b).interrupt && !ctl(b).interrupt.ok && ctl(b).interrupt.reason
+            ? `${b.name}: ${sentence(ctl(b).interrupt.reason)}` : `${b.name} is not in a turn, so there is nothing to stop.`;
+          else if (b) why = b.lead || b.a.sun ? `${b.name}: ${sentence(ctl(b).fresh?.reason || "a fresh start can't be given now")}` : `A fresh start is for a lead. ${b.name} is not one.`;
+        }
+        tw(320, (k) => { const e = ease(k); if (h) h.setAttribute("transform", `translate(${f1(from[0] + (to[0] - from[0]) * e)},${f1(from[1] + (to[1] - from[1]) * e)})`); }, () => { PL.returning = false; clearHeld(); layout(); say(why); });
+      }
+      function stopZap(b) { if (b.on) fx(`<polyline points="${f1(b.sx + 20)},${f1(b.sy - 70)} ${f1(b.sx + 4)},${f1(b.sy - 50)} ${f1(b.sx + 12)},${f1(b.sy - 46)} ${f1(b.sx)},${f1(b.sy - 28)}" fill="none" stroke="#fff6b0" stroke-width="3" stroke-linejoin="round"/>`, null, null, 520); }
+      function sparkle(b) { if (b.on) fx(`<g transform="scale(1.1)">${SPARK}</g>`, b.sx, b.sy - 50 * b.ss, 900); }
+      // The pointer: a press on a thing picks it up once it moves; on the planet's ground it rolls the planet; a quick
+      // release flings it. Coordinates in the scene's own units.
+      const pt = (e) => {
+        const m = svgEl.getScreenCTM ? svgEl.getScreenCTM() : null;
+        if (m && m.a) return [(e.clientX - m.e) / m.a, (e.clientY - m.f) / m.d];
+        return [e.clientX || 0, e.clientY || 0];
+      };
+      stage.addEventListener("pointerdown", (e) => {
+        if (PL.returning || (PL.press && e.isPrimary === false)) return;
+        if (PL.held) { const d = PL.held; clearHeld(); if (d.kind === "bot") settle(d.b); }
+        const t = e.target?.closest ? e.target.closest("[data-k]") : null, p = pt(e);
+        PL.spin = [0, 0]; PL.cloud.held = false;
+        PL.press = { k: t ? t.getAttribute("data-k") : "", x0: p[0], y0: p[1], x: p[0], y: p[1], lt: e.timeStamp || 0, vx: 0, vy: 0, moved: false, mode: null };
+        if (PL.press.k.startsWith("bot:")) { const k = PL.press.k; PL.longId = after(650, () => { if (PL.press && !PL.press.moved && PL.press.k === k) { PL.press.long = true; const b = PL.bots.get(k.slice(4)); if (b && !b.gone) dance(b); } }); }
+        try { stage.setPointerCapture?.(e.pointerId); } catch { /* not every pointer can be captured */ }
+      });
+      stage.addEventListener("pointermove", (e) => {
+        const pr = PL.press;
+        if (!pr) return;
+        const p = pt(e), t = e.timeStamp || pr.lt + 16, dt = Math.max(1, t - pr.lt), dx = p[0] - pr.x, dy = p[1] - pr.y;
+        pr.vx = pr.vx * .5 + (dx / dt) * .5; pr.vy = pr.vy * .5 + (dy / dt) * .5; pr.lt = t; pr.x = p[0]; pr.y = p[1];
+        if (!pr.moved) { if (Math.hypot(p[0] - pr.x0, p[1] - pr.y0) < 7) return; pr.moved = true; startDrag(); }
+        if (pr.mode === "roll") { roll(dx, dy); layout(); }
+        else if (pr.mode === "obj") { objMove(p[0], p[1]); layout(); }
+        else if (pr.mode === "cloud") { PL.cloud.x = clamp(p[0], 34, W - 34); PL.cloud.y = clamp(p[1], 60, H - 110); layout(); }
+      });
+      stage.addEventListener("pointerup", (e) => {
+        const pr = PL.press;
+        if (!pr) return;
+        PL.press = null;
+        if (PL.longId) { cancel(PL.longId); PL.longId = 0; }
+        pr.fresh = (e.timeStamp || pr.lt) - pr.lt < 90;
+        if (pr.long) return;
+        if (!pr.moved) { tap(pr.k, pr); return; }
+        if (pr.mode === "roll") { if (pr.fresh && !still()) { PL.spin = [clamp(pr.vx, -2.2, 2.2), clamp(pr.vy, -2.2, 2.2)]; if (Math.hypot(PL.spin[0], PL.spin[1]) > 1) dizzy(); wake(); } }
+        else if (pr.mode === "obj") drop(pr);
+        else if (pr.mode === "cloud") { PL.cloud.held = false; if (Math.hypot(PL.cloud.x - CX, PL.cloud.y + 50 - CY) < R) { PL.cloud.rain = 2600; say("Rain. Only for show."); played("rain"); } wake(); }
+      });
+      stage.addEventListener("pointercancel", () => {
+        const pr = PL.press;
+        if (!pr) return;
+        PL.press = null; PL.cloud.held = false;
+        if (pr.mode === "obj" && PL.held) { const d = PL.held; clearHeld(); if (d.kind === "bot") settle(d.b); if (d.kind === "sol") solHome(); layout(); say("Put back. Nothing changed."); }
+      });
+      // On a phone a finger on the planet rolls it rather than scrolling the page; on the sky around it the page scrolls.
+      stage.addEventListener("touchstart", (e) => {
+        const t = e.target;
+        if (t?.closest && (t.closest("#plGlobe") || t.closest("#plFront") || t.closest("#plBack") || t.closest("#plOver") || t.closest("#plHud") || t.closest("#plSolG") || t.closest("#plBots"))) e.preventDefault();
+      }, { passive: false });
+      // From the keyboard: Enter or Space taps what has the focus; the arrows roll the planet.
+      stage.addEventListener("keydown", (e) => {
+        const t = e.target?.closest ? e.target.closest("[data-k]") : null;
+        if (!t) return;
+        const ar = { ArrowLeft: [-24, 0], ArrowRight: [24, 0], ArrowUp: [0, -24], ArrowDown: [0, 24] }[e.key];
+        if (ar && PL.view === "planet") { e.preventDefault(); roll(ar[0], ar[1]); layout(); return; }
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        tap(t.getAttribute("data-k"), null);
+      });
+
+      // ---- your system: every planet, and Sol on its station between them ----
+      // Where each planet floats: eight places round Sol's station for up to eight, a grid past that.
+      const SLOTS = [[108, 132], [286, 140], [74, 286], [316, 290], [124, 420], [272, 424], [196, 64], [196, 452]];
+      const FEW = [[[196, 170]], [[118, 160], [276, 232]]];
+      let STATION = [196, 268];
+      function sysPlaces(list) {
+        STATION = list.length <= 2 ? [196, 372] : [196, 268];
+        if (list.length <= 2) return list.map((p, i) => ({ p, x: FEW[list.length - 1][i][0], y: FEW[list.length - 1][i][1], r: list.length === 1 ? 58 : clamp(30 + 3 * live(p).length, 34, 50) }));
+        if (list.length <= SLOTS.length) return list.map((p, i) => ({ p, x: SLOTS[i][0], y: SLOTS[i][1], r: clamp(24 + 3 * live(p).length, 26, 44) }));
+        const cols = 3, rows = Math.ceil(list.length / cols), ch = (H - 120) / rows;
+        return list.map((p, i) => ({ p, x: 70 + (i % cols) * 125 + ((Math.floor(i / cols) % 2) * 20 - 10), y: 70 + Math.floor(i / cols) * ch + ch * .35, r: clamp(Math.min(30, ch * .28), 16, 30) }));
+      }
+      function miniPlanet(x, y, r, p) {
+        const bots = live(p), shown = bots.slice(0, 10);
+        let s = `<circle cx="${x}" cy="${y}" r="${f1(r + 12)}" fill="${p.hue[0]}" opacity=".09"/>`;
+        if (p.needs) s += `<circle cx="${x}" cy="${y}" r="${f1(r + 5)}" fill="none" stroke="#e0b56a" stroke-width="2.4" opacity=".9"/>`;
+        s += `<circle cx="${x}" cy="${y}" r="${r}" fill="url(#${ballId(p)})"/><circle cx="${x}" cy="${y}" r="${r}" fill="url(#plShade)"/>`;
+        // Its house on top when it has a lead, its robots as lights round the rim in their colours of state.
+        if (p.bots.some((b) => b.lead)) s += `<g transform="translate(${x},${f1(y - r * .55)}) scale(${f1(r / 60)})"><path d="M-14 0V-12H14V0Z" fill="#f1dfcd"/><path d="M-16 -12L0 -22L16 -12Z" fill="${p.hue[3]}"/><rect x="-4" y="-7" width="8" height="7" fill="#ffe9a8"/></g>`;
+        shown.forEach((b, i) => {
+          const a = Math.PI * (.15 + .7 * (shown.length > 1 ? i / (shown.length - 1) : .5)), c = kit.C[b.st === "out" ? "idle" : b.st === "stopped" || b.st === "free" ? "idle" : b.st] || kit.C.idle;
+          s += `<circle cx="${f1(x + Math.cos(a) * r * .72)}" cy="${f1(y + Math.sin(a) * r * .62 - r * .05)}" r="${b.lead ? 3.4 : 2.6}" fill="${c}" stroke="#04101c" stroke-width=".8"${b.st === "out" ? ' stroke-dasharray="1.5 1"' : ""}/>`;
+        });
+        if (p.needs) s += `<g transform="translate(${f1(x + r * .82)},${f1(y - r * 1.05)})"><path d="M0 0l4-12 4 12z" fill="#ffd166"/><circle cx="4" cy="-17" r="3.4" fill="#ffd166"/></g>`;
+        if (p.ready.length) s += `<g transform="translate(${f1(x - r * .9)},${f1(y - r * .9)}) scale(.7)">${crate(KIND.build.c)}</g>`;
+        return s;
+      }
+      // Sol's station: a ring with a deck and a lamp, where it rests between hand-offs.
+      const STATIONART = '<ellipse cx="0" cy="8" rx="30" ry="8" fill="none" stroke="#9ccfe0" stroke-width="2.2" opacity=".7"/><rect x="-16" y="2" width="32" height="7" rx="3" fill="#3f5462"/><path d="M-16 2H16" stroke="#9fb4ba" stroke-width="1"/><path d="M20 2V-14" stroke="#9fb4ba" stroke-width="1.2"/><circle cx="20" cy="-15" r="2.4" fill="#ffe3a3"/><path d="M-24 8a24 6 0 0 0 48 0" fill="none" stroke="#e0b56a" stroke-width="1.4" opacity=".6"/>';
+      function renderSys() {
+        const m = PL.model;
+        let s = '<rect data-k="sky" x="0" y="0" width="390" height="500" fill="transparent"/>';
+        if (!m) { PL.sysHtml = s; gSys.innerHTML = s; return; }
+        const places = sysPlaces(m.list);
+        PL.sysAt = new Map(places.map((q) => [q.p.key, q]));
+        if (!places.length) s += `<text x="${W / 2}" y="210" class="pl-sb" style="font-size:12.5px">${m.teamOk ? "No project has agents now." : esc(feeds.team?.reason || "Waiting for data…")}</text>`;
+        for (const q of places) {
+          const { p, x, y, r } = q;
+          s += `<g data-k="planet:${esc(p.key)}" tabindex="0" role="button" aria-label="${esc(p.name)}: ${esc(countsOf(p))}${p.needs ? ", needs you" : ""}"><circle class="pl-hit" cx="${x}" cy="${y}" r="${f1(r * 1.5)}" fill="transparent"/>${miniPlanet(x, y, r, p)}`
+            + `<text x="${x}" y="${f1(y + r + 16)}" class="pl-nm" style="font-size:12px">${p.kind === "personal" ? "🔒 " : ""}${esc(short(p.name, 22))}</text><text x="${x}" y="${f1(y + r + 29)}" class="pl-sb${p.needs ? " pl-ask" : ""}">${esc(short(countsOf(p), 34))}</text></g>`;
+        }
+        const st = m.sunState;
+        s += `<g transform="translate(${STATION[0]},${STATION[1]})" aria-hidden="true">${STATIONART}</g>`;
+        s += `<g id="plSolG" data-k="sol" tabindex="0" role="button" aria-label="Sol, the orchestrator, ${esc(sunWords(m.sun))}" transform="translate(${STATION[0]},${STATION[1] + 2})"><circle class="pl-hit" cx="0" cy="-24" r="26" fill="transparent"/><g id="plSolIn">${kit.sol({ state: st || "idle", k: .44 })}</g>${PL.sel === "sol" ? RING(0, -24, 27) : ""}</g>`;
+        s += `<text x="${STATION[0]}" y="${STATION[1] + 30}" class="pl-sb">Sol · ${esc(sunWords(m.sun))}</text>`;
+        if (s !== PL.sysHtml) { PL.sysHtml = s; gSys.innerHTML = s; }
+      }
+      // Sol, let go of over your system, flies back to its station (waving at the planet it was dropped on).
+      function solHome(x, y) {
+        const g = fxNode(kit.sol({ state: PL.model?.sunState || "idle", k: .44 }));
+        const x0 = x ?? STATION[0], y0 = y ?? STATION[1], over = x != null && [...(PL.sysAt || new Map()).values()].find((q) => Math.hypot(q.x - x, q.y - y) < q.r + 10);
+        say(over ? `Sol waves at ${over.p.name} and flies back to its station. Nothing changed.` : "Sol flies back to its station. Nothing changed."); played("sol");
+        tw(700, (k) => { const e = ease(k); setT(g, x0 + (STATION[0] - x0) * e, y0 + (STATION[1] + 2 - y0) * e - 30 * Math.sin(Math.PI * e)); }, () => { g.remove(); byId("plSolG")?.removeAttribute("display"); });
+      }
+      // A real hand-off: Sol flies from its station to the planet it hands work to, and back; on that planet it lands on the
+      // pad for a moment.
+      function solFlight(key) {
+        if (still() || !PL.on || PL.off) return;
+        played("handoff:" + key);
+        if (PL.view === "system") {
+          const q = PL.sysAt?.get(key);
+          if (!q) return;
+          byId("plSolG")?.setAttribute("display", "none");
+          const g = fxNode(kit.sol({ state: PL.model?.sunState || "run", k: .44 }));
+          tw(900, (k) => { const e = ease(k); setT(g, STATION[0] + (q.x - STATION[0]) * e, STATION[1] + (q.y - q.r - 6 - STATION[1]) * e - 40 * Math.sin(Math.PI * e)); }, () => {
+            after(500, () => tw(900, (k) => { const e = ease(k); setT(g, q.x + (STATION[0] - q.x) * e, q.y - q.r - 6 + (STATION[1] + 2 - q.y + q.r + 6) * e - 30 * Math.sin(Math.PI * e)); }, () => { g.remove(); byId("plSolG")?.removeAttribute("display"); }));
+          });
+        } else if (key === PL.cur) {
+          const g = fxNode(JET.replace("-14", "-12") + kit.sol({ state: PL.model?.sunState || "run", k: .44 }));
+          PL.sol = { g };
+          const to = () => { const c = scr(PADP); return [c[0] + 18, c[1] - 30]; };
+          tw(1000, (k) => { const e = ease(k), c = to(); setT(g, W + 30 + (c[0] - W - 30) * e, -20 + (c[1] + 20) * e); }, () => {
+            after(900, () => tw(900, (k) => { const e = ease(k), c = to(); setT(g, c[0] + (W + 30 - c[0]) * e, c[1] + (-30 - c[1]) * e); }, () => { g.remove(); PL.sol = null; }));
+          });
+        }
+      }
+
+      // ---- going between your system and a planet ----
+      function flyTo(key, quiet) {
+        const p = PL.model?.byKey.get(key);
+        if (!p) return;
+        PL.view = "planet"; PL.cur = key; PL.sel = null; PL.M = [1, 0, 0, 0, 1, 0, 0, 0, 1]; PL.spin = [0, 0]; PL.items = []; PL.flowers = [];
+        for (const k of Object.keys(PL.sprites)) { PL.sprites[k].el.remove(); delete PL.sprites[k]; }
+        PL.spr = [];
+        for (const uid of Object.keys(PL.botEls)) { PL.botEls[uid].el.remove(); delete PL.botEls[uid]; }
+        measure();
+        // The robots wait for the flight; the first draw shows the planet with no flight.
+        if (!still() && !svgEl.classList.contains("pl-fast")) { botsEl.classList.add("pl-hide"); after(620, () => botsEl.classList.remove("pl-hide")); }
+        gFx.replaceChildren(); PL.bubs = [];
+        const q = PL.sysAt?.get(key);
+        if (q) { gSys.style.transformOrigin = gWorld.style.transformOrigin = `${q.x}px ${q.y}px`; }
+        placeAll(p, true);
+        showView();
+        drawHud(); drawCard(); PL.dirty = true; PL.moved = true; layout();
+        // The list under the picture: this planet's level, naming every robot on it.
+        if (!quiet && projects(agents()).some((x) => x.key === key)) actions.show(1, key);
+        const l = p.bots.find((b) => b.lead && b.act === "home");
+        say(l ? `You landed at ${l.name}'s home. Roll the planet, or pick someone up.` : `You landed on ${p.name}. Roll the planet, or pick someone up.`);
+        wake();
+      }
+      function toSystem(quiet) {
+        PL.sysHtml = null;
+        for (const uid of Object.keys(PL.botEls)) { PL.botEls[uid].el.remove(); delete PL.botEls[uid]; }
+        botsEl.classList.remove("pl-hide");
+        PL.view = "system"; PL.sel = null; PL.held = null; PL.press = null;
+        gFx.replaceChildren(); PL.bubs = []; PL.timers = []; PL.tweens = [];
+        stopLoop();
+        renderSys(); showView(); drawHud(); drawCard();
+        if (!quiet && S.view.level !== 0) actions.show(0);
+        say("Tap a planet to fly there.");
+      }
+      function showView() {
+        const sys = PL.view === "system";
+        gSys.classList.toggle("pl-out", !sys); gWorld.classList.toggle("pl-out", sys);
+      }
+      // The top of the scene: your system's caption, or the way back and the planet's name and counts; on a planet, your
+      // pocket of real actions along the bottom.
+      function drawHud() {
+        const p = curPlanet();
+        const put = (h) => { if (h !== PL.hudHtml) { PL.hudHtml = h; gHud.innerHTML = h; } };
+        if (!p) { put(`<text x="16" y="30" class="pl-cap">YOUR PLANETS · TAP ONE TO FLY THERE</text>`); return; }
+        const tok = (k, x, w, icon, label) => `<g data-k="tok:${k}" tabindex="0" role="button" aria-label="${label}: drag it onto a robot${edits ? "" : " (edits are off)"}" opacity="${edits ? 1 : .45}"><rect class="pl-hit" x="${x}" y="456" width="${w}" height="36" rx="12" fill="#18223f" stroke="#33426e"/><g transform="translate(${x + 22},474)"><g id="plTk-${k}">${icon}</g></g><text x="${x + 42}" y="478.5" style="font-size:12.5px;font-weight:600;fill:#e8ecff">${label}</text></g>`;
+        put(`<g data-k="back" tabindex="0" role="button" aria-label="Back to all your planets"><rect class="pl-hit" x="10" y="10" width="104" height="32" rx="16" fill="#18223f" stroke="#33426e"/><text x="62" y="31" class="pl-nm" style="stroke:none;font-size:12.5px">‹ All planets</text></g>`
+          + `<g data-k="home" tabindex="0" role="button" aria-label="Roll back to the side it shows first"><rect class="pl-hit" x="${W - 98}" y="10" width="44" height="32" rx="16" fill="#18223f" stroke="#33426e"/><text x="${W - 76}" y="31" class="pl-nm" style="stroke:none;font-size:13px">⌂</text></g>`
+          + `<text x="${CX}" y="66" class="pl-pn">${p.kind === "personal" ? "🔒 " : ""}${esc(short(p.name, 30))}</text><text x="${CX}" y="83" class="pl-pc">${esc(short(countsOf(p), 52))}</text>`
+          + `<rect data-k="tray" x="6" y="432" width="378" height="64" rx="16" fill="#0b1022" opacity=".84"/><text x="16" y="448" class="pl-cap">YOUR POCKET · REAL ACTIONS · DRAG ONE ONTO A ROBOT</text>`
+          + tok("stop", 14, 110, BOLT, "Stop") + tok("fresh", 132, 142, SPARK, "Fresh start"));
+      }
+      // Every robot of a planet at its place at once (a planet flown to, a page shown again, less motion), the free ones
+      // wandering off from there.
+      function placeAll(p, instant) {
+        PL.lay = place(p);
+        for (const b of p.bots) {
+          const o = PL.bots.get(b.id);
+          o.spot = PL.lay.spots.get(b.id) || { at: "free", i: 0 };
+          if (instant || !o.pos) {
+            const to = home(o);
+            o.pos = to ? to.slice() : o.spot.at === "free" ? (o.spot.i % 2 ? bank() : near(FIREP, .13)) : HOUSEP.slice();
+            o.act = o.spot.at === "free" ? (o.spot.i % 2 ? "fish" : "stand") : o.spot.at === "hidden" ? "hidden" : o.spot.at;
+            o.dest = null; o.tm = null; o.cb = null; o.face = 1; o.umb = false;
+            if (o.spot.at === "free" && !still()) hold(o, o.act, 2000 + rnd() * 6000, () => roam(o));
+            if (o.spot.at === "shop" && o.st === "run" && !still()) hold(o, "shop", 8000 + rnd() * 16000, () => stroll(o));
+          }
+        }
+        PL.dirty = true; PL.gdirty = true;
+      }
+
+      // ---- the card under the scene: what was tapped, with the real controls ----
+      function drawCard() {
+        const p = curPlanet(), m = PL.model, sel = PL.sel || "";
+        const b = sel.startsWith("bot:") ? PL.bots.get(sel.slice(4)) : null, t = team();
+        const q = b && b.st === "wait" ? (t?.questions || []).find((x) => x.thread === b.id) : null;
+        // A key card the robot waits on (no question): filled in T3 only.
+        const kc = b && b.st === "wait" && !q ? (t?.cards || []).find((x) => x.thread === b.id) : null;
+        const sig = JSON.stringify([PL.view, PL.cur, sel, edits, b && [b.st, b.name, b.ticket, b.wake, JSON.stringify(ctl(b)), b.gone], q && [q.request, actions.waiting(actions.question(q))],
+          kc && [kc.card, kc.label, kc.link],
+          b && actions.waiting(`interrupt:${b.id}`), b && actions.waiting(`fresh:${b.id}`), p && countsOf(p), p && p.ready.map((r) => r.work).join(","), m?.sunState, !!t?.board,
+          sel.startsWith("badge:") && p && PL.lay?.badges.find((g) => "badge:" + g.group === sel)?.bots.map((x) => x.id).join(",")]);
+        if (sig === PL.cardSig) return;
+        PL.cardSig = sig;
+        // What is open is where the person is (a draw of the whole page says it once it is done).
+        if (!PL.drawing) placed();
+        const box = cardEl;
+        box.replaceChildren();
+        const h3 = (title, pill, tone) => { const h = add(box, "h3", title); if (pill) add(h, "span", pill, `pl-pill${tone ? " pl-" + tone : ""}`); return h; };
+        const para = (words) => add(box, "p", words);
+        const acts = () => add(box, "div", undefined, "pl-acts");
+        if (b && !b.gone) {
+          const a = b.a, x = a.s || {}, c = ctl(b);
+          const tone = b.st === "stopped" ? "stuck" : b.st === "out" ? "" : b.st === "free" ? "" : b.st === "worker" ? "run" : b.st;
+          h3(b.name, wordOf(b), tone);
+          para([b.lead ? (a.projectLead ? "Project lead" : "Lead") : a.role === "Worker" ? "Worker" : a.outside ? "Outside T3" : a.personal ? "Personal session" : a.manual ? "Started by you" : "Session",
+            b.ticket, b.st === "run" && !b.lead ? `in ${KIND[b.k].pl}` : null].filter(Boolean).join(" · "));
+          if (b.st === "limit") para(b.wake ? `At its usage limit: it sleeps in the bunkhouse and wakes at ${clock(b.wake)}. Nothing is wrong.` : "At its usage limit: it sleeps in the bunkhouse until its limit resets. Nothing is wrong.");
+          if (b.st === "stopped") para("Its turn stopped. It keeps its ticket and waits for its next turn.");
+          if (b.st === "stuck") para("Its last run failed: open Controls to steer it or switch its model.");
+          if (b.st === "out") para("Rhythm sees it through the claims it holds and the receipts it leaves, and can't message or stop it.");
+          const row1 = acts();
+          // A question of one part with options is answered here, after five seconds with Undo; any other in Needs you.
+          if (q) {
+            const item = q.items?.length === 1 ? q.items[0] : null, waiting = actions.waiting(actions.question(q));
+            add(box, "p", item ? item.question : `${q.items?.length || 0} questions`, "");
+            if (item && !item.multiSelect && item.options.length && q.answerable && !waiting) {
+              const opts = add(box, "div", undefined, "pl-acts");
+              item.options.forEach((o, i) => button(opts, o.label, () => { actions.pick(q, i); drawCard(); }, i ? "" : "primary", !edits));
+            } else if (waiting) add(box, "p", "Answering · Undo in the toast");
+            button(row1, "Answer it", () => actions.needs(a.p === HANDOFFS ? HANDOFFS : PL.cur), item && !item.multiSelect && item.options.length ? "" : "primary");
+          }
+          if (kc) {
+            add(box, "p", `A key card waits in T3${kc.label ? `: ${kc.label}` : ""}. Fill it in T3: a key goes nowhere else.`, "");
+            if (kc.link) button(row1, "Open in T3 ↗", () => window.rhythm.openLink(kc.link), "primary");
+          }
+          if (["run", "worker", "wait"].includes(b.st) && c.interrupt) {
+            if (c.interrupt.ok) button(row1, actions.waiting(`interrupt:${b.id}`) ? "Stopping…" : "Stop", () => { stopZap(b); actions.interrupt(a); }, "", !edits || actions.waiting(`interrupt:${b.id}`));
+            else if (c.interrupt.reason) para(`Stop: ${c.interrupt.reason}`);
+          }
+          if ((b.lead || a.sun) && c.fresh) {
+            if (c.fresh.ok) button(row1, actions.waiting(`fresh:${b.id}`) ? "Starting fresh…" : "Fresh start", () => { sparkle(b); actions.fresh(a); }, "", !edits || actions.waiting(`fresh:${b.id}`));
+            else if (c.fresh.reason) para(`Fresh start: ${c.fresh.reason}`);
+          }
+          if (c.archive && b.st !== "out") {
+            if (canHome(b)) button(row1, "Archive", () => sendHome(b), "", !edits).title = "Into the rocket: archives it in T3; Undo brings it back";
+            else if (c.archive.ok) para("Archiving it ends its work: Controls asks first.");
+            else if (c.archive.reason && ["free", "stopped", "stuck", "limit"].includes(b.st)) para(`Archive: ${c.archive.reason}`);
+          }
+          const row2 = acts();
+          link(row2, "Controls", () => { actions.show(2, a.p, a.id); $("#detail")?.scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" }); });
+          if (typeof x.link === "string") link(row2, "Open in T3 ↗", () => window.rhythm.openLink(x.link));
+          if (b.graphId) link(row2, "Open the ticket", () => actions.ticket(b.graphId));
+          return;
+        }
+        if (sel === "sol" && m) {
+          const sun = m.sun;
+          h3("Sol", sun ? word[sun.state] : sunWords(null), sun?.state === "wait" ? "wait" : sun?.state === "run" ? "run" : "");
+          const k = t?.dispatch;
+          para(`The orchestrator: it hands your approved tickets to the leads and flies to the planet it hands work to.${k ? ` Dispatch ${k.mode} · ${plural(k.leads, "lead")} open.` : ""}`);
+          if (sun) {
+            const row = acts(), c = sun.s.controls || {};
+            if (c.fresh?.ok) button(row, actions.waiting(`fresh:${sun.id}`) ? "Starting fresh…" : "Fresh start", () => actions.fresh(sun), "", !edits || actions.waiting(`fresh:${sun.id}`));
+            link(row, "Controls", () => { actions.show(2, SUN, sun.id); $("#detail")?.scrollIntoView({ block: "start", behavior: still() ? "auto" : "smooth" }); });
+            if (typeof sun.s.link === "string") link(row, "Open in T3 ↗", () => window.rhythm.openLink(sun.s.link));
+          }
+          return;
+        }
+        if (!p) {
+          h3("Your planets");
+          para(m && m.list.length ? "Each project with agents is a little ball planet: its lead's house, its workshops and its robots. Amber where something there needs you. Tap one to fly there; Sol, the orchestrator, rests on its station between them."
+            : "When a project has agents, it floats here as a little ball planet.");
+          return;
+        }
+        if (sel.startsWith("crate:") && p.ready[+sel.slice(6)]) {
+          const r = p.ready[+sel.slice(6)];
+          h3(r.title, "Ready");
+          if (t?.board) {
+            para("It waits for your Good to go, which is given on the Projects board. Drag the crate onto the house, or:");
+            const row = acts();
+            button(row, "Open it on the board", () => crateHome(+sel.slice(6)), "primary");
+            link(row, "Open the ticket", () => actions.ticket(r.graphId));
+          } else para("Good to go is given on the Projects board, and no board is set: rhythm dispatch configure --board <id> on the engine's host.");
+          return;
+        }
+        if (sel.startsWith("badge:")) {
+          const g = PL.lay?.badges.find((x) => "badge:" + x.group === sel);
+          if (g) {
+            h3(`${g.bots.length} more here`);
+            para("They wait here, out of sight, so every robot stays big enough to read. Each one:");
+            const row = acts();
+            for (const x of g.bots) link(row, `${x.name} · ${wordOf(x)}`, () => { PL.sel = "bot:" + x.id; drawCard(); });
+            return;
+          }
+        }
+        const lead = p.bots.find((x) => x.lead);
+        if (sel === "base") { h3(lead ? `${lead.name}'s home` : "The house", lead ? "lead" : "no lead"); para(`The dotted paths run from here to each workshop. ${p.ready.length ? `${plural(p.ready.length, "crate")} on the pad wait for your Good to go: drop one on the house.` : "No crate waits on the pad."}`); return; }
+        if (sel === "hut") { const z = p.bots.filter((x) => x.st === "limit"); h3("The bunkhouse"); para(z.length ? `On the night side. Asleep at a usage limit: ${z.map((x) => `${x.name}${x.wake ? ` until ${clock(x.wake)}` : ""}`).join(", ")}.` : "On the night side: a robot at a usage limit sleeps here until it wakes. Nobody sleeps now."); return; }
+        if (sel === "rocket") { h3("The rocket"); para("Archive lives here: drop a free robot in to archive it (Undo brings it back). One that holds work is archived from its Controls, which asks first."); return; }
+        if (sel === "pond") { h3("The pond"); para("Free robots fish here. Drop one in and it climbs back out. Only for show."); return; }
+        if (sel === "visit") { const v = p.bots.filter((x) => x.st === "out"); h3("The visitors' pad", "outside T3"); para(`Sessions started outside T3 land here, read-only: ${v.map((x) => x.name).join(", ") || "none now"}.`); return; }
+        h3(p.kind === "personal" ? "Personal" : p.name, p.needs ? "needs you" : "", p.needs ? "wait" : "");
+        para(countsOf(p));
+        add(box, "p", "Roll it, fling it, pick a robot up and drop it in the pond, ring the bell. Play never sends anything; your pocket, a crate on the house and the rocket are real, each with Undo.", "team-note");
+      }
+
+      // ---- one draw: on every draw of the page; moves only for a delivery that differs from the one before ----
+      function drawPlanets(as, ps, fresh) {
+        if (fresh) PL.ver++;
+        const on = pictureShown();
+        if (!on) { rest(); return; }
+        const first = !PL.on;
+        PL.on = true;
+        root.classList.toggle("pl-off", PL.off);
+        if (first) { svgEl.classList.add("pl-fast"); stars(); measure(); }
+        if (!PL.model || PL.base !== PL.ver) {
+          const next = build(as, ps), was = PL.model;
+          S.planets.built++;
+          const sig = delivered.sig ?? wordsOf(feeds);
+          const differs = !!(fresh && !first && was && PL.base === PL.ver - 1 && sig !== PL.sig && next.seen && next.teamOk && was.seen && was.teamOk) && !still();
+          PL.sig = sig; PL.base = PL.ver; PL.model = next;
+          sync(was, next, differs);
+        } else {
+          // No delivery since it was drawn (a level chosen, a tab pressed, a write's answer): the card, and the level's planet.
+          follow();
+        }
+        if (PL.back) { PL.sel = opened(PL.back); PL.back = null; }
+        drawHud(); drawCard();
+        if (PL.view === "system") renderSys();
+        layout();
+        if (first) raf(() => svgEl.classList.remove("pl-fast"));
+        wake();
+      }
+      // @source What is open in the card, for a return (the core's putBack): a crate by its ticket, as its number changes with the
+      // pad; and what is still there of one that was open, else nothing.
+      const openNow = () => { const i = PL.sel?.startsWith("crate:") ? +PL.sel.slice(6) : -1, r = i < 0 ? null : curPlanet()?.ready[i]; return i < 0 ? PL.sel : r ? "crate:" + r.work : null; };
+      function opened(was) {
+        const p = curPlanet(), [kind, id] = [was.split(":")[0], was.slice(was.indexOf(":") + 1)];
+        if (was === "sol") return was;
+        if (!p) return null;
+        if (kind === "bot") return p.bots.some((b) => b.id === id) ? was : null;
+        if (kind === "crate") { const i = p.ready.findIndex((r) => r.work === id); return i < 0 ? null : "crate:" + i; }
+        if (kind === "badge") return PL.lay?.badges.some((g) => g.group === id) ? was : null;
+        return ["base", "hut", "rocket", "pond", "visit"].includes(was) ? was : null;
+      }
+      // The level chosen under the picture leads the view: a project's level is its planet, Everything is your system.
+      function follow() {
+        const v = S.view, m = PL.model;
+        if (!m) return;
+        if (v.level >= 1 && m.byKey.has(v.p) && (PL.view !== "planet" || PL.cur !== v.p)) flyTo(v.p, true);
+        else if (v.level === 0 && PL.view === "planet") toSystem(true);
+        else if (PL.view === "planet" && !m.byKey.has(PL.cur)) toSystem(true);
+      }
+      // The new delivery's robots: each robot kept (where it stands, what it does) and given its new place; with a change,
+      // a new robot flies in, one that left boards the rocket, one whose place moved walks there, a finished ticket flies
+      // up as a star, a new crate floats down, and Sol flies to the planet it handed work to.
+      function sync(was, next, differs) {
+        const seen = new Set();
+        for (const p of next.list) for (const nb of p.bots) {
+          seen.add(nb.id);
+          const o = PL.bots.get(nb.id);
+          if (o) { const prev = o.planet; Object.assign(o, nb, { planet: p.key, gone: false, wasPlanet: prev }); }
+          else PL.bots.set(nb.id, { ...nb, uid: "u" + (++PL.uids), planet: p.key, pos: null, act: null, face: 1, fresh: true });
+        }
+        // Each planet holds the robots kept from one delivery to the next.
+        for (const p of next.list) p.bots = p.bots.map((nb) => PL.bots.get(nb.id));
+        const p = PL.view === "planet" ? next.byKey.get(PL.cur) : null;
+        const leaving = [];
+        for (const [id, o] of PL.bots) if (!seen.has(id)) { if (differs && p && o.planet === PL.cur && o.on) leaving.push(o); else PL.bots.delete(id); }
+        follow();
+        const cur = curPlanet();
+        if (cur) {
+          if (!differs) placeAll(cur, true);
+          else {
+            const before = PL.lay ? new Map(PL.lay.spots) : new Map();
+            PL.lay = place(cur);
+            for (const nb of cur.bots) {
+              const o = PL.bots.get(nb.id), spot = PL.lay.spots.get(nb.id), old = before.get(nb.id);
+              o.spot = spot;
+              if (o.fresh || !o.pos) { o.fresh = false; arrive(o); continue; }
+              if (o.wasPlanet && o.wasPlanet !== PL.cur) { arrive(o); continue; }
+              if (!old || old.at !== spot.at || old.i !== spot.i || !ATT[o.act] || o.act === "hidden") { if (!OFF[o.act]) settle(o); }
+              else PL.dirty = true;
+            }
+            for (const o of leaving) leave(o);
+            const crates = new Set((was?.byKey.get(PL.cur)?.ready || []).map((r) => r.work));
+            cur.ready.forEach((r, i) => { if (i < 4 && !crates.has(r.work)) chute(i); });
+          }
+          for (const nb of cur.bots) PL.bots.get(nb.id).fresh = false;
+          drawHud();
+        } else for (const o of PL.bots.values()) o.fresh = false;
+        if (differs && next.done != null && was?.done != null && next.done > was.done) starUp();
+        // Sol's hand-offs: dispatch's entries since the last delivery that hand work to a project's lead.
+        const newest = (next.t?.timeline || []).filter((e) => e.kind === "dispatch" && e.project && /^(Handed to|Appointed project lead|Assigned lead|Split project lead scope)/.test(e.text));
+        if (differs && PL.seenAt) {
+          const fresh2 = newest.filter((e) => e.at > PL.seenAt);
+          const keys = [...new Set(fresh2.map((e) => e.project))].filter((k) => next.byKey.has(k));
+          if (keys.length) solFlight(keys[0]);
+        }
+        PL.seenAt = newest.reduce((m, e) => (e.at > m ? e.at : m), PL.seenAt || "");
+        PL.dirty = true; PL.gdirty = true;
+      }
+      // A robot new on this planet flies in on its jetpack to its place.
+      function arrive(o) {
+        const to = home(o);
+        if (!to || still() || scr(to)[2] < .1) { placeOne(o); return; }
+        o.act = "space"; o.pos = to.slice(); PL.dirty = true; played("arrive:" + o.id);
+        const g = fxNode(JET + botArt(o, true)), c0 = scr(to), x0 = clamp(c0[0] + 70, 20, W - 20);
+        tw(1100, (k) => { const e = ease(k), c = scr(to); setT(g, x0 + (c[0] - x0) * e, -30 + (c[1] + 30) * e, 0, .9); }, () => {
+          g.remove();
+          if (o.gone || o.act !== "space") return;
+          const c = scr(to); dust(c[0], c[1]); placeOne(o); layout();
+        });
+      }
+      function placeOne(o) {
+        const to = home(o);
+        o.pos = to ? to.slice() : near(FIREP, .13);
+        o.act = o.spot.at === "free" ? "stand" : o.spot.at === "hidden" ? "hidden" : o.spot.at;
+        if (o.spot.at === "free" && !still()) hold(o, "stand", 1500 + rnd() * 4000, () => roam(o));
+        PL.dirty = true;
+      }
+      // A robot that left (archived, or gone from T3) walks to the rocket and boards it.
+      function leave(o) {
+        o.gone = true; played("leave:" + o.id);
+        const g = fxNode(botArt(o, true)), from = [o.sx, o.sy], to = () => { const e = PL.sprites.rkt; return e && e.vis ? [e.sx, e.sy - 20 * e.ss] : [from[0], -40]; };
+        PL.dirty = true;
+        tw(1100, (k) => { const e = ease(k), c = to(); setT(g, from[0] + (c[0] - from[0]) * e, from[1] + (c[1] - from[1]) * e, 0, .9 - .5 * k); }, () => { g.remove(); pulse(byId("plRk"), "pl-hop", 460); PL.bots.delete(o.id); });
+      }
+      function chute(i) {
+        const c = scr(PADP);
+        if (c[2] < .1 || still()) return;
+        played("crate:" + i);
+        const g = fxNode(`<g transform="scale(${BS})">${crate(KIND.build.c)}${CHUTE}</g>`);
+        tw(1300, (k) => { const e = ease(k), c1 = scr(PADP); setT(g, c1[0] - 28 + 28 * e, -24 + (c1[1] - 12 + 24) * e); }, () => g.remove());
+      }
+      // A finished ticket flies up from the planet (or from Sol's station) as a star.
+      function starUp() {
+        if (still()) return;
+        played("star");
+        const h = PL.view === "planet" ? PL.sprites.house : null, x = h ? h.sx : STATION[0], y = h ? h.sy - 30 : STATION[1];
+        const g = fxNode(`<g transform="scale(1.2)">${STAR}</g>`);
+        tw(1300, (k) => { const e = ease(k); setT(g, x + (W - 60 - x) * e, y + (30 - y) * e - 40 * Math.sin(Math.PI * e), 360 * e, 1.2 - .4 * e); }, () => g.remove());
+      }
+      // Far stars, drawn once, a few of them twinkling.
+      function stars() {
+        let s = "";
+        let sd = 7;
+        const r2 = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+        for (let i = 0; i < 60; i++) s += `<circle cx="${(6 + r2() * (W - 12)).toFixed(0)}" cy="${(6 + r2() * (H - 12)).toFixed(0)}" r="${[.6, .8, 1.1][i % 3]}" fill="#dfe6ff" opacity="${(.25 + r2() * .5).toFixed(2)}"/>`;
+        byId("plBg").innerHTML = s;
+      }
+      // The robots' layer's scale: CSS pixels to a unit of the scene, read when the scene is first shown and in the frame
+      // after it resizes, one at a time (never in the loop's frames, which would make the browser lay the page out again;
+      // and never inside the observer, whose layout() would change what it watches and raise the browser's ResizeObserver
+      // loop notice).
+      function measure() { const w = svgEl.clientWidth; if (w) PL.k = w / W; PL.dirty = true; }
+      let measuring = 0;
+      if (window.ResizeObserver) new ResizeObserver(() => {
+        if (!measuring) measuring = raf(() => { measuring = 0; const k0 = PL.k; measure(); if (PL.k !== k0 && PL.on) layout(); });
+      }).observe(svgEl);
+      // At rest: no frame, timer or tween, nothing animating; a move cut short is placed where it was going when shown again.
+      function rest() {
+        if (!PL.on) return;
+        PL.on = false;
+        stopLoop();
+        PL.timers = []; PL.tweens = []; PL.press = null; PL.bubs = [];
+        if (PL.held) { const d = PL.held; clearHeld(); if (d.kind === "bot") d.b.act = "stand"; }
+        gFx.replaceChildren();
+        PL.sol = null;
+        for (const o of [...PL.bots.values()]) if (o.gone) PL.bots.delete(o.id);
+        const p = curPlanet();
+        if (p) placeAll(p, true);
+        root.classList.add("pl-off");
+      }
+
+      // The gradients each ball and the scene use, written once.
+      byId("plDefs").innerHTML = '<radialGradient id="plSky" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#1b2a4a"/><stop offset="1" stop-color="#0b1022"/></radialGradient>'
+        + '<radialGradient id="plWarm"><stop offset="0" stop-color="#ffd98a" stop-opacity=".4"/><stop offset="1" stop-color="#ffd98a" stop-opacity="0"/></radialGradient>'
+        + '<radialGradient id="plShade" cx="38%" cy="32%" r="74%"><stop offset=".55" stop-color="#050816" stop-opacity="0"/><stop offset="1" stop-color="#050816" stop-opacity=".5"/></radialGradient>'
+        + [...HUES.map((h, i) => [h, String(i)]), [PERSONAL, "p"]].map(([h, id]) => `<radialGradient id="plBall-${id}" cx="36%" cy="30%" r="82%"><stop offset="0" stop-color="${h[2]}"/><stop offset=".5" stop-color="${h[0]}"/><stop offset="1" stop-color="${h[1]}"/></radialGradient>`).join("")
+        + `<clipPath id="plDisc"><circle cx="${CX}" cy="${CY}" r="${R}"/></clipPath>`;
+      gGlobe.innerHTML = `<circle data-k="planet" tabindex="0" role="button" aria-label="The planet: roll it with a finger, or with the arrow keys" cx="${CX}" cy="${CY}" r="${R}" fill="url(#plBallCur)"/><g id="plGround" clip-path="url(#plDisc)" pointer-events="none"></g><circle cx="${CX}" cy="${CY}" r="${R}" fill="url(#plShade)" pointer-events="none"/><circle cx="${CX}" cy="${CY}" r="${R - 1}" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="1.6" stroke-dasharray="170 2000" stroke-linecap="round" transform="rotate(195 ${CX} ${CY})" pointer-events="none"/>`;
+      gOver.innerHTML = `<g id="plFlares"></g><g id="plCloud" data-k="cloud" transform="translate(46,120)"><g id="plRain" display="none">${[-16, -8, 0, 8, 16].map((dx, i) => `<line class="pl-drop" style="animation-delay:${(i * .11).toFixed(2)}s" x1="${dx}" y1="12" x2="${dx - 4}" y2="26" stroke="#8fc7ff" stroke-width="2" stroke-linecap="round"/>`).join("")}</g><ellipse class="pl-hit" cx="3" cy="-1" rx="30" ry="18" fill="transparent"/><ellipse cx="-10" cy="0" rx="14" ry="9" fill="#c9d3ee"/><ellipse cx="6" cy="-5" rx="15" ry="11" fill="#dfe6fa"/><ellipse cx="16" cy="2" rx="11" ry="8" fill="#c9d3ee"/></g>`;
+      // The key the "?" opens: what each place on a planet means.
+      byId("plKey").innerHTML = ["<span><b>House</b>: the lead's home, with its flag and bell. Ready tickets wait as crates on its pad.</span>",
+        "<span><b>Workshop</b> a feature or improvement · <b>repair bay</b> a bug · <b>greenhouse</b> a task · <b>lookout</b> research, or no ticket.</span>",
+        "<span><b>Bunkhouse</b>: asleep at a usage limit, named with the time it wakes. <b>Rocket</b>: archive. <b>Pond and fire</b>: free robots.</span>",
+        "<span><b>Visitors' pad</b>: sessions outside T3, as outlines. A robot on its back is stuck; a pause plaque, stopped. <b>+N</b>: more wait there, each named below.</span>",
+        "<span>Amber means something there needs you. Play never sends anything; only your pocket, a crate on the house and the rocket act, each with Undo.</span>"].join("");
+      if (window.IntersectionObserver) new IntersectionObserver((es) => {
+        PL.off = !es[es.length - 1].isIntersecting;
+        if (!PL.on) return;
+        root.classList.toggle("pl-off", PL.off);
+        if (PL.off) stopLoop(); else wake();
+      }).observe(svgEl);
+      document.addEventListener("visibilitychange", () => { if (document.hidden) rest(); });
+      // The ball of the planet shown: its own colours.
+      const ballOf = () => { const p = curPlanet(); return `url(#${p ? ballId(p) : "plBall-0"})`; };
+      const drawBall = () => { const c = gGlobe.querySelector("[data-k]"); if (c) setAttr(c, "fill", ballOf()); };
+      const readAt = () => {};
+      return { draw: (as, ps, fresh) => { PL.drawing = true; drawPlanets(as, ps, fresh); PL.drawing = false; drawBall(); }, rest, asOf: readAt,
+        at: openNow, back: (open) => { PL.back = open; } };
+    })();
+
+    // Its card for Home and the launcher: the counts (the core's) over a few small ball planets, amber where something needs
+    // you, and Sol on its station.
+    function planetsCard(card, as, ps) {
+      const g = svg(card, "svg", { viewBox: "0 0 100 100", preserveAspectRatio: "xMaxYMid slice", "aria-hidden": "true" });
+      const haze = svg(svg(g, "defs", {}), "radialGradient", { id: "cardHaze" });
+      for (const [o, c, a] of [["0", "#2c4a7a", ".45"], ["1", "#2c4a7a", "0"]]) svg(haze, "stop", { offset: o, "stop-color": c, "stop-opacity": a });
+      svg(g, "rect", { x: 0, y: 0, width: 100, height: 100, fill: "url(#cardHaze)" });
+      for (let i = 0; i < 18; i++) svg(g, "circle", { cx: (i * 37) % 100, cy: (i * 61) % 100, r: i % 4 ? 0.35 : 0.6, fill: "#c4e2fc", opacity: 0.3 + (i % 3) * 0.2 });
+      const hues = ["#5fd3a8", "#7aa8ff", "#a99bc9", "#5fc3d8", "#9bd36a", "#e39bc1"];
+      // Inside the band every shape shows (Home's compact corner crops to the middle third, its tall one to the right half).
+      ps.filter((p) => !p.kind && as.some((a) => a.p === p.key)).slice(0, 3).forEach((p, i) => {
+        const [x, y, r] = [[74, 64, 8], [90, 73, 5.5], [60, 73, 5]][i], st = pState(p.key, as);
+        if (st === "wait") svg(g, "circle", { cx: x, cy: y, r: r + 2.4, fill: "none", stroke: kit.C.wait, "stroke-width": 1.2 });
+        svg(g, "circle", { cx: x, cy: y, r, fill: hues[kit.hash(p.key) % hues.length] });
+        svg(g, "circle", { cx: x - r * .3, cy: y - r * .35, r: r * .35, fill: "#ffffff", opacity: 0.18 });
+      });
+      const sun = sunSession(as);
+      if (sun) svg(g, "g", { transform: "translate(91,61)" }).innerHTML = kit.sol({ state: sun.state, k: 0.16 });
+    }
+
+    // The Planets as a view of the shared core: it draws only while shown and rests otherwise (planets.draw and planets.rest).
+    const VIEW = {
+      key: "planets",
+      name: "Planets",
+      legend: ["#plKeyButton", "#plKey"],
+      draw: (as, ps, fresh) => planets.draw(as, ps, fresh),
+      rest: () => planets.rest(),
+      read: () => planets.asOf(),
+      at: () => planets.at(),
+      back: (open) => planets.back(open),
+      card: planetsCard,
+    };
+</script>

@@ -27,6 +27,9 @@ class ReaderTaskTest {
     private val origin = "https://household.example.invalid"
     private val first = ReaderPage(origin, webDestination(origin, Tile(TileKind.DASHBOARD, "garden")), "Garden plan")
     private val second = ReaderPage(origin, webDestination(origin, Tile(TileKind.DASHBOARD, "reading")), "Reading list")
+    private val third = ReaderPage(origin, "$origin/$LAUNCHER_READER#rhythm-launcher=place:memories", "Memories")
+    private fun star(id: String) = ReaderPage(origin, webDestination(origin, Tile(TileKind.STAR, id)), "Star $id")
+    private val sky = ReaderPage(origin, "$origin/$LAUNCHER_READER#rhythm-launcher=place:sky", "Sky")
     private lateinit var store: LauncherStore
     private var savedOrigin = ""
     private lateinit var layout: HomeLayout
@@ -38,7 +41,7 @@ class ReaderTaskTest {
         store.origin = origin
     }
     @After fun finish() {
-        ReaderActivity.closeAll(context)
+        onMain { OpenPages.closeAll(context) }
         waitFor { readerTasks().isEmpty() }
         store.origin = savedOrigin
     }
@@ -47,6 +50,7 @@ class ReaderTaskTest {
         val end = SystemClock.uptimeMillis() + timeout
         while (!check()) { assertTrue("timed out", SystemClock.uptimeMillis() < end); Thread.sleep(100) }
     }
+    private fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)
     private fun inStage(stage: Stage): List<Activity> {
         var found = emptyList<Activity>()
         instrumentation.runOnMainSync { found = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stage).toList() }
@@ -57,9 +61,15 @@ class ReaderTaskTest {
     private fun readerTasks() = context.getSystemService(ActivityManager::class.java).appTasks.filter {
         runCatching { it.taskInfo.baseIntent.component?.className == ReaderActivity::class.java.name }.getOrDefault(false)
     }
+    private fun listed(): List<ReaderPage> {
+        var pages = emptyList<ReaderPage>()
+        onMain { pages = OpenPages.list(context) }
+        assertEquals(pages, OpenPages.pages.value)
+        return pages
+    }
     private fun open(page: ReaderPage): ReaderActivity {
-        ReaderActivity.open(context, page)
-        waitFor { resumedReader() != null && ReaderActivity.shown() == page }
+        onMain { OpenPages.show(context, page) }
+        waitFor { resumedReader()?.page == page }
         return resumedReader()!!
     }
     // What Home and the Home gesture deliver to the launcher.
@@ -68,10 +78,11 @@ class ReaderTaskTest {
             .addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         waitFor { homeResumed() }
     }
-    // What Recents and quick-switch do: bring the reader's own task to the front.
-    private fun returnFromRecents() {
-        readerTasks().single().moveToFront()
-        waitFor { resumedReader() != null }
+    private fun pressBack() = instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+    // What Recents and quick-switch do: bring one card's own task to the front.
+    private fun returnFromRecents(reader: ReaderActivity) {
+        readerTasks().single { it.taskInfo.taskId == reader.taskId }.moveToFront()
+        waitFor { resumedReader() === reader }
     }
     private fun collected(reference: WeakReference<*>): Boolean {
         val end = SystemClock.uptimeMillis() + 10000
@@ -81,45 +92,84 @@ class ReaderTaskTest {
         return reference.get() == null
     }
 
-    @Test fun homeLeavesTheReaderWaitingInItsOwnTaskAndRecentsReturnsToTheSameOne() {
-        val reader = open(first)
+    @Test fun eachOpenedPageIsACardOfItsOwnAndComesBackAsTheSameOne() {
+        val opened = listOf(first, second, third)
         val homeTask = rule.activity.taskId
-        assertNotEquals(homeTask, reader.taskId)
-        repeat(3) { round ->
+        val readers = opened.map { page -> open(page).also { pressHome() } }
+        assertEquals(opened.size + 1, (readers.map { it.taskId } + homeTask).toSet().size)
+        assertEquals(opened, listed())
+        // From Recents, and opened again from Home: the same card either way, and the order is still the one they opened in.
+        readers.forEach { returnFromRecents(it); pressHome() }
+        for ((page, reader) in opened.zip(readers).reversed()) {
+            assertSame(reader, open(page.copy(title = page.title)))
             pressHome()
-            assertEquals("round $round", 1, readerTasks().size)
-            assertFalse(reader.isDestroyed)
-            assertEquals(first, ReaderActivity.shown())
-            returnFromRecents()
-            assertSame("round $round", reader, resumedReader())
-            assertEquals(first, ReaderActivity.shown())
         }
-        // Nothing else moved: still one reader task, Home's task as it was, and Home's pins untouched.
-        assertEquals(1, readerTasks().size)
+        // From one page straight to another, as the bar does.
+        returnFromRecents(readers[0])
+        assertSame(readers[2], open(third))
+        assertSame(readers[1], open(second))
+        assertTrue(readers.none { it.isDestroyed })
+        assertEquals(opened, listed())
+        assertEquals(opened.size, readerTasks().size)
+        // Nothing else moved: Home's task as it was, and Home's pins untouched.
         assertEquals(homeTask, rule.activity.taskId)
         assertEquals(layout, store.load())
     }
 
-    @Test fun backClosesTheReaderTakesItOutOfRecentsAndReleasesIt() {
-        repeat(2) { round ->
-            val reader = WeakReference(open(first))
-            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            waitFor { homeResumed() && readerTasks().isEmpty() }
-            assertNull(ReaderActivity.shown())
-            assertTrue("round $round: the closed reader is still held", collected(reader))
-        }
-        assertEquals(layout, store.load())
+    @Test fun backGoesHomeAndLeavesTheCardAndOnlyTheSignInPageCloses() {
+        val reader = open(first)
+        open(second)
+        pressBack()
+        waitFor { homeResumed() }
+        // Home, not the page that was in front before this one, and the Home that was open, not a second one.
+        Thread.sleep(500)
+        assertSame(rule.activity, inStage(Stage.RESUMED).single())
+        assertEquals(listOf(first, second), listed())
+        returnFromRecents(reader)
+        pressBack()
+        waitFor { homeResumed() }
+        assertSame(rule.activity, inStage(Stage.RESUMED).single())
+        assertFalse(reader.isDestroyed)
+        // The sign-in page is no open page, and Back closes it as it always has.
+        val signIn = open(ReaderPage(origin, householdSignIn(origin), "Household sign-in"))
+        assertEquals(listOf(first, second), listed())
+        pressBack()
+        waitFor { homeResumed() && signIn.isDestroyed && readerTasks().size == 2 }
     }
 
-    @Test fun anotherDashboardReplacesThePageInTheOneReader() {
-        val reader = open(first)
+    @Test fun aClosedCardIsGoneFromRecentsAndReleasedAndTheOthersStay() {
+        val kept = open(first)
+        repeat(2) { round ->
+            val reader = WeakReference(open(second))
+            pressHome()
+            // Swiped away in Recents, then closed by the launcher: the same end.
+            if (round == 0) readerTasks().single { it.taskInfo.taskId != kept.taskId }.finishAndRemoveTask()
+            else onMain { OpenPages.close(context, second) }
+            waitFor { readerTasks().size == 1 && OpenPages.pages.value == listOf(first) }
+            assertTrue("round $round: the closed reader is still held", collected(reader))
+            assertFalse(kept.isDestroyed)
+        }
+        // Opened again, it is the newest.
+        open(second)
+        onMain { OpenPages.close(context, first) }
+        waitFor { kept.isDestroyed }
         pressHome()
-        assertSame(reader, open(second))
-        assertEquals(1, readerTasks().size)
-        // Opening the page already shown keeps it as it is.
+        open(first)
+        assertEquals(listOf(second, first), listed())
+    }
+
+    @Test fun aStarOpensInTheSkysCardWhichOtherwiseStaysAsItWasLeft() {
+        val reader = open(sky)
         pressHome()
-        assertSame(reader, open(second))
-        assertEquals(second, ReaderActivity.shown())
+        assertSame(reader, open(star("one")))
+        pressHome()
+        assertSame(reader, open(star("two")))
+        pressHome()
+        // The sky itself, asked for again, is as it was left: at the second star.
+        onMain { OpenPages.show(context, sky) }
+        waitFor { resumedReader() === reader }
+        assertEquals(star("two"), reader.page)
+        assertEquals(listOf(star("two")), listed())
         assertEquals(1, readerTasks().size)
     }
 
@@ -133,20 +183,19 @@ class ReaderTaskTest {
             instrumentation.waitForIdleSync()
             assertSame(reader, resumedReader())
             assertFalse(reader.isDestroyed)
-            assertEquals(first, ReaderActivity.shown())
+            assertEquals(first, reader.page)
         }
         instrumentation.runOnMainSync { reader.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         assertEquals(1, readerTasks().size)
     }
 
     @Test fun aRecreatedReaderReopensTheLastPageUnlessTheHouseholdChanged() {
-        val reader = open(first)
-        pressHome()
-        open(second)
+        val reader = open(star("one"))
+        open(star("two"))
         // Android recreating the reader (as after it ended the process) brings back the page it showed last.
         instrumentation.runOnMainSync { reader.recreate() }
         waitFor { resumedReader().let { it != null && it !== reader } }
-        assertEquals(second, ReaderActivity.shown())
+        assertEquals(listOf(star("two")), listed())
         assertEquals(1, readerTasks().size)
         // Signed out while it waited: recreated, it closes instead of showing the old household's page.
         val again = resumedReader()!!
@@ -154,37 +203,53 @@ class ReaderTaskTest {
         store.origin = ""
         instrumentation.runOnMainSync { again.recreate() }
         waitFor { readerTasks().isEmpty() }
-        assertNull(ReaderActivity.shown())
+        assertTrue(listed().isEmpty())
     }
 
-    @Test fun signingOutOrSwitchingHouseholdClosesAWaitingReader() {
-        open(first)
-        pressHome()
-        ReaderActivity.closeAll(context)
-        waitFor { readerTasks().isEmpty() }
+    @Test fun signingOutOrSwitchingHouseholdClosesEveryWaitingCard() {
+        listOf(first, second, third).forEach { open(it); pressHome() }
+        onMain { OpenPages.closeAll(context) }
+        waitFor { readerTasks().isEmpty() && OpenPages.pages.value.isEmpty() }
         // Connected to another household while the reader waited: it closes as it comes back.
         val reader = WeakReference(open(first))
         pressHome()
         store.origin = "https://other.example.invalid"
+        assertTrue("another household's page is not listed", listed().isEmpty())
         readerTasks().single().moveToFront()
         waitFor { readerTasks().isEmpty() }
         waitFor { homeResumed() }
         assertTrue(collected(reader))
         store.origin = origin
-        // Access lost: a dashboard closes, the household's sign-in stays open until signing out.
+        // Access lost: every page closes, the household's sign-in stays open until signing out.
+        open(first); open(second)
         open(ReaderPage(origin, origin, "Household sign-in"))
         pressHome()
-        ReaderActivity.closeAll(context, keepSignIn = true)
+        onMain { OpenPages.closeAll(context, keepSignIn = true) }
+        waitFor { readerTasks().size == 1 }
         Thread.sleep(500)
         assertEquals(1, readerTasks().size)
-        ReaderActivity.closeAll(context)
+        onMain { OpenPages.closeAll(context) }
+        waitFor { readerTasks().isEmpty() }
+    }
+
+    @Test fun anotherLoginFoundByOneCheckClosesThePagesReadForTheLastOne() {
+        val before = open(first)
+        val waiting = open(second)
+        onMain { assertTrue(OpenPages.verified(before, "a")); assertTrue(OpenPages.verified(waiting, "a")) }
+        // A page opened for the login here now stays, and takes the others' cards away.
+        val new = open(third)
+        onMain { assertTrue(OpenPages.verified(new, "b")) }
+        waitFor { before.isDestroyed && waiting.isDestroyed }
+        assertEquals(listOf(third), listed())
+        // A page that was read for someone else never stays.
+        onMain { assertFalse(OpenPages.verified(new, "a")) }
         waitFor { readerTasks().isEmpty() }
     }
 
     @Test fun accessTheReaderFoundLostShowsOnHome() {
         val before = ReaderEvents.accessLost.value
         ReaderEvents.accessLost.value = before + 1
-        rule.waitUntil(5000) { rule.onAllNodesWithText("Household access denied").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5000) { rule.onAllNodesWithText(CONNECT_AGAIN).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(before + 1, ReaderEvents.accessLost.value)
         assertEquals(layout, store.load())
     }

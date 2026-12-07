@@ -39,7 +39,9 @@ public sealed partial record DashboardFeed(string Name, string Kind, string Star
             return MemoryMatch.Read(Where, $"feeds[{i}].where", out _);
         }
         if (Where is not null) return $"feeds[{i}]: where is for memories feeds";
-        if (FullText is not null) return $"feeds[{i}]: fullText is for memories feeds";
+        // A contents feed's fullText gives a card's preview its whole text too (DashboardFeeds.Preview): for a page whose
+        // card needs the whole document, such as a plan whose schedule is further down than the preview's cut.
+        if (FullText is not null && Kind != "contents") return $"feeds[{i}]: fullText is for memories and contents feeds";
         // A log feed reads a log by name, the one a log write adds to, even before it has entries or a star.
         if (Kind == "log")
         {
@@ -444,7 +446,9 @@ public sealed record MapNear(string Star, int? Depth = null)
 public sealed record DashboardDraft(string Title, string Description, string Html, IReadOnlyList<DashboardFeed> Feeds, string Note,
     IReadOnlyList<DashboardWrite>? Writes = null)
 {
-    public const int MaxHtml = 300_000, MaxFeeds = 12, MaxWrites = 12;
+    // A page is at most 2,000,000 characters (UTF-16 code units, as a browser counts them): room for a 3D library and its
+    // own code. The database's check (migration 120) and the app (dashboards.ts, studioProtocol.ts) say the same.
+    public const int MaxHtml = 2_000_000, MaxFeeds = 12, MaxWrites = 12;
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     static bool Text(string? value, int max, bool required = true) => value is not null && value.Length <= max && (!required || value.Trim().Length > 0);
     public static string? NoteProblem(string? note) => Text(note, 500) ? null : "note says what changed, 1–500 characters";
@@ -491,9 +495,12 @@ public sealed class DashboardStore(NpgsqlDataSource writer, Relationships.Relati
     // A new dashboard (no `dashboard`) or its next version: the draft's content, or a copy of version `restore` as it
     // was last arranged. A draft without a layout is the page alone when new, and keeps the newest version's layout
     // when it is a next version. With scopes on it lands in the narrowest scope of the stars it names and the logs it
-    // reads and writes, a log that names no subject being the caller's own.
+    // reads and writes, a log that names no subject being the caller's own; a new one a person saves lands in their Private
+    // (migration 127) unless `household` marks it the Household's from the start, as the starter page is (only a new one
+    // takes the mark).
     public async Task<(Guid Id, int Version)> Save(Guid principal, Guid? dashboard, int? restore, DashboardDraft? draft,
-        IReadOnlyList<DashboardStar> stars, string note, CancellationToken ct, DashboardLayout? layout = null, bool? test = null)
+        IReadOnlyList<DashboardStar> stars, string note, CancellationToken ct, DashboardLayout? layout = null, bool? test = null,
+        bool household = false)
     {
         var subject = await scopes.LogSubject(principal, ct);
         var version = draft is null ? new JsonObject { ["note"] = note } : new JsonObject {
@@ -502,6 +509,7 @@ public sealed class DashboardStore(NpgsqlDataSource writer, Relationships.Relati
             ["writes"] = JsonSerializer.SerializeToNode((draft.Writes ?? []).Select(w => w.Normalized(subject)).ToArray(), DashboardDraft.Json),
             ["stars"] = JsonSerializer.SerializeToNode(stars, DashboardDraft.Json) };
         if (test.HasValue) version["test"] = test.Value;
+        if (household) version["household"] = true;
         if (layout is not null) version["layout"] = JsonNode.Parse(layout.ToJson());
         // The stars it names: a restore's are the restored version's, as it was last arranged.
         IEnumerable<string> named = [.. stars.Select(s => s.GraphId), .. Focused(layout)];
@@ -542,14 +550,45 @@ public sealed class DashboardStore(NpgsqlDataSource writer, Relationships.Relati
     }
     // The feeds a saved version reads, or null when that dashboard or version is unknown; with its layout as it stands
     // ({layout, layoutRevision, layoutNote, layoutSavedAt}), so a screen reading its feeds sees another screen's change.
-    public async Task<(IReadOnlyList<DashboardFeed> Feeds, int Version, JsonObject Layout)?> Feeds(Guid principal, Guid dashboard, int? version, CancellationToken ct)
+    // Reader: the login its feeds are read as, the caller itself but for a person's dashboard the Household reads through
+    // its Household share (migration 127, readAs owner): that version's own feeds are read as its owner, and nothing else
+    // of the owner's is (dashboard_feeds_reader).
+    public async Task<(IReadOnlyList<DashboardFeed> Feeds, int Version, JsonObject Layout, Guid Reader)?> Feeds(Guid principal, Guid dashboard, int? version,
+        CancellationToken ct)
     {
         if (await Get(principal, dashboard, version, true, ct) is not { } found) return null;
         using var record = JsonDocument.Parse(found);
         var layout = new JsonObject();
         foreach (var name in LayoutFields) layout[name] = record.RootElement.TryGetProperty(name, out var value) ? JsonNode.Parse(value.GetRawText()) : null;
-        return (record.RootElement.GetProperty("feeds").Deserialize<DashboardFeed[]>(DashboardDraft.Json)!,
-            record.RootElement.GetProperty("version").GetInt32(), layout);
+        var served = record.RootElement.GetProperty("version").GetInt32();
+        var reader = principal;
+        if (record.RootElement.TryGetProperty("readAs", out var readAs) && readAs.GetString() == "owner")
+        {
+            await using var cmd = writer.CreateCommand("SELECT dashboard_feeds_reader(@p,@d,@v)");
+            cmd.Parameters.AddWithValue("p", principal); cmd.Parameters.AddWithValue("d", dashboard); cmd.Parameters.AddWithValue("v", served);
+            if (await cmd.ExecuteScalarAsync(ct) is not Guid owner) return null;
+            reader = owner;
+        }
+        return (record.RootElement.GetProperty("feeds").Deserialize<DashboardFeed[]>(DashboardDraft.Json)!, served, layout, reader);
+    }
+
+    // Share with Household (migration 127's share_dashboard_household): the owner of a Private dashboard shares version
+    // `version`, the one they saw, with the Household, or confirms the newest once it is shared. {id, level, owner,
+    // householdVersion, how}. Refused with scopes off (22023, scopes_off).
+    public Task<string> ShareHousehold(Guid principal, Guid dashboard, int version, CancellationToken ct) =>
+        Call("SELECT share_dashboard_household(@p,@d,@v,@s)::text", principal, ct, ("d", dashboard), ("v", version));
+    // Make private (make_dashboard_private): the caller's own dashboard shared with the Household is taken back, a
+    // Household one nobody wrote is made theirs (Make it mine), one they wrote goes to their Private. The same answer.
+    public Task<string> MakePrivate(Guid principal, Guid dashboard, CancellationToken ct, int? expectedEnds = null) =>
+        Call("SELECT make_dashboard_private(@p,@d,@s,@ends::integer)::text", principal, ct,
+            ("d", dashboard), ("ends", (object?)expectedEnds ?? DBNull.Value));
+    // The moves to Private the caller is told of (private_move_notices): other members' of the last 14 days, as
+    // [{kind, title, by, at}]; none with scopes off.
+    public async Task<string> Moves(Guid principal, CancellationToken ct)
+    {
+        await using var cmd = writer.CreateCommand("SELECT private_move_notices(@p)::text");
+        cmd.Parameters.AddWithValue("p", principal);
+        return (string)(await cmd.ExecuteScalarAsync(ct))!;
     }
     public static readonly string[] LayoutFields = ["layout", "layoutRevision", "layoutNote", "layoutSavedAt"];
 
@@ -579,6 +618,9 @@ public sealed class DashboardStore(NpgsqlDataSource writer, Relationships.Relati
     // Someone turns edits on or off for a dashboard in the app; on covers exactly the writes that version declares.
     public Task<string> AllowEdits(Guid principal, Guid dashboard, int version, bool allowed, CancellationToken ct) =>
         Call("SELECT allow_dashboard_edits(@p,@d,@v,@a,@s)::text", principal, ct, ("d", dashboard), ("v", version), ("a", allowed));
+    // The stars a principal reads now, with scopes on (null with them off): what each write function takes last. A guest's
+    // write passes its share's reader's (docs/dev/sharing.md, Guest changes).
+    public Task<string[]?> Stars(Guid principal, CancellationToken ct) => scopes.Stars(principal, ct);
     // The declared write `name`, when edits are allowed for that version's writes; refused (42501) otherwise.
     public async Task<DashboardWrite> Begin(Guid principal, Guid dashboard, int version, string name, CancellationToken ct) =>
         JsonSerializer.Deserialize<DashboardWrite>(await Call("SELECT begin_dashboard_write(@p,@d,@v,@n,@s)::text", principal, ct,
@@ -590,7 +632,7 @@ public sealed class DashboardStore(NpgsqlDataSource writer, Relationships.Relati
         JsonNode? before, JsonNode after, CancellationToken ct) =>
         Call("SELECT record_dashboard_write(@p,@d,@v,@n,@t::jsonb,@summary,@b::jsonb,@a::jsonb,@s)::text", principal, ct, ("d", dashboard),
             ("v", version), ("n", name), ("t", target.ToJsonString()), ("summary", Shortened(summary)), ("b", before?.ToJsonString() ?? "null"), ("a", after.ToJsonString()));
-    static string Shortened(string summary)
+    internal static string Shortened(string summary)
     {
         if (summary.Length <= MaxSummary) return summary;
         var end = MaxSummary - 1;

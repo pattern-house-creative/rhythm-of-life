@@ -117,11 +117,11 @@ const lit = (container: HTMLElement) =>
 async function search(text: string) {
   const user = userEvent.setup();
   await user.type(
-    screen.getByRole("textbox", { name: "Search knowledge" }),
+    screen.getByRole("textbox", { name: "Search the sky" }),
     text,
   );
   await user.click(
-    within(panel()).getByRole("button", { name: /Search (authorized|sample)/ }),
+    within(panel()).getByRole("button", { name: /Search (connected|sample)/ }),
   );
   return user;
 }
@@ -178,7 +178,7 @@ it("counts the stars it found when no title matches, and leaves with another wor
   ).toBeInTheDocument();
   expect(panel()).not.toHaveTextContent("Try another word");
   await user.type(
-    screen.getByRole("textbox", { name: "Search knowledge" }),
+    screen.getByRole("textbox", { name: "Search the sky" }),
     "?",
   );
   expect(
@@ -197,7 +197,7 @@ it("is the title search it always was when the engine has no combined search, an
   const before = show(s.page);
   await search(question);
   await within(panel()).findByRole("button", {
-    name: "Search authorized graph",
+    name: "Search connected sources",
   });
   const plain = panel().textContent;
   const plainLit = lit(before.container);
@@ -210,13 +210,13 @@ it("is the title search it always was when the engine has no combined search, an
   await search(question);
   await vi.waitFor(() => expect(recall).toHaveBeenCalledTimes(1));
   await within(panel()).findByRole("button", {
-    name: "Search authorized graph",
+    name: "Search connected sources",
   });
   expect(panel().textContent).toBe(plain);
   expect(lit(container)).toEqual(plainLit);
   await userEvent
     .setup()
-    .click(within(panel()).getByRole("button", { name: /Search authorized/ }));
+    .click(within(panel()).getByRole("button", { name: /Search connected/ }));
   expect(recall).toHaveBeenCalledTimes(1);
 });
 
@@ -225,7 +225,7 @@ it("is the title search it always was when the engine's listing could not be rea
   const before = show(s.page);
   await search(question);
   await within(panel()).findByRole("button", {
-    name: "Search authorized graph",
+    name: "Search connected sources",
   });
   const plain = panel().textContent;
   const plainLit = lit(before.container);
@@ -240,16 +240,16 @@ it("is the title search it always was when the engine's listing could not be rea
   const user = await search(question);
   await vi.waitFor(() => expect(recall).toHaveBeenCalledTimes(1));
   await within(panel()).findByRole("button", {
-    name: "Search authorized graph",
+    name: "Search connected sources",
   });
   expect(panel().textContent).toBe(plain);
   expect(lit(container)).toEqual(plainLit);
   await user.click(
-    within(panel()).getByRole("button", { name: /Search authorized/ }),
+    within(panel()).getByRole("button", { name: /Search connected/ }),
   );
   await vi.waitFor(() => expect(recall).toHaveBeenCalledTimes(2));
   await within(panel()).findByRole("button", {
-    name: "Search authorized graph",
+    name: "Search connected sources",
   });
   expect(panel().textContent).toBe(plain);
 });
@@ -264,7 +264,7 @@ it("says a search it could not answer was unavailable once this session has seen
     name: "Found by words and meaning",
   });
   await user.click(
-    within(panel()).getByRole("button", { name: /Search authorized/ }),
+    within(panel()).getByRole("button", { name: /Search connected/ }),
   );
   expect(
     await within(panel()).findByText(

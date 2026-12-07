@@ -159,6 +159,7 @@ public sealed partial class T3Runtime
         try { call = JsonNode.Parse(text) as JsonObject; }
         catch (JsonException) { yield break; }
         if (call is null || ClaimTool((string?)(call["toolName"] as JsonValue)) is not { } tool || Answer(call["output"]) is not { } answer) yield break;
+        if ((string?)(answer["status"] as JsonValue) is "confirm_work" or "awaiting_source") yield break;
         if (tool == "claim_work" && answer["claim"] is JsonObject claim && Guid.TryParse((string?)(claim["id"] as JsonValue), out var id)
             && Guid.TryParse((string?)(answer["id"] as JsonValue), out var ticket) && wanted.FirstOrDefault(w => w.Claim == id && w.Ticket == ticket) is { } claimed)
             yield return (claimed.Claim, "claimed");

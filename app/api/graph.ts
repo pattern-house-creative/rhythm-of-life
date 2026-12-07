@@ -1,10 +1,7 @@
 import { handleGraph } from "../server/graph.js";
-export function POST(request: Request) {
-  return handleGraph(request);
-}
-export function GET(request: Request) {
-  return handleGraph(request);
-}
-export function OPTIONS(request: Request) {
-  return handleGraph(request);
-}
+import { hostedRoute } from "../server/viewer.js";
+// Hosted front end (deploy/vercel/): the same handler the Node server runs, through the hosted sign-in guard.
+const handle = hostedRoute((request) => handleGraph(request));
+export const POST = handle;
+export const GET = handle;
+export const OPTIONS = handle;

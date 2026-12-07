@@ -24,6 +24,24 @@ function source(): GraphSession {
   };
 }
 
+it("rechecks a native collection sky on a quick return and drops the old graph while hidden", async () => {
+  const session = source();
+  const node = record("DEMO-native-memory");
+  node.resource.identity.provider = "memory";
+  vi.mocked(session.refresh).mockResolvedValueOnce({ ...emptyGraph(), nodes: [node] }).mockResolvedValue(emptyGraph());
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { result } = renderHook(() => useKnowledge(session));
+  await act(async () => {});
+  expect(result.current.page.nodes).toHaveLength(1);
+  hidden.mockReturnValue(true);
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(result.current.page.nodes).toEqual([]);
+  hidden.mockReturnValue(false);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(session.refresh).toHaveBeenCalledTimes(2);
+  expect(result.current.page.nodes).toEqual([]);
+});
+
 it("shows a valid graph before optional pins finish and ignores pins after access loss", async () => {
   let finish!: (pins: string[]) => void;
   const session = {

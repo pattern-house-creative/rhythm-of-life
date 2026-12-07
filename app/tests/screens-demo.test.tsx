@@ -338,7 +338,7 @@ it("searches in Focus and reports the matches, then opens a star over the search
     name: "Knowledge explorer",
   }))!;
   expect(
-    within(opened).getByRole("textbox", { name: "Search knowledge" }),
+    within(opened).getByRole("textbox", { name: "Search the sky" }),
   ).toHaveValue("run");
   expect(within(opened).getByText("Search: run")).toBeInTheDocument();
   const lit = opened.querySelectorAll("g.graph-node.related-node");
@@ -347,7 +347,7 @@ it("searches in Focus and reports the matches, then opens a star over the search
   await send("open_star", { star: run });
   await waitFor(() =>
     expect(
-      within(opened).getByRole("textbox", { name: "Search knowledge" }),
+      within(opened).getByRole("textbox", { name: "Search the sky" }),
     ).toHaveValue(""),
   );
   expect(
@@ -961,3 +961,76 @@ it("arranges the demo's dashboard with a layout by command, with the engine's ch
   expect(await send("undo")).toMatchObject({ result: "shown" });
   await waitFor(() => expect(at("map")).toBe("1 / span 7"));
 });
+
+// Dashboards side by side (docs/dev/screens.md): at Dashboards with two open, a command acts on the pane last used and
+// the screen reports it; Undo brings the panes back as they were.
+it("opens a dashboard in the pane last used at Dashboards, reports that pane, and undoes it", async () => {
+  const width = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+  try {
+    const { send, kitchen, app, user } = await beside();
+    const week = "00000000-0000-4000-8000-00000000d0a5",
+      maps = "00000000-0000-4000-8000-00000000d0a7";
+    await openSettings(user, "Dashboards");
+    await user.click(await screen.findByRole("link", { name: /^Week at a glance/ }));
+    await user.click(await screen.findByRole("button", { name: "Open beside" }));
+    await user.click(
+      within(screen.getByRole("group", { name: "Open beside" })).getByRole("button", { name: /^Sample training week/ }),
+    );
+    await screen.findByRole("region", { name: "Sample training week" });
+    const listed = () =>
+      kitchen.screenList(kitchenId).then((all) => all.find((s) => s.id === app.id)!.showing);
+    const frames = () => [...document.querySelectorAll("section[data-pane] iframe")];
+    await waitFor(() => expect(frames()).toHaveLength(2));
+    const before = frames();
+    // The pane opened last is the one in use; a command for it reports it. Full screen is the whole view, both panes
+    // with their own frames, filling the screen: no other copy of a dashboard is drawn, and leaving puts it back.
+    expect(await send("full_screen")).toMatchObject({
+      result: "shown",
+      detail: { summary: "Showing Sample training week full screen" },
+    });
+    await waitFor(() => expect(full()).toHaveAttribute("data-full"));
+    expect(full()).toContainElement(document.querySelector(`section[data-pane="${week}"]`) as HTMLElement);
+    expect(full()?.querySelectorAll("section[data-pane]")).toHaveLength(2);
+    expect(document.querySelector("section.full-screen")).toBeNull();
+    expect(frames()).toEqual(before);
+    expect(document.querySelector(".topbar")).toHaveAttribute("inert");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(full()).toBeNull());
+    await screen.findByRole("region", { name: "Sample training week" });
+    expect(frames()).toEqual(before);
+    expect(document.querySelector(".topbar")).not.toHaveAttribute("inert");
+    // A press in the other pane makes it the one in use.
+    fireEvent.pointerDown(screen.getByRole("heading", { name: "Week at a glance" }));
+    expect(await send("open_dashboard", { dashboard: maps })).toMatchObject({
+      result: "shown",
+      detail: { summary: "Opened Training map" },
+    });
+    await screen.findByRole("region", { name: "Training map" });
+    expect(location.hash).toBe(`#/dashboards/${maps}+${week}`);
+    expect(screen.queryByRole("region", { name: "Source reader" })).toBeNull();
+    await waitFor(async () =>
+      expect(await listed()).toMatchObject({
+        view: "dashboard",
+        dashboard: { id: maps, title: "Training map" },
+      }),
+    );
+    // One open already is shown in its pane, the other left as it is.
+    expect(await send("open_dashboard", { dashboard: week })).toMatchObject({ result: "shown" });
+    expect(location.hash).toBe(`#/dashboards/${maps}+${week}`);
+    await waitFor(async () =>
+      expect(await listed()).toMatchObject({ view: "dashboard", dashboard: { id: week } }),
+    );
+    // Undo, twice: the panes as they were before each command.
+    expect(await send("undo")).toMatchObject({ result: "shown" });
+    await waitFor(async () =>
+      expect(await listed()).toMatchObject({ view: "dashboard", dashboard: { id: maps } }),
+    );
+    expect(await send("undo")).toMatchObject({ result: "shown" });
+    await screen.findByRole("region", { name: "Week at a glance" });
+    // The step back to that entry finishes as the browser's Back does.
+    await waitFor(() => expect(location.hash).toBe(`#/dashboards/${glance}+${week}`));
+  } finally {
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+  }
+}, 30000);

@@ -13,6 +13,7 @@ import {
 import { connectHints, isDemo, stamp, statusLabel, sourceDayZone } from "./health";
 import { ConnectHint } from "./ConnectHint";
 import { Connections } from "./ConnectionsSection";
+import { SharingSection } from "./SharingSection";
 import { EngineModels } from "./EngineModels";
 import { SyncNow } from "./SyncNow";
 import { When } from "./When";
@@ -24,6 +25,9 @@ import type { Layout } from "./screens";
 import type { DemoState, ObservatoryData } from "./model";
 import { restoreScroll } from "./places";
 import type { Place, Section } from "./places";
+import { MembersSection } from "./SignIn";
+import { VaultSection } from "./Vault";
+import { signedIn } from "./signInState";
 
 type InstallEvent = Event & {
   prompt: () => Promise<void>;
@@ -32,9 +36,9 @@ type InstallEvent = Event & {
 
 // Settings (docs/dev/screens.md, "Settings and Dashboards"): a place the app navigates to, with a section for each
 // kind of thing it holds, each at an address of its own (places.ts). Only what exists is grouped: a section shows
-// only where it has something (Connections and Models only with an engine), and every control is in one section
-// alone. The sources' freshness stays exact: a short time and the source's state on each row, and the whole of its
-// times, its access and how to connect it one tap away.
+// only where it has something (Connections, Sharing and Models only with an engine), and every control is in one
+// section alone. The sources' freshness stays exact: a short time and the source's state on each row, and the whole
+// of its times, its access and how to connect it one tap away.
 export interface SettingsProps {
   section: Section | null;
   go: (place: Place | null) => void;
@@ -90,6 +94,31 @@ function settingsSections(live: boolean): SectionInfo[] {
             id: "connections" as const,
             title: "Connections",
             summary: "Accounts Rhythm reads, their providers, and T3",
+          },
+          {
+            id: "sharing" as const,
+            title: "Sharing",
+            summary: "Invited guests and their dashboard permissions",
+          },
+        ]
+      : []),
+    // A Family admin's own session alone (docs/security.md, Signing in).
+    ...(live && signedIn().admin
+      ? [
+          {
+            id: "members" as const,
+            title: "Members",
+            summary: "Who signs in here, their codes and sessions, and shared screens",
+          },
+        ]
+      : []),
+    // A person's own session alone (docs/security.md, Locked things).
+    ...(live && signedIn().person
+      ? [
+          {
+            id: "vault" as const,
+            title: "Locked things",
+            summary: "Your vault for Private notes and files, its passphrase and recovery",
           },
         ]
       : []),
@@ -259,6 +288,15 @@ function SectionBody(props: SettingsProps & { section: Section }) {
     case "connections":
       // Each connector and connected account, with health apart from data age (docs/dev/connectors.md).
       return <Connections />;
+    case "sharing":
+      // Each shared dashboard, its people and its history, or what turning sharing on needs (docs/dev/sharing.md).
+      return <SharingSection go={props.go} />;
+    case "members":
+      // Sign-in codes and sessions, for a Family admin's own session (SignIn.tsx).
+      return <MembersSection />;
+    case "vault":
+      // A person's vault: set up, open, a new passphrase, and a Family admin's recovery (Vault.tsx).
+      return <VaultSection />;
     case "home":
       return <HomeSection {...props} />;
     case "display":

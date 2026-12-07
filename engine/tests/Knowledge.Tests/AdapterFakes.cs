@@ -74,6 +74,12 @@ internal sealed class FakeGoogle
     // Files whose reads Drive refuses for a usage limit (a 403 whose reason is rateLimitExceeded), not for their sharing.
     public readonly HashSet<string> RateLimited = new(StringComparer.Ordinal);
     public bool Down;
+    // A Sheets change made and its answer lost (the connection closed first), or made and answered with Google's own
+    // failure (ChangeFails, a 5xx); a step run as each change arrives, and one run after each read of a Sheet's cells.
+    public bool DropAnswers;
+    public HttpStatusCode? ChangeFails;
+    public Action<HttpRequestMessage>? OnChange;
+    public Action? OnCellsRead;
     public readonly List<string> ContentReads = [];
     public readonly HashSet<string> Revoked = [];
     public readonly HashSet<string> FailingFolders = [];
@@ -169,7 +175,15 @@ internal sealed class FakeGoogle
             }
             return FakeHandler.Json(Meta(id, file));
         }
-        if (uri.Host == "sheets.googleapis.com") return Sheets(r, uri, query, body, auth);
+        if (uri.Host == "sheets.googleapis.com")
+        {
+            if (r.Method != HttpMethod.Get) OnChange?.Invoke(r);
+            var answer = Sheets(r, uri, query, body, auth);
+            if (r.Method == HttpMethod.Get && (query.ContainsKey("ranges") || uri.AbsolutePath.Contains("/values/", StringComparison.Ordinal))) OnCellsRead?.Invoke();
+            if (r.Method != HttpMethod.Get && DropAnswers) throw new HttpRequestException("The connection closed before Google answered (made up).");
+            if (r.Method != HttpMethod.Get && ChangeFails is { } failed) return FakeHandler.Json("""{"error":{"code":503,"message":"The service is currently unavailable."}}""", failed);
+            return answer;
+        }
         Assert.Equal("docs.googleapis.com", uri.Host);
         Assert.Equal(EditRefresh + "-access", auth);
         if (r.Method == HttpMethod.Get) return FakeHandler.Json(DocJson());
@@ -207,11 +221,55 @@ internal sealed class FakeGoogle
         var path = uri.AbsolutePath;
         Assert.StartsWith("/v4/spreadsheets/budget", path);
         if (r.Method != HttpMethod.Get) Assert.Equal(EditRefresh + "-access", auth); // changes use the edit grant
+        if (path == "/v4/spreadsheets/budget" && query.TryGetValue("ranges", out var ranges))
+        {
+            // Cells as entered (spreadsheets.get with a field mask): as Google gives them, a start of 0 and trailing empty
+            // rows and cells left out.
+            Assert.Contains("userEnteredValue", query["fields"].ToString());
+            var at = A1Range.Parse(ranges.ToString())!;
+            Assert.Equal("Budget", at.Tab);
+            var rowData = new JsonArray();
+            for (var i = at.FirstRow - 1; i < Math.Min(Sheet.Count, at.LastRow); i++)
+                rowData.Add(new JsonObject { ["values"] = new JsonArray(Enumerable.Range(at.FirstColumn - 1, Math.Max(0, Math.Min(Sheet[i].Count, at.LastColumn) - at.FirstColumn + 1))
+                    .Select(j => (JsonNode)Entered(Sheet[i][j])).ToArray()) });
+            var grid = new JsonObject { ["rowData"] = rowData };
+            if (at.FirstRow > 1) grid["startRow"] = at.FirstRow - 1;
+            if (at.FirstColumn > 1) grid["startColumn"] = at.FirstColumn - 1;
+            return FakeHandler.Json(new JsonObject { ["sheets"] = new JsonArray(new JsonObject { ["data"] = new JsonArray(grid) }) });
+        }
         if (path == "/v4/spreadsheets/budget")
             return FakeHandler.Json("""{"sheets":[{"properties":{"sheetId":0,"title":"Budget","index":0}}]}""");
         if (path == "/v4/spreadsheets/budget:batchUpdate")
         {
-            var delete = JsonNode.Parse(body)!["requests"]![0]!["deleteDimension"]!["range"]!;
+            var request = JsonNode.Parse(body)!["requests"]![0]!;
+            if (request["updateCells"] is JsonObject update)
+            {
+                // Each cell set as what it is: stringValue as text (one starting with "=" too), formulaValue as a formula,
+                // a number, true/false, {} emptied.
+                Assert.Equal("userEnteredValue", (string?)update["fields"]);
+                var to = update["range"]!;
+                Assert.Equal(0, (int)to["sheetId"]!);
+                int top = (int)to["startRowIndex"]!, left = (int)to["startColumnIndex"]!;
+                var given = update["rows"]!.AsArray();
+                Assert.Equal(((int)to["endRowIndex"]! - top, (int)to["endColumnIndex"]! - left), (given.Count, given[0]!["values"]!.AsArray().Count));
+                for (var i = 0; i < given.Count; i++)
+                {
+                    while (Sheet.Count <= top + i) Sheet.Add([]);
+                    var target = Sheet[top + i];
+                    var values = given[i]!["values"]!.AsArray();
+                    for (var j = 0; j < values.Count; j++)
+                    {
+                        while (target.Count <= left + j) target.Add("");
+                        var entered = values[j]!["userEnteredValue"];
+                        target[left + j] = entered?["stringValue"] is JsonValue text ? Text((string)text!)
+                            : entered?["formulaValue"] is JsonValue formula ? JsonValue.Create((string)formula!)
+                            : entered?["numberValue"]?.DeepClone() ?? entered?["boolValue"]?.DeepClone() ?? JsonValue.Create("");
+                    }
+                }
+                Version++;
+                return FakeHandler.Json("{}");
+            }
+            var delete = request["deleteDimension"]!["range"]!;
             Assert.Equal((0, "ROWS"), ((int)delete["sheetId"]!, (string?)delete["dimension"]));
             Sheet.RemoveRange((int)delete["startIndex"]!, (int)delete["endIndex"]! - (int)delete["startIndex"]!); Version++;
             return FakeHandler.Json("{}");
@@ -222,15 +280,16 @@ internal sealed class FakeGoogle
         if (rangeText.EndsWith(":append"))
         {
             Assert.Equal(("RAW", "INSERT_ROWS"), (query["valueInputOption"].ToString(), query["insertDataOption"].ToString()));
-            var row = JsonNode.Parse(body)!["values"]![0]!.AsArray().Select(v => v?.DeepClone()).ToList();
+            var row = JsonNode.Parse(body)!["values"]![0]!.AsArray().Select(v => v is JsonValue s && s.TryGetValue<string>(out var t) ? Text(t) : v?.DeepClone()).ToList();
             Sheet.Add(row); Version++;
             return FakeHandler.Json(new JsonObject { ["updates"] = new JsonObject { ["updatedRange"] = $"Budget!A{Sheet.Count}:{A1Range.Letters(row.Count)}{Sheet.Count}" } });
         }
         var range = A1Range.Parse(rangeText)!;
         if (r.Method == HttpMethod.Get)
         {
-            Assert.Equal("FORMULA", query["valueRenderOption"].ToString());
-            return FakeHandler.Json(new JsonObject { ["values"] = Grid(range) });
+            var render = query["valueRenderOption"].ToString();
+            Assert.Contains(render, new[] { "FORMULA", "UNFORMATTED_VALUE" });
+            return FakeHandler.Json(new JsonObject { ["values"] = Grid(range, render) });
         }
         var input = query["valueInputOption"].ToString();
         var rows = JsonNode.Parse(body)!["values"]!.AsArray();
@@ -242,8 +301,13 @@ internal sealed class FakeGoogle
             {
                 while (target.Count < range.FirstColumn + j) target.Add("");
                 var value = rows[i]![j]?.DeepClone();
-                // USER_ENTERED reads a leading apostrophe as "text"; RAW keeps everything as given.
-                if (input == "USER_ENTERED" && value is JsonValue v && v.TryGetValue<string>(out var s) && s.StartsWith('\'')) value = s[1..];
+                // USER_ENTERED reads a leading apostrophe as "text" and a leading "=" as a formula; RAW keeps everything as
+                // given, as text.
+                if (value is JsonValue v && v.TryGetValue<string>(out var s))
+                {
+                    if (input == "USER_ENTERED" && s.StartsWith('\'')) value = Text(s[1..]);
+                    else if (input == "RAW") value = Text(s);
+                }
                 target[range.FirstColumn - 1 + j] = value;
             }
         }
@@ -251,13 +315,33 @@ internal sealed class FakeGoogle
         return FakeHandler.Json("{}");
     }
 
-    JsonArray Grid(A1Range r)
+    // A cell of text: a string, but one starting with "=" is kept apart from a formula ({text}), as Google keeps them.
+    public static JsonNode Text(string text) => text.StartsWith('=') ? new JsonObject { ["text"] = text } : JsonValue.Create(text)!;
+    // A cell as spreadsheets.get gives it with userEnteredValue: text, a formula, a number or true/false; {} when empty.
+    static JsonObject Entered(JsonNode? cell) => cell switch
+    {
+        JsonObject text => new() { ["userEnteredValue"] = new JsonObject { ["stringValue"] = (string?)text["text"] } },
+        JsonValue v when v.TryGetValue<string>(out var s) => s.Length == 0 ? new()
+            : new() { ["userEnteredValue"] = new JsonObject { [s.StartsWith('=') ? "formulaValue" : "stringValue"] = s } },
+        JsonValue v when v.TryGetValue<bool>(out var b) => new() { ["userEnteredValue"] = new JsonObject { ["boolValue"] = b } },
+        JsonValue v => new() { ["userEnteredValue"] = new JsonObject { ["numberValue"] = v.DeepClone() } },
+        _ => new(),
+    };
+    // A cell as a read renders it: text as it is either way, a formula as itself (FORMULA) or as its value (UNFORMATTED_VALUE).
+    static JsonNode? Shown(JsonNode? cell, string render) => cell switch
+    {
+        JsonObject text => JsonValue.Create((string)text["text"]!),
+        JsonValue v when render == "UNFORMATTED_VALUE" && v.TryGetValue<string>(out var f) && f.StartsWith('=') => JsonValue.Create($"value of {f}"),
+        _ => cell?.DeepClone(),
+    };
+
+    JsonArray Grid(A1Range r, string render = "FORMULA")
     {
         var result = new JsonArray();
         for (var i = r.FirstRow - 1; i < Math.Min(Sheet.Count, r.LastRow); i++)
         {
             var row = new JsonArray();
-            for (var j = r.FirstColumn - 1; j < Math.Min(Sheet[i].Count, r.LastColumn); j++) row.Add(Sheet[i][j]?.DeepClone());
+            for (var j = r.FirstColumn - 1; j < Math.Min(Sheet[i].Count, r.LastColumn); j++) row.Add(Shown(Sheet[i][j], render));
             result.Add(row);
         }
         return result;

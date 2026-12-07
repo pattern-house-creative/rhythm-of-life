@@ -21,7 +21,7 @@ public sealed record ModelMove(Guid Id, Guid Connection, string Thread, string R
 // and the moves of followed threads (model_moves). Limits and moves are written only through their database functions
 // (105), as the caller: the engine's dispatch login unless another is named (the operator's, or the app's for a person's
 // switch).
-public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
+public sealed partial class ModelStore(NpgsqlDataSource source, Guid? caller = null)
 {
     public NpgsqlDataSource Source => source;
     Guid? engine;
@@ -31,30 +31,69 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
 
     public async Task<JsonObject?> Column(Guid connection, CancellationToken ct) => (await ReadPool(connection, ct)).Column;
 
-    async Task<(bool Configured, JsonObject? Column, JsonObject? Refused)> ReadPool(Guid connection, CancellationToken ct)
+    async Task<(bool Configured, JsonObject? Column, JsonObject? Refused, JsonObject? Rules, JsonObject? Foreign)> ReadPool(Guid connection, CancellationToken ct)
     {
-        await using var cmd = source.CreateCommand("SELECT model_pool::text, refused_options::text FROM dispatch_settings WHERE connection_id=@c");
+        await using var cmd = source.CreateCommand("""
+            SELECT model_pool::text,refused_options::text,project_rules::text,(
+              SELECT jsonb_object_agg(r.key,jsonb_build_object('lead',r.value ?| ARRAY['leadRoute','lead'],
+                'worker',r.value ?| ARRAY['workerRoute','worker']))::text
+              FROM dispatch_settings other CROSS JOIN LATERAL jsonb_each(other.project_rules) r
+              WHERE other.connection_id<>@c AND r.value ?| ARRAY['leadRoute','workerRoute','lead','worker'])
+            FROM dispatch_settings WHERE connection_id=@c
+            """);
         cmd.Parameters.AddWithValue("c", connection);
         await using var row = await cmd.ExecuteReaderAsync(ct);
-        if (!await row.ReadAsync(ct)) return (false, null, null);
-        return (true, row.IsDBNull(0) ? null : JsonNode.Parse(row.GetString(0))?.AsObject(), JsonNode.Parse(row.GetString(1))?.AsObject());
+        if (!await row.ReadAsync(ct)) return (false, null, null, null, null);
+        return (true, row.IsDBNull(0) ? null : JsonNode.Parse(row.GetString(0))?.AsObject(), JsonNode.Parse(row.GetString(1))?.AsObject(), JsonNode.Parse(row.GetString(2))?.AsObject(),
+            row.IsDBNull(3) ? null : JsonNode.Parse(row.GetString(3))?.AsObject());
     }
 
     // The pool in force for a T3 and what it offers now: the saved one, else the one built from T3's listing. Each T3 with
     // dispatch settings keeps its own pool; another T3 has the one built from its own listing. An auto pool that changed is
     // written back, so the claim check (dispatch_claim_guard, work_lane_admits) reads its targets and their families.
     // write false: nothing is written back (a caller inside a transaction that holds the settings row).
-    public async Task<(Pool Pool, ModelOffer Offer)> Pool(T3Runtime runtime, Connection connection, CancellationToken ct, bool write = true)
+    public async Task<(Pool Pool, ModelOffer Offer)> Pool(T3Runtime runtime, Connection connection, CancellationToken ct, bool write = true, JsonObject? requested = null)
     {
-        var (mine, column, refused) = await ReadPool(connection.Id, ct);
+        var (mine, column, refused, rules, foreign) = await ReadPool(connection.Id, ct);
         var writes = mine && write;
         IReadOnlyList<PoolTarget>? saved = null;
         try { var (targets, auto, _, _, _) = ModelPool.Stored(column); saved = auto ? null : targets; }
         catch (FormatException) { }
-        var offer = await runtime.Offer(connection, saved ?? [], ct);
-        if (offer.Known && writes) await KeepOffer(connection.Id, offer, saved, ct);
+        var wanted = (saved ?? []).ToList();
+        if (column?["routing"] is JsonObject routing)
+        {
+            if (requested?["instance"] is JsonValue account && account.TryGetValue<string>(out var instance)
+                && ModelPool.InstancePattern().IsMatch(instance) && requested["model"] is JsonValue name
+                && name.TryGetValue<string>(out var modelId) && ModelPool.ModelPattern().IsMatch(modelId))
+                wanted.Add(new("",instance,null,modelId));
+            var accounts = (routing["pools"] as JsonObject ?? []).SelectMany(p => (p.Value as JsonArray ?? []).OfType<JsonObject>()).ToArray();
+            foreach (var member in accounts)
+                if ((string?)member["instance"] is { } i && (string?)member["model"] is { } m) wanted.Add(new("",i,null,m));
+            await using (var chosen = source.CreateCommand("""
+                SELECT model_choice->>'instance',model_choice->>'model' FROM dispatch_leads WHERE connection_id=@c AND state<>'closed' AND model_choice IS NOT NULL
+                UNION SELECT a.model_choice->>'instance',a.model_choice->>'model' FROM work_approvals a JOIN dispatch_leads d ON d.id=a.lead
+                  WHERE d.connection_id=@c AND d.state<>'closed' AND a.withdrawn_at IS NULL AND a.model_choice IS NOT NULL
+                UNION SELECT DISTINCT t.provider,t.model FROM agent_threads t WHERE t.connection_id=@c AND t.gone_at IS NULL AND NOT t.archived
+                  AND t.provider IS NOT NULL AND t.model IS NOT NULL AND (dispatch_thread(@c,t.thread_id)
+                    OR EXISTS(SELECT FROM dispatch_settings s WHERE s.connection_id=@c AND s.orchestrator=t.thread_id))
+                """))
+            {
+                chosen.Parameters.AddWithValue("c",connection.Id);
+                await using var records = await chosen.ExecuteReaderAsync(ct);
+                while (await records.ReadAsync(ct)) wanted.Add(new("",records.GetString(0),null,records.GetString(1)));
+            }
+            foreach (var row in (rules ?? []).SelectMany(p => new[] { p.Value?["leadRoute"],p.Value?["workerRoute"] }).Append(routing["orchestrator"]).OfType<JsonObject>())
+            {
+                if ((string?)row["model"] is not { } model) continue;
+                var src = (string?)row["source"] ?? "";
+                var instances = src.StartsWith("account:",StringComparison.Ordinal) ? new[] { src[8..] } : accounts.Select(m => (string)m["instance"]!);
+                foreach (var i in instances) wanted.Add(new("",i,null,model));
+            }
+        }
+        var offer = await runtime.Offer(connection, wanted, ct);
+        if (offer.Known && writes) await KeepOffer(connection.Id, offer, wanted, ct);
         Pool pool;
-        try { pool = ModelPool.Resolve(column, offer, refused); }
+        try { pool = ModelPool.Resolve(column, offer, refused) with { ProjectRules = rules, ForeignRules=foreign }; }
         catch (FormatException) { return (ModelPool.Empty, offer); }
         // A target saved while T3 did not list its instance gets its driver (so its family) once T3 lists it.
         if (writes && !pool.Auto && offer.Known && column is not null && pool.Targets.Any(t => t.Driver is null && offer.Instance(t.Instance) is not null))
@@ -67,7 +106,7 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
             cmd.Parameters.AddWithValue("c", connection.Id);
             await cmd.ExecuteNonQueryAsync(ct);
         }
-        if (pool.Auto && pool.Targets.Count > 0 && writes)
+        if (pool.Auto && pool.Routing is null && pool.Targets.Count > 0 && writes)
         {
             var written = column?["targets"] is JsonArray old ? old.ToJsonString() : null;
             var now = new JsonArray([.. pool.Targets.Select(t => (JsonNode)t.Json(auto: true))]);
@@ -88,7 +127,7 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
     // when it changed or is older than T3Runtime.OfferFor. An answer too long for the column keeps only the pool's models
     // (and each instance's first), and one still too long is not kept: the move pass and decisions never fail on it.
     public const int MaxOffer = 60000;
-    async Task KeepOffer(Guid connection, ModelOffer offer, IReadOnlyList<PoolTarget>? saved, CancellationToken ct)
+    internal async Task KeepOffer(Guid connection, ModelOffer offer, IReadOnlyList<PoolTarget>? saved, CancellationToken ct)
     {
         JsonObject Kept(JsonObject json) => new() { ["connection"] = connection.ToString("D"), ["at"] = T3Runtime.Instant(DateTimeOffset.UtcNow), ["offer"] = json };
         // The column's check counts jsonb's own text, which spaces each separator: counted here the same way.
@@ -122,8 +161,8 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
     public async Task<(Pool Pool, ModelOffer Offer, DateTimeOffset? At)> KeptPool(Guid connection, CancellationToken ct)
     {
         var (offer, at) = await KeptOffer(connection, ct);
-        var (_, column, refused) = await ReadPool(connection, ct);
-        return (ModelPool.Resolve(column, offer, refused), offer, at);
+        var (_, column, refused, rules, foreign) = await ReadPool(connection, ct);
+        return (ModelPool.Resolve(column, offer, refused) with { ProjectRules = rules, ForeignRules=foreign }, offer, at);
     }
 
     // The operator (or a page where page settings let it: by "page") saves a T3's pool: targets (null keeps the auto pool),
@@ -132,22 +171,43 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
     public async Task SavePool(Guid principal, Guid connection, IReadOnlyList<PoolTarget>? targets, IReadOnlyList<string> reserve, string? orchestrator,
         CancellationToken ct, string by = "operator", (bool Check, string? Revision) expected = default)
     {
+        var existing = await Column(connection,ct);
+        var importing = existing?["routing"] is not null;
+        if (importing && targets is null)
+        {
+            var (offer,_) = await KeptOffer(connection,ct);
+            targets = ModelPool.Auto(offer,reserve);
+            if (targets.Count == 0) throw new ConnectorRefused("Read the connected account catalog before importing a legacy auto pool.");
+        }
         var pool = new JsonObject();
         if (targets is not null) pool["targets"] = new JsonArray([.. targets.Select(t => (JsonNode)t.Json())]);
         if (reserve.Count > 0) pool["reserveInstances"] = new JsonArray([.. reserve.Select(r => (JsonNode)r)]);
         if (orchestrator is not null) pool["orchestrator"] = orchestrator;
         await using var cmd = source.CreateCommand("""
-            WITH k AS (UPDATE dispatch_settings SET model_pool=@pool::jsonb||jsonb_build_object('savedAt',to_char(
+            WITH k AS (UPDATE dispatch_settings SET model_pool=@pool::jsonb||
+                CASE WHEN @import THEN jsonb_build_object('routing',dispatch_migrate_pools(@pool::jsonb),'legacyImport',true) ELSE '{}'::jsonb END||
+                jsonb_build_object('savedAt',to_char(
                 greatest(clock_timestamp(),(model_pool->>'savedAt')::timestamptz+interval '1 millisecond') AT TIME ZONE 'UTC',
                 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),refused_options='{}',changed_by=@p,changed_at=now() WHERE connection_id=@c
+                AND (NOT coalesce(model_pool ? 'routing',false) OR model_pool->>'legacyImport'='true'
+                  OR model_pool-'legacyAuto'=jsonb_build_object('routing',dispatch_migrate_pools(NULL))
+                    AND NOT EXISTS(SELECT FROM jsonb_each(project_rules) r WHERE r.value ?| ARRAY['leadRoute','workerRoute']))
+                AND model_pool IS NOT DISTINCT FROM @prior::jsonb
                 AND (NOT @check OR model_pool->>'savedAt' IS NOT DISTINCT FROM @rev::text) RETURNING mode,model_pool)
-            INSERT INTO dispatch_log(principal_id,event,mode,connection_id,detail) SELECT @p,'configured',mode,@c,jsonb_build_object('modelPool',model_pool,'by',@by::text) FROM k
+            INSERT INTO dispatch_log(principal_id,event,mode,connection_id,detail) SELECT @p,'configured',mode,@c,jsonb_build_object('modelPool',model_pool-'routing'-'legacyImport','by',@by::text) FROM k
             """);
         cmd.Parameters.AddWithValue("pool", pool.ToJsonString()); cmd.Parameters.AddWithValue("p", principal); cmd.Parameters.AddWithValue("c", connection);
         cmd.Parameters.AddWithValue("by", by); cmd.Parameters.AddWithValue("check", expected.Check);
+        cmd.Parameters.AddWithValue("import",importing);
+        Text(cmd,"prior",existing?.ToJsonString());
         cmd.Parameters.Add(new("rev", NpgsqlDbType.Text) { Value = (object?)expected.Revision ?? DBNull.Value });
         if (await cmd.ExecuteNonQueryAsync(ct) == 0)
-            throw new ConnectorRefused(expected.Check && await Configured(connection, ct) ? AgentTeam.StalePool : "Dispatch is not configured for that T3 (rhythm dispatch configure --connection <id>).");
+        {
+            if (!await Configured(connection,ct)) throw new ConnectorRefused("Dispatch is not configured for that T3 (rhythm dispatch configure --connection <id>).");
+            if (!JsonNode.DeepEquals(existing,await Column(connection,ct)) || expected.Check && expected.Revision != (string?)existing?["savedAt"])
+                throw new ConnectorRefused(AgentTeam.StalePool);
+            throw new ConnectorRefused("This T3 has saved role account policies. Use dispatch routing to edit them.");
+        }
     }
 
     // T3 refused a launch on a target for the model options it sent (T3Runtime.OptionsRefused): the target is passed over by
@@ -189,6 +249,48 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
         return Pin.Parse(await cmd.ExecuteScalarAsync(ct) as string);
     }
 
+    // The lead pin of the project a running lead of this T3 leads from this thread, or none (no running lead there).
+    public async Task<Pin?> RunningLeadPin(Guid connection, string thread, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("""
+            SELECT dispatch_rule(project_id,'lead')#>>'{}' FROM dispatch_leads
+            WHERE connection_id=@c AND thread=@t AND state='running' ORDER BY created_at LIMIT 1
+            """);
+        cmd.Parameters.AddWithValue("c", connection); cmd.Parameters.AddWithValue("t", thread);
+        return Pin.Parse(await cmd.ExecuteScalarAsync(ct) as string);
+    }
+
+    // The requirement a followed thread runs under before Rhythm starts its next turn (docs/dev/model-pool.md, Moves): a
+    // worker's require pin inherited from its project, or a running lead's project lead pin when that requires. Else none.
+    public async Task<(Pin Pin, string Role)?> Required(Guid connection, string thread, CancellationToken ct)
+    {
+        var rules = await WorkerPins(connection, thread, ct);
+        if (rules.InheritsRequire) return (rules.Effective()!, "worker");
+        return await RunningLeadPin(connection, thread, ct) is { Require: true } lead ? (lead, "lead") : null;
+    }
+
+    // A project's worker pin (its dispatch rule worker), or none: the pin of its tickets that carry none of their own.
+    public async Task<Pin?> WorkerPin(Guid project, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT dispatch_rule(@p,'worker')#>>'{}'");
+        cmd.Parameters.AddWithValue("p", project);
+        return Pin.Parse(await cmd.ExecuteScalarAsync(ct) as string);
+    }
+
+    // The worker pins of these projects (each with one), read once for a brief or an arrival's tickets.
+    public async Task<IReadOnlyDictionary<Guid, Pin>> ProjectWorkerPins(IEnumerable<Guid> projects, CancellationToken ct)
+    {
+        var found = new Dictionary<Guid, Pin>();
+        var ids = projects.Distinct().ToArray();
+        if (ids.Length == 0) return found;
+        await using var cmd = source.CreateCommand("SELECT p,dispatch_rule(p,'worker')#>>'{}' FROM unnest(@ids) p");
+        cmd.Parameters.AddWithValue("ids", ids);
+        await using var rows = await cmd.ExecuteReaderAsync(ct);
+        while (await rows.ReadAsync(ct))
+            if (Pin.Parse(S(rows, 1)) is { } pin) found.Add(rows.GetGuid(0), pin);
+        return found;
+    }
+
     // A project's lead pin, set (or cleared) through its rules on the T3 that keeps them.
     public async Task SetLeadPin(Guid principal, Guid connection, Guid project, Pin? pin, CancellationToken ct)
     {
@@ -200,23 +302,24 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
     }
 
     // The target a lead's launch was picked on, recorded on its row before it is sent.
-    public async Task Picked(Guid lead, PickedTarget target, CancellationToken ct)
+    public async Task Picked(Guid lead, PickedTarget target, CancellationToken ct, string? reason = null)
     {
         await using var cmd = source.CreateCommand("""
-            UPDATE dispatch_leads SET provider=@p,model=@m,effort=@e,picked_target=@t,picked_option=@o,pool_revision=@r
+            UPDATE dispatch_leads SET provider=@p,model=@m,effort=@e,picked_target=@t,picked_option=@o,pool_revision=@r,
+                model_resolution=jsonb_build_object('instance',@p::text,'model',@m::text,'effort',@e::text,'reason',@why::text)
             WHERE id=@l AND state='launching'
             """);
         cmd.Parameters.AddWithValue("l", lead); cmd.Parameters.AddWithValue("p", target.Instance); cmd.Parameters.AddWithValue("m", target.Model);
-        Text(cmd, "e", target.Effort); Text(cmd, "t", target.Name); Text(cmd, "o", target.Option); Text(cmd, "r", target.PoolRevision);
+        Text(cmd, "e", target.Effort); Text(cmd, "t", target.Name); Text(cmd, "o", target.Option); Text(cmd, "r", target.PoolRevision); Text(cmd,"why",reason);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
     // ---- limits ----
 
-    const string LimitColumns = "instance,model,usage_window,until,until_from,guesses,set_by,thread,run,observed_at";
+    const string LimitColumns = "instance,model,usage_window,until,until_from,guesses,set_by,thread,run,observed_at,last_tried_at";
 
     static ModelLimit ReadLimit(NpgsqlDataReader r) => new(r.GetString(0), r.GetString(1), S(r, 2), r.GetFieldValue<DateTimeOffset>(3), r.GetString(4),
-        r.GetInt32(5), r.GetString(6), S(r, 7), S(r, 8), r.GetFieldValue<DateTimeOffset>(9));
+        r.GetInt32(5), r.GetString(6), S(r, 7), S(r, 8), r.GetFieldValue<DateTimeOffset>(9), T(r, 10));
 
     // A T3's limits: the live ones, or (all) every key it has had.
     public async Task<IReadOnlyList<ModelLimit>> Limits(Guid connection, CancellationToken ct, bool all = false)
@@ -261,6 +364,25 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
         return (int)(await cmd.ExecuteScalarAsync(ct))!;
     }
 
+    public async Task RecoverLimits(Guid connection, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT model_limits_recover(@p,@c)");
+        cmd.Parameters.AddWithValue("p", await Caller(ct));
+        cmd.Parameters.AddWithValue("c", connection);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task<bool> TryLimitedTarget(Guid connection, PickedTarget target, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("SELECT model_limit_try(@p,@c,@i,@m,@interval)");
+        cmd.Parameters.AddWithValue("p", await Caller(ct));
+        cmd.Parameters.AddWithValue("c", connection);
+        cmd.Parameters.AddWithValue("i", target.Instance);
+        cmd.Parameters.AddWithValue("m", target.Model);
+        cmd.Parameters.AddWithValue("interval", ModelLimit.RetryInterval);
+        return await cmd.ExecuteScalarAsync(ct) is true;
+    }
+
     // Whether a run on this T3's (instance, model) (any model of the instance for '*') was asked for after a time and did not
     // fail: a target whose guessed limit has run out is proven to have usage again.
     public async Task<bool> Proven(Guid connection, string instance, string model, DateTimeOffset since, CancellationToken ct)
@@ -297,6 +419,22 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
         var found = new List<ModelMove>();
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct)) found.Add(ReadMove(r));
+        return found;
+    }
+
+    // Each of these threads' newest move (Moves with a thread and a limit of one), for a T3's sessions in one read.
+    public async Task<Dictionary<string, ModelMove>> LatestMoves(Guid connection, IReadOnlyCollection<string> threads, CancellationToken ct)
+    {
+        var found = new Dictionary<string, ModelMove>(StringComparer.Ordinal);
+        if (threads.Count == 0) return found;
+        await using var cmd = source.CreateCommand($"""
+            SELECT DISTINCT ON (thread) {MoveColumns} FROM model_moves WHERE connection_id=@c AND thread=ANY(@t)
+            ORDER BY thread,created_at DESC,id
+            """);
+        cmd.Parameters.AddWithValue("c", connection);
+        cmd.Parameters.Add(new("t", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = threads.ToArray() });
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct)) { var move = ReadMove(r); found[move.Thread] = move; }
         return found;
     }
 
@@ -392,6 +530,8 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
         await using var cmd = source.CreateCommand("""
             SELECT thread,'lead',project_id FROM dispatch_leads WHERE connection_id=@c AND state='running' AND thread IS NOT NULL
             UNION ALL SELECT orchestrator,'orchestrator',NULL FROM dispatch_settings WHERE connection_id=@c AND orchestrator IS NOT NULL
+            UNION ALL SELECT DISTINCT b.worker,'worker',b.project_id FROM dispatch_bound_work b
+              WHERE b.connection_id=@c AND b.worker<>b.lead AND dispatch_thread(@c,b.worker)
             UNION ALL SELECT DISTINCT ON (t) t,'worker',l.project_id FROM work_lanes l CROSS JOIN unnest(l.threads) t
               WHERE l.state='open' AND l.connection_id=@c AND dispatch_thread(@c,t)
                 AND NOT EXISTS(SELECT 1 FROM dispatch_leads d WHERE d.connection_id=@c AND d.thread=t AND d.state<>'closed')
@@ -409,25 +549,48 @@ public sealed class ModelStore(NpgsqlDataSource source, Guid? caller = null)
     public async Task<string?> RoleOf(Guid connection, string thread, CancellationToken ct) =>
         (await Followed(connection, ct)).Where(f => f.Thread == thread).Select(f => f.Role).FirstOrDefault();
 
-    // The pins of the tickets of the open lanes a worker thread works in, in ticket order, and those lanes' branches.
-    public async Task<(IReadOnlyList<Pin?> Pins, IReadOnlyList<string> Branches)> WorkerPins(Guid connection, string thread, CancellationToken ct)
+    // The pins of the tickets of the open lanes a worker thread works in, in ticket order (each ticket's own, else its
+    // project's worker pin), and those lanes' branches.
+    public sealed record WorkerRules(IReadOnlyList<Pin?> Pins, IReadOnlyList<string> Branches, bool InheritsRequire)
+    {
+        public Pin? Effective()
+        {
+            try { return ModelPool.Bundle(Pins); }
+            catch (ConnectorRefused) when (!InheritsRequire) { return Pins.FirstOrDefault(p => p is { Require: true }); }
+        }
+    }
+
+    public async Task<WorkerRules> WorkerPins(Guid connection, string thread, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("""
-            SELECT m.tags,l.branch FROM work_lanes l CROSS JOIN unnest(l.tickets) t JOIN memories m ON m.id=t
+            SELECT m.tags,l.branch,dispatch_rule(m.project_id,'worker')#>>'{}' FROM work_lanes l CROSS JOIN unnest(l.tickets) t JOIN memories m ON m.id=t
             WHERE l.state='open' AND l.connection_id=@c AND @t=ANY(l.threads) AND dispatch_thread(@c,@t)
+              AND NOT EXISTS(SELECT 1 FROM dispatch_leads d WHERE d.connection_id=@c AND d.thread=@t AND d.state<>'closed')
+              AND NOT EXISTS(SELECT 1 FROM dispatch_settings s WHERE s.connection_id=@c AND s.orchestrator=@t)
               AND EXISTS(SELECT 1 FROM work_approvals a WHERE a.ticket=t AND a.withdrawn_at IS NULL AND a.lead IS NOT NULL)
             ORDER BY l.opened_at,t
             """);
         cmd.Parameters.AddWithValue("c", connection); cmd.Parameters.AddWithValue("t", thread);
         var pins = new List<Pin?>();
         var branches = new List<string>();
+        var inheritsRequire = false;
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
-            pins.Add(Pin.Of(r.GetFieldValue<string[]>(0)));
+            var own = Pin.Of(r.GetFieldValue<string[]>(0));
+            var project = Pin.Parse(S(r, 2));
+            pins.Add(own ?? project);
+            inheritsRequire |= own is null && project is { Require: true };
             if (S(r, 1) is { } branch && !branches.Contains(branch)) branches.Add(branch);
         }
-        return (pins, branches);
+        return new(pins, branches, inheritsRequire);
+    }
+
+    public async Task CheckedLaunch(Guid connection, string thread, CancellationToken ct)
+    {
+        await using var cmd = source.CreateCommand("UPDATE agent_threads SET worker_launch_checked=true WHERE connection_id=@c AND thread_id=@t AND NOT worker_launch_checked");
+        cmd.Parameters.AddWithValue("c", connection); cmd.Parameters.AddWithValue("t", thread);
+        await cmd.ExecuteNonQueryAsync(ct);
     }
 
     // Whether a stop of this run was read already: its own key, or a waiting move that follows it (model_move_rebase).

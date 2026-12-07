@@ -33,7 +33,7 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
     // The titles of the stars among `graphIds` this reader can see now.
     public async Task<IReadOnlyDictionary<string, string>> Stars(Guid principal, IEnumerable<string> graphIds, CancellationToken ct)
     {
-        var records = Shown((await host.Readable(principal, ct)).View);
+        var records = Shown((await host.Readable(principal, ct, links: false)).View);
         return graphIds.Distinct(StringComparer.Ordinal).Where(records.ContainsKey).ToDictionary(id => id, id => records[id].Title, StringComparer.Ordinal);
     }
 
@@ -47,7 +47,7 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
         var records = new Dictionary<string, DiscoveryRecord>(StringComparer.Ordinal);
         if (feeds.Any(f => f.Kind is not ("log" or "memories" or "projects" or "sessions" or "team")))
         {
-            (var view, config) = await host.Readable(principal, ct);
+            (var view, config) = await host.Readable(principal, ct, links: false);
             records = Shown(view);
         }
         var result = new JsonObject(); var used = 0;
@@ -62,7 +62,7 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
                 : feed.Kind == "memories" ? await MemoriesFeed(principal, feed, preview, ct)
                 : record is null ? Unavailable(feed, null, "This star isn't on the map now.")
                 : await One(principal, feed, record, config!, ct);
-            return (feed, record, payload: preview && feed.Kind is not ("memories" or "projects" or "sessions" or "team") ? Preview(payload) : payload);
+            return (feed, record, payload: preview && feed.Kind is not ("memories" or "projects" or "sessions" or "team") ? Preview(feed, payload) : payload);
         }));
         foreach (var (feed, record, read1) in read)
         {
@@ -136,6 +136,13 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
         {
             var projects = await new MemoryStore(db.Source).Projects(principal, new(PortfolioOnly: true), ct);
             payload["status"] = "ok";
+            // Who reads it: the person its reader speaks for, named as a work item names a person it is assigned to, so a
+            // page's Yours means the person viewing; null for a reader that speaks for no one (the household view).
+            await using (var cmd = db.Source.CreateCommand("SELECT person_id FROM principals WHERE id=@p"))
+            {
+                cmd.Parameters.AddWithValue("p", principal);
+                payload["viewer"] = await cmd.ExecuteScalarAsync(ct) is string person ? new JsonObject { ["kind"] = "person", ["name"] = person } : null;
+            }
             var list = new JsonArray([.. projects.Select(p => (JsonNode)new JsonObject
             {
                 ["id"] = p.Id, ["slug"] = p.Slug, ["name"] = p.Name,
@@ -152,6 +159,34 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
                     Console.Error.WriteLine($"The projects feed left out each project's dispatch rules: {e.GetType().Name}: {e.Message}");
                     foreach (var p in list.OfType<JsonObject>()) p.Remove("rules");
                 }
+            // Each project's charter, its versions and the suggestion waiting for it (migration 132, Charters.cs): read on its
+            // own, like the rules; a fault leaves every project without one.
+            try
+            {
+                if (StandInFault.Value == "charter") throw new InvalidOperationException("A stand-in fault.");
+                await new Charters(db.Source).AddCharters(list, principal, ct);
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"The projects feed left out each project's charter: {e.GetType().Name}: {e.Message}");
+                foreach (var p in list.OfType<JsonObject>()) p.Remove("charter");
+            }
+            // Each project's releases (release history, MemoryReleases.cs): what waits to go out and what went out in each
+            // version, as this reader reads them. Read on its own, like the charter; a fault leaves every project without
+            // them, which the page says it can't read.
+            if (MemorySettings.WorkOn(Settings))
+                try
+                {
+                    if (StandInFault.Value == "releases") throw new InvalidOperationException("A stand-in fault.");
+                    var releases = await new MemoryStore(db.Source).Releases(principal, [.. projects.Select(p => p.Id)], ct);
+                    foreach (var (p, node) in projects.Zip(list.OfType<JsonObject>()))
+                        if (releases.TryGetValue(p.Id, out var r)) node["releases"] = r;
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The projects feed left out each project's releases: {e.GetType().Name}: {e.Message}");
+                    foreach (var p in list.OfType<JsonObject>()) p.Remove("releases");
+                }
             payload["projects"] = list;
             try
             {
@@ -162,6 +197,21 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
             {
                 Console.Error.WriteLine($"The projects feed left out whether Good to go works here: {e.GetType().Name}: {e.Message}");
                 payload.Remove("goodToGo");
+            }
+            // The grill's record over the look-backs its reader answered (migration 136): read on its own, like goodToGo.
+            try
+            {
+                if (StandInFault.Value == "grillRecord") throw new InvalidOperationException("A stand-in fault.");
+                var record = await GrillIdeas.Record(db.Source, principal, ct);
+                payload["grillRecord"] = new JsonObject
+                {
+                    ["counted"] = record.Counted, ["right"] = record.Right, ["tooHarsh"] = record.TooHarsh, ["tooSoft"] = record.TooSoft, ["line"] = record.Line,
+                };
+            }
+            catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                Console.Error.WriteLine($"The projects feed left out the grill's record: {e.GetType().Name}: {e.Message}");
+                payload.Remove("grillRecord");
             }
             // Whether Grill it is set up on this install (migration 114): read on its own, like goodToGo.
             try
@@ -355,7 +405,7 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
             var entries = new List<JsonObject>();
             var today = RhythmConfig.Current.Today();
             await using (var cmd = Database.Command(c, tx, $"""
-                SELECT r.id,r.local_date,r.metadata->>'type',coalesce(r.metadata->>'note',''),r.indexed_at,m.metric,m.unit,m.value FROM resources r
+                SELECT r.id,r.local_date,r.metadata->>'type',coalesce(r.metadata->>'note',''),r.indexed_at,m.metric,m.unit,m.value,r.metadata->>'by' FROM resources r
                   LEFT JOIN measurements m ON m.resource_id=r.id AND m.sample_key='value'
                 WHERE {Own} AND r.provider='log' AND r.subject_id=@s AND r.metadata->>'log'=@log AND r.local_date>=@from
                 ORDER BY r.local_date DESC,r.indexed_at DESC,r.id LIMIT @limit+1
@@ -371,6 +421,9 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
                         else { entry["metric"] = reader.GetString(5); entry["unit"] = reader.GetString(6); entry["value"] = reader.GetDouble(7); }
                     }
                     if (reader.GetString(3) is { Length: > 0 } note) entry["note"] = note;
+                    // Written by a share's guest, someone outside the household (docs/security.md, The guest door): said on
+                    // the entry, so a reader, an AI client among them, never takes its note for the household's own words.
+                    if (!reader.IsDBNull(8) && reader.GetString(8) == "guest") entry["by"] = "guest";
                     entries.Add(entry);
                 }
             await tx.CommitAsync(ct);
@@ -468,7 +521,55 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
                 {
                     Console.Error.WriteLine($"The memories feed left out each card's filed: {e.GetType().Name}: {e.Message}");
                 }
-            payload["memories"] = new JsonArray([.. found.Items.Select(m => (JsonNode)Memory(m, work, ledger, closing, statuses, noting, grilling, filings))]);
+            // A goal says so, with its number of done-lines (migration 134). Read on its own: a fault leaves every card's goal null.
+            IReadOnlyDictionary<Guid, int> goals = new Dictionary<Guid, int>();
+            if (work)
+                try { goals = await new Connectors.DispatchStore(db.Source).Goals(items, ct); }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The memories feed left out each card's goal: {e.GetType().Name}: {e.Message}");
+                }
+            // A goal's report: the checker's newest look of each number and what it found (migration 135). Read on its own too.
+            IReadOnlyDictionary<Guid, JsonArray> reports = new Dictionary<Guid, JsonArray>();
+            if (work && goals.Count > 0)
+                try { reports = await new Connectors.DispatchStore(db.Source).Reports([.. goals.Keys], ct); }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The memories feed left out each goal's report: {e.GetType().Name}: {e.Message}");
+                }
+            // A goal's done-lines, each with where it stands, and its Learn question (migration 137). Read on its own too: a
+            // fault leaves each goal's lines empty and its learn null.
+            IReadOnlyDictionary<Guid, Connectors.DispatchStore.GoalPage> pages = new Dictionary<Guid, Connectors.DispatchStore.GoalPage>();
+            if (work && goals.Count > 0)
+                try
+                {
+                    if (StandInFault.Value == "work.goal") throw new InvalidOperationException("A stand-in fault.");
+                    pages = await new Connectors.DispatchStore(db.Source).GoalPages([.. goals.Keys], ct);
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The memories feed left out each goal's done-lines and Learn question: {e.GetType().Name}: {e.Message}");
+                }
+            // An idea of the ideas inbox says what its grills ended on and whether Grill it starts one now (migration 136). Read on
+            // its own: a fault leaves every card's idea out.
+            IReadOnlyDictionary<Guid, JsonObject> ideas = new Dictionary<Guid, JsonObject>();
+            Guid[] others = [.. found.Items.Where(m => m.Memory.Work is null).Select(m => m.Memory.Id)];
+            if (others.Length > 0)
+                try
+                {
+                    if (StandInFault.Value == "idea") throw new InvalidOperationException("A stand-in fault.");
+                    ideas = await Ideas(principal, others, ct);
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    Console.Error.WriteLine($"The memories feed left out each idea's grill: {e.GetType().Name}: {e.Message}");
+                }
+            payload["memories"] = new JsonArray([.. found.Items.Select(m =>
+            {
+                var item = Memory(m, work, ledger, closing, statuses, noting, grilling, filings, goals, reports, pages);
+                if (ideas.TryGetValue(m.Memory.Id, out var idea)) item["idea"] = idea;
+                return (JsonNode)item;
+            })]);
             payload["truncated"] = found.Count > limit;
             if (found.Items.Count < Math.Min(limit, found.Count)) payload["previewOf"] = Math.Min(limit, found.Count);
             return payload;
@@ -477,6 +578,28 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         { return Memories(feed, "unavailable", "These memories can't be read right now."); }
     }
+    // Each idea among these memories (GrillIdeas.Ideas): its verdicts, newest first, and whether Grill it starts a grill of it
+    // now (AgentTeam.IdeaGrilling; without agent sessions, why not). Other memories are left out.
+    async Task<IReadOnlyDictionary<Guid, JsonObject>> Ideas(Guid principal, IReadOnlyCollection<Guid> memories, CancellationToken ct)
+    {
+        var found = new Dictionary<Guid, JsonObject>();
+        var ideas = await GrillIdeas.Ideas(db.Source, principal, memories, ct);
+        if (ideas.Count == 0) return found;
+        var verdicts = await GrillIdeas.Verdicts(db.Source, [.. ideas], ct);
+        IReadOnlyDictionary<Guid, JsonObject> grilling = new Dictionary<Guid, JsonObject>();
+        if (adapters.Enabled.OfType<Connectors.ConnectorHost>().FirstOrDefault() is { } sessions)
+            grilling = await new Connectors.AgentTeam(db.Source, sessions.Runtime) { GrillTool = MemorySettings.GrillOn(Settings) }
+                .IdeaGrilling(principal, await Connectors.ConnectorStatus.Readable(db.Source, principal, ct), [.. ideas], ct);
+        foreach (var id in ideas)
+            found[id] = new JsonObject
+            {
+                ["grill"] = grilling.GetValueOrDefault(id)?.DeepClone()
+                    ?? new JsonObject { ["ok"] = false, ["reason"] = "Grill starts a T3 session, and agent sessions are off in this install.", ["session"] = null },
+                ["verdicts"] = new JsonArray([.. (verdicts.GetValueOrDefault(id) ?? []).Select(v => (JsonNode)GrillIdeas.Json(v))]),
+            };
+        return found;
+    }
+
     // A memories feed's payload before its memories: its filters as it reads them and its limit.
     static JsonObject Memories(DashboardFeed feed, string status, string? reason)
     {
@@ -501,11 +624,18 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
     // words; ok and reason: whether this reader may add one, as the status menu's refusal says; revision: the one a note
     // names}, migration 113); grill: for one in Backlog or Ready, while Grill is set
     // up, whether Grill it starts a T3 session on it now ({ok, reason, session}: AgentTeam.Grilling, migration 114), else
-    // null; and filed: for one the orchestrator or a lead filed ({by, approved, waiting, at}, migration 117), else null.
+    // null; filed: for one the orchestrator or a lead filed ({by, approved, waiting, at, goal, doneLine}, migrations 117 and
+    // 134), else null; and goal: for a goal, a milestone with two to five done-lines ({doneLines, report}, migration 134), else
+    // null. report: the fresh checker's newest look of each number (migration 135), [{look, state, findings: [{kind, route,
+    // doneLine, rule, why, answer, disputed}]}], empty before its first look. lines: each done-line with where it stands
+    // ([{line, text, state: met, unmet, yours or unchecked}], DispatchStore.GoalPages); learn: its Learn question
+    // (goal_learn_state, migration 137: {charter, waits, answer, line, at, asks, askAt, suggestion: {id, state}, unsuggested}),
+    // null when its project has no charter and it has no answer.
     // Never a hold: a feed gives no held memory.
     static JsonObject Memory(MemoryMatched found, bool work, IReadOnlyDictionary<Guid, JsonObject> ledger, IReadOnlyDictionary<Guid, Connectors.AgentTeam.Closable> closing,
         IReadOnlyDictionary<Guid, Connectors.AgentTeam.TicketStatus> statuses, IReadOnlyDictionary<Guid, (string Tells, string? Refusal)> noting,
-        IReadOnlyDictionary<Guid, JsonObject> grilling, IReadOnlyDictionary<Guid, JsonObject>? filings = null)
+        IReadOnlyDictionary<Guid, JsonObject> grilling, IReadOnlyDictionary<Guid, JsonObject>? filings = null, IReadOnlyDictionary<Guid, int>? goals = null,
+        IReadOnlyDictionary<Guid, JsonArray>? reports = null, IReadOnlyDictionary<Guid, Connectors.DispatchStore.GoalPage>? pages = null)
     {
         var m = found.Memory;
         return new JsonObject
@@ -527,13 +657,19 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
                     ["graphId"] = MemoryStars.Key(m.Subject, b.Id).GraphId, ["type"] = b.Type, ["state"] = b.State, ["priority"] = b.Priority })]),
                 ["dependencies"] = Counted(found.Depends ?? MemoryWorkDepends.None),
                 ["dispatch"] = ledger.GetValueOrDefault(m.Id)?.DeepClone(),
-                ["close"] = closing.TryGetValue(m.Id, out var shut)
-                    ? new JsonObject { ["ok"] = shut.Why is null, ["reason"] = shut.Why, ["revision"] = m.Revision, ["since"] = shut.Since } : null,
+                ["close"] = closing.TryGetValue(m.Id, out var shut) ? Connectors.AgentTeam.CloseCard(shut, m.Revision) : null,
                 ["status"] = statuses.TryGetValue(m.Id, out var status) ? Connectors.AgentTeam.StatusCard(status, m.Revision) : null,
                 ["note"] = noting.TryGetValue(m.Id, out var note)
                     ? new JsonObject { ["ok"] = note.Refusal is null, ["reason"] = note.Refusal, ["tells"] = note.Tells, ["revision"] = m.Revision } : null,
                 ["grill"] = grilling.GetValueOrDefault(m.Id)?.DeepClone(),
                 ["filed"] = filings?.GetValueOrDefault(m.Id)?.DeepClone(),
+                ["goal"] = goals is not null && goals.TryGetValue(m.Id, out var lines)
+                    ? new JsonObject
+                    {
+                        ["doneLines"] = lines, ["report"] = reports?.GetValueOrDefault(m.Id)?.DeepClone() ?? new JsonArray(),
+                        ["lines"] = pages?.GetValueOrDefault(m.Id)?.Lines.DeepClone() ?? new JsonArray(),
+                        ["learn"] = pages?.GetValueOrDefault(m.Id)?.Learn?.DeepClone(),
+                    } : null,
             } : null,
         };
     }
@@ -636,9 +772,13 @@ public sealed class DashboardFeeds(Database db, RelationshipHost host, AdapterRe
         return payload;
     }
 
-    // The same payload with fewer rows and less text, saying how much there is.
-    static JsonObject Preview(JsonObject full)
+    // The same payload with fewer rows and less text, saying how much there is. A contents feed whose page asked for its
+    // whole text (fullText) keeps it, and every sheet row, as the full read gives them: a card that needs the whole
+    // document, such as a plan whose weekly schedule starts past the first PreviewText characters, can't work from a cut.
+    // It is read once either way, and its size still counts toward the dashboard's MaxBytes; every other feed is cut.
+    internal static JsonObject Preview(DashboardFeed feed, JsonObject full)
     {
+        if (feed is { Kind: "contents", FullText: true }) return full;
         var payload = (JsonObject)full.DeepClone();
         if (payload["rows"] is JsonArray rows && rows.Count > PreviewRows)
         {

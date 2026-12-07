@@ -47,6 +47,9 @@ public sealed partial class ModelStatus(Database db, RhythmConfig config, Embedd
     // built from the same source answer the same and any change answers another. The connector host's install and
     // upgrade checks record it, to show the engine stayed the same build on both sides (docs/dev/connectors.md).
     public static string Build { get; } = typeof(ModelStatus).Assembly.ManifestModule.ModuleVersionId.ToString("N")[..12];
+    // When this engine process started: an update of the engine starts a new one, so a client whose session began before it
+    // holds the tool list of the engine before (get_sync_status; contracts/README.md 2.1, Answers across an update).
+    public static DateTimeOffset Started { get; } = new(System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime());
     public static int Schema { get; } = Database.Migrations().Select(m => MigrationNumber().Match(m.Version))
         .Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)).DefaultIfEmpty(0).Max();
 

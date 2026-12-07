@@ -1,7 +1,26 @@
+<meta name="rhythm-launcher-preview" content="1">
 <style>
-  /* Projects (starter version 5): Good to go and Undo on each card, Close on a card in Review that is yours to close, a
-     status menu on each card (set its status yourself, Not needed, or Delete), a project's ship rule and lead pin, and
-     plain words where a ticket can't be approved or closed and why. The rest of the look is style.html's. */
+  /* Projects (starter version 22): each ticket a compact card on the board, opened in a panel beside the board at 900px
+     of the page's own width and more, and full width with Back below that. The panel holds every control: Good to go and
+     Undo, Close on a ticket in Review that is yours to close, Grill it, a status menu (set its status yourself, Not needed,
+     or Delete), Add a note and Drop, with plain words where something isn't offered and why; a card keeps its one common
+     press (Good to go, Undo or Close). A goal (a milestone with done-lines) takes one Good to go for all its pieces, and
+     Stop goal; its panel lists its done-lines with which are met, and its report: what the checker found and how you
+     answered its Learn question, asked when you close it. A project's ship rule and lead pin, and its charter on a view of
+     its own. An idea in the ideas inbox opens the same way, with Grill it, the verdicts its grills ended on and, once a
+     verdict's day comes, its look-back. Version 17 brings the board tools of a household's own Projects page into the
+     template: a search, the filters Blocked, Yours and Needs a look, the order of the lanes, a project's board shown for
+     one milestone, lanes of eight cards with Show all, Choose several for Good to go on many tickets at once, each project's
+     counts, a card for each source the page reads, and in a ticket's panel when it is due, its tags and what needs it.
+     Version 18 adds the Releases view: each project's delivery targets, what waits to go out with Package these, and the
+     versions that went out. Version 19 asks for a code ticket's public release call where its project makes the calls:
+     Done in the status menu and Close take one of Ready, Keep private or Pending, picked with a tap beside the line.
+     Version 20 draws its own card in a corner of Home and on the launcher (the marker above opts into the launcher's own
+     preview): Active, Review and Ready as the board counts them, and one line on what waits on you. Version 21 makes Work
+     shorter and clearer: what waits on you first, then the work under way, with Backlog, the milestones and Done folded
+     behind their counts; one list on a narrow page, four columns on a wide one; filter chips that combine, come off with
+     one tap and are remembered on the device; and Grill it on each idea's card. Version 22 comes back at the same view,
+     sections and open ticket when a phone had to drop the page. The rest of the look is style.html's. */
   .strip { margin: 8px 0; padding: 8px 12px; border: 1px solid #415560; border-radius: 10px; font-size: 13px; color: #c7d6d9; background: #182630; }
   .rules { margin: 12px 0; padding: 10px 12px; border: 1px solid #2c3d47; border-radius: 12px; background: #15212a; }
   .rules h3 { font-family: var(--rhythm-display); font-size: 14px; margin: 0 0 6px; }
@@ -14,12 +33,13 @@
   .dl { font-size: 12.5px; color: #c7d6d9; margin: 4px 0 0; }
   .dl.warn { color: #e0b56a; }
   .dl.bad { color: #e08a97; }
+  .meta.warn { color: #e0b56a; }
   .why { font-size: 12px; color: #8fa9b7; margin: 2px 0 0; }
   .shut { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
   .shut label { flex: 1 1 100%; font-size: 12.5px; }
   .shut input { flex: 1 1 220px; min-width: 0; }
   @media (max-width: 480px) { .shut input { flex-basis: 100%; } }
-  /* The status menu on each card, and the step that asks before a change is sent. */
+  /* The status menu, and the step that asks before a change is sent. */
   .move { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
   .move label { font-size: 12.5px; }
   .move select { flex: 1 1 140px; min-width: 0; max-width: 240px; }
@@ -35,58 +55,367 @@
   @media (max-width: 510px) { .jot textarea { font-size: 16px; } }
   button[role="switch"] { min-width: 72px; }
   button[role="switch"][aria-checked="true"] { background: #a4daca; border-color: #a4daca; color: #0b1015; }
-  /* Grill it: a T3 session that asks about a Backlog or Ready ticket. */
+  /* Grill it: a T3 session that asks about a Backlog or Ready ticket, or an idea; and an idea's look-back answers. */
   .grill { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  /* A goal's Learn question: four answers, one pressed, and an optional line. */
+  .learn, .call { flex: 1 1 100%; min-width: 0; margin: 6px 0 0; padding: 0; border: 0; }
+  .learn legend, .call legend { padding: 0; margin-bottom: 4px; font-size: 12.5px; }
+  .learn .grill, .call .grill { margin-top: 0; }
+  .learn button[aria-pressed="true"], .call button[aria-pressed="true"] { background: #a4daca; border-color: #a4daca; color: #0b1015; font-weight: 600; }
+  .call p { margin: 4px 0 0; font-size: 12px; color: #8fa9b7; }
+  .learn label { display: block; margin-top: 6px; font-size: 12.5px; }
+  .learn input { width: 100%; box-sizing: border-box; min-width: 0; margin-top: 4px; }
+  /* A goal's done-lines, each with where it stands. */
+  .lines { margin: 6px 0 0; padding-left: 22px; font-size: 12.5px; color: #c7d6d9; }
+  .lines li { margin: 2px 0; }
+  .lines small { color: #8fa9b7; }
+  .lines .warn small { color: #e0b56a; }
+  /* A project's charter: its words as stored, the suggestion waiting (before and after), and its versions. */
+  .charter { margin: 12px 0; padding: 10px 14px 14px; border: 1px solid #2c3d47; border-radius: 12px; background: #15212a; overflow-wrap: anywhere; }
+  .charter h3 { font-family: var(--rhythm-display); font-size: 14px; margin: 14px 0 6px; }
+  .charter h3:first-child { margin-top: 0; }
+  .words { margin: 6px 0; padding: 8px 10px; border: 1px solid #2c3d47; border-radius: 10px; background: #17252e; white-space: pre-wrap;
+    font-size: 13.5px; line-height: 1.45; color: #d2dfe1; max-height: 420px; overflow: auto; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+  .pair small { display: block; color: #8fa9b7; font-size: 12px; margin-top: 6px; }
+  .versions { list-style: none; margin: 0; padding: 0; }
+  .versions li { padding: 8px 0; border-top: 1px solid #22323c; }
+  .versions li:first-child { border-top: 0; }
+  .versions summary { cursor: pointer; font-size: 12.5px; color: #a4daca; min-height: 32px; }
+  /* The Releases view (version 18): each delivery target of the project in a box of its own, with what waits to go out,
+     Package these, the release ticket being packaged, and each version that went out with its record and its tickets. */
+  .release { margin: 12px 0; padding: 10px 14px 14px; border: 1px solid #2c3d47; border-radius: 12px; background: #15212a; overflow-wrap: anywhere; }
+  .release > h3 { font-family: var(--rhythm-display); font-size: 15px; margin: 0 0 4px; }
+  .release h4 { font-family: var(--rhythm-display); font-size: 13px; margin: 14px 0 4px; color: #c7d6d9; }
+  .shipped { list-style: none; margin: 4px 0; padding: 0; }
+  .shipped li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin: 2px 0; }
+  .shipped li button { min-height: 36px; padding: 4px 10px; text-align: left; font-size: 13px; max-width: 100%; }
+  .shipped li small { color: #8fa9b7; font-size: 12px; }
+  .version { padding: 8px 0 4px; border-top: 1px solid #22323c; }
+  h4 + .version { border-top: 0; }
+  .version > b { font-size: 14px; }
+  .version .notes { margin: 2px 0 0; padding-left: 20px; font-size: 12.5px; color: #d2dfe1; }
+  .version a { color: #a4daca; }
+
+  /* A card on the board: its title (the press that opens the ticket), its type, its dispatch line, a mark when it wants
+     you, and its one common press. A card that wants you has a mint edge, one with a refusal a red one. */
+  .tile { background: #17252e; border: 1px solid #435a64; border-radius: 10px; padding: 4px 12px 10px; margin: 8px 0;
+    overflow-wrap: anywhere; cursor: pointer; }
+  .tile:hover { border-color: #678490; }
+  .tile.wants { border-left: 3px solid #a4daca; }
+  .tile.refused { border-left: 3px solid #e08a97; }
+  .tile.chosen { border-color: #a4daca; background: #1c3039; }
+  .tile .open { display: block; width: 100%; min-height: 44px; padding: 8px 0 2px; border: 0; border-radius: 4px; background: none;
+    text-align: left; color: #eef4f3; font-family: var(--rhythm-display); font-size: 14px; font-weight: 600; line-height: 1.35; }
+  .tile .open:hover { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+  /* A long title ends in an ellipsis on its card; the opened ticket has all of it. */
+  .tile .open span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+  .tile .gtg { margin-top: 8px; }
+  .want { display: flex; gap: 6px; align-items: baseline; margin: 6px 0 0; font-size: 12px; font-weight: 600; color: #a4daca; }
+  .want::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .want.bad { color: #e08a97; }
+  /* The ticket another page opened the board at (Agent Team's Approve, a crate on a planet's house): outlined. */
+  .tile.focus { outline: 2px solid #a4daca; outline-offset: 3px; }
+
+  /* The ticket open: a panel beside the board at 900px of the page's own width and more (the board stays in view and in
+     use, and scrolls on its own), the ticket alone at full width below that, with Back. No backdrop: nothing covers the
+     board. The board's lanes follow the room the panel leaves them. */
+  .desk { min-width: 0; container: desk / inline-size; }
+  main.reading { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 32%, 440px); column-gap: 20px; align-items: start; }
+  .panel { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; overscroll-behavior: contain; margin: 12px 0;
+    padding: 10px 14px 16px; border: 1px solid #435a64; border-radius: 12px; background: #15212a; overflow-wrap: anywhere; }
+  .panel[hidden] { display: none; }
+  .panel .bar { display: flex; justify-content: flex-end; gap: 8px; }
+  .panel .bar .back { display: none; }
+  .panel h2 { margin: 6px 0 4px; font-size: 17px; line-height: 1.3; }
+  .panel .copy { margin-top: 12px; color: #d2dfe1; }
+  .panel .tools { margin-top: 14px; padding-top: 10px; border-top: 1px solid #22323c; }
+  @media (max-width: 899.98px) {
+    main.reading { display: block; }
+    main.reading .desk { display: none; }
+    .panel { position: static; max-height: none; overflow: visible; margin: 0; padding: 0; border: 0; background: none; }
+    .panel .bar { position: sticky; top: 0; z-index: 1; justify-content: flex-start; padding: 6px 0; background: #101a22; }
+    .panel .bar .back { display: inline-block; min-height: 44px; }
+    .panel .bar .hide { display: none; }
+  }
+
+  /* Search, filters and sort (version 21): a search box; a row of chips (the four quick filters, each a press that stays
+     pressed, + Filter, a chip for each other filter in force, whose press takes it off, Clear, and the sort at the end);
+     + Filter's box, a row of values for each filter; and one line on what the board shows. */
+  .finder { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+  .finder[hidden], .finder [hidden], .toolbar[hidden] { display: none; }
+  .picked { display: contents; }
+  .finder input[type="search"] { flex: 1 1 100%; min-width: 0; }
+  .chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; flex: 1 1 100%; min-width: 0; }
+  .chips button { padding: 7px 10px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+  .chips .on, .chips [aria-expanded="true"] { background: #244039; border-color: #6a9589; }
+  /* The × of a filter in force: the whole chip is the press, so the × itself is drawn, not read out. */
+  .chips .on::after, .chips [aria-pressed="true"]::after { content: "×"; content: "×" / ""; margin-left: 6px; font-size: 16px; line-height: 1; color: #a4daca; }
+  .chips .order { display: flex; gap: 6px; align-items: center; margin-left: auto; }
+  .facets { flex: 1 1 100%; min-width: 0; padding: 8px 12px; border: 1px solid #2c3d47; border-radius: 12px; background: #15212a; }
+  .facets [role="group"] { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; padding: 4px 0; }
+  .facets [role="group"] > span { flex: 0 0 56px; font-size: 13px; color: #b8c8cc; }
+  .facets button { max-width: 100%; padding: 7px 10px; overflow-wrap: anywhere; text-align: left; }
+  .found { flex: 1 1 100%; margin: 0; }
+
+  /* The Work board (version 21). A section is a heading with its count (a press that folds it, where it folds) and its
+     cards; on a wide page Backlog, Ready, Active and In review are columns. Each section's cards fill its own width: one
+     to a row in a column or on a phone, several in the Waits on you row above the columns. */
+  .lanes { grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr)); }
+  @container desk (max-width: 700px) { .lanes:not(.one) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .rows[hidden] { display: none; }
+  .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px 12px; align-items: start; }
+  .rows .tile { margin: 0; min-width: 0; }
+  .lane h2 small { font-size: 12px; font-weight: 500; color: #9cafb5; white-space: nowrap; }
+  .lane .more { width: 100%; margin: 8px 0; }
+  .fold { display: flex; gap: 4px 8px; align-items: center; flex-wrap: wrap; width: 100%; min-height: 44px; padding: 0; border: 0; border-radius: 4px;
+    background: none; text-align: left; font: inherit; color: inherit; letter-spacing: inherit; }
+  .fold::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 3px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+  .fold[aria-expanded="true"]::before { transform: translateY(-2px) rotate(45deg); }
+  .fold:hover { color: #fff; }
+  .lane.waits h2 { color: #eef4f3; }
+  #board:focus { outline: none; }
+  /* A milestone in its section: one line, its title and its pieces done of all of them. */
+  .tile.line { display: flex; gap: 0 10px; align-items: center; padding: 0 12px; }
+  .tile.line .open { flex: 1 1 0; width: auto; min-width: 0; padding: 4px 0; }
+  .tile.line .open span { -webkit-line-clamp: 1; }
+  .tile.line .meta { flex: none; margin: 0; white-space: nowrap; }
+  .milestones .rows { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  /* A compact card: its title on two lines at most, then one line of facts beside its one press. On the one list (below
+     900px of the page's own width) every card is one, and in the row above the columns each that waits on you. A mark its
+     press already says (said) is left to the press. */
+  .compact { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: center; padding: 2px 10px 6px; }
+  .compact .open { flex: 1 1 100%; padding: 6px 0 2px; }
+  .compact .open span { -webkit-line-clamp: 2; }
+  .compact .facts { flex: 1 1 88px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; line-height: 1.5; color: #9cafb5; }
+  .compact .facts p { display: inline; margin: 0; }
+  .compact .facts p + p::before { content: " · "; display: inline; width: auto; height: auto; background: none; color: #9cafb5; }
+  .compact .facts .want:first-child::before { display: inline-block; margin-right: 6px; vertical-align: 1px; }
+  .compact .facts progress, .compact .facts .said { display: none; }
+  .compact .facts .said + p::before { content: ""; }
+  .compact .gtg { flex: 0 1 auto; margin: 0; }
+  @media (max-width: 899.98px) {
+    .lane h2 { margin: 4px 0; padding: 0; display: flex; gap: 4px 8px; align-items: center; min-height: 44px; }
+    .rows { gap: 6px 12px; }
+    .lane .more { margin: 6px 0; }
+    .tile.line { padding: 0 10px; }
+    .tile.line .whose { display: none; }
+  }
+  /* The projects to choose from (Releases), each with its releases in a line. */
+  .projects { list-style: none; margin: 12px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .projects li { min-width: 0; }
+  .projects button { width: 100%; text-align: left; min-height: 44px; }
+  .projects small { display: block; margin: 2px 2px 0; color: #9cafb5; font-size: 12px; }
+  /* Choose several (version 17): a milestone's or a project's tickets, each a box to tick, and one Save. */
+  .several { margin: 10px 0; padding: 8px 12px 10px; border: 1px solid #2c3d47; border-radius: 12px; background: #15212a; }
+  .several h3 { font-family: var(--rhythm-display); font-size: 14px; margin: 4px 0 6px; }
+  .several [role="checkbox"] { display: flex; gap: 10px; align-items: flex-start; width: 100%; min-height: 44px; margin: 4px 0; text-align: left;
+    background: #17252e; }
+  .several [role="checkbox"]::before { content: ""; flex: none; width: 16px; height: 16px; margin-top: 2px; border: 1px solid #678490; border-radius: 4px; }
+  .several [role="checkbox"][aria-checked="true"]::before { background: #a4daca; border-color: #a4daca; box-shadow: inset 0 0 0 3px #17252e; }
+  .several small { display: block; color: #8fa9b7; font-size: 12px; }
+
+  /* The card (version 20): in a corner of Home (compact or tall, under the title Home draws) and on the launcher (its own
+     header, as the launcher's previews draw theirs: one line 8 px in, the title in Manrope 650 at 15 px, the mint opening
+     arrow at the end, the mark first while there is room). Three columns, Active, Review and Ready, and one line under
+     them. A count not read shows a dash in a dashed box, never 0; one read in part ends in "+". No controls; it never
+     scrolls, and what doesn't fit is left out whole (fitCard), never cut through. */
+  html[data-mode="card"], html[data-mode="card"] body { height: 100%; margin: 0; padding: 0; overflow: hidden; background: transparent; }
+  html[data-mode="card"] main { display: none; }
+  .pipe { box-sizing: border-box; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 8px; padding: 8px 10px;
+    overflow: hidden; color: #eef4f3; font-family: var(--rhythm-font); cursor: pointer; }
+  .pipe.launcher { justify-content: space-between; padding: 8px; gap: 6px; }
+  .pipe .head { container-type: inline-size; display: flex; align-items: center; gap: 6px; min-height: 24px; font-size: 15px; }
+  .pipe .head .mark { flex: none; line-height: 1; color: #eef4f3; }
+  .pipe .head h1 { flex: 1; min-width: 0; margin: 0; font: 650 15px/1.28 var(--rhythm-display); letter-spacing: -0.015em; color: #eef4f3;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pipe .head svg { flex: none; width: 14px; height: 14px; fill: none; stroke: #a4daca; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  @container (max-width: 10.5em) { .pipe .head .mark { display: none; } }
+  /* A column's number and name take their size from the three columns' width (cqi), so "20+" and "Review" fit a tile as
+     narrow as 150 px; 24 px and 11.5 px at most. */
+  .pipe .cols { container-type: inline-size; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; padding: 0;
+    list-style: none; }
+  .pipe .col { min-width: 0; padding: 5px 4px 6px; border: 1px solid rgba(164, 218, 202, .2); border-radius: 10px; background: rgba(164, 218, 202, .07); }
+  .pipe .col b { display: block; font: 650 clamp(15px, calc(20.5cqi - 8.7px), 24px)/1.1 var(--rhythm-display); letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums; color: #eef4f3; white-space: nowrap; }
+  .pipe .col b small { font-size: .62em; font-weight: 600; color: #c7d6d9; }
+  .pipe .col span { display: block; margin-top: 1px; font-size: clamp(9px, calc(10.4cqi - 4.4px), 11.5px); line-height: 1.25; color: #c7d6d9;
+    white-space: nowrap; }
+  .pipe .col.zero b { color: #8fa9b7; }
+  .pipe .col.unknown { border-style: dashed; border-color: rgba(199, 214, 217, .45); background: none; }
+  .pipe .col.unknown b { color: #8fa9b7; }
+  .pipe .line { margin: 0; font-size: 12px; line-height: 1.3; color: #c7d6d9; overflow-wrap: anywhere; }
+  .pipe .line.warn { color: #e0b56a; }
+  /* The first Active ticket's title: its first two lines, ending in an ellipsis when it is longer. */
+  .pipe .line.now { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .pipe .line.now b { font-weight: 600; color: #a4daca; }
+  /* What a short card leaves out, whole, in this order: the line under the columns, then the launcher's header. */
+  .pipe.no-line .line, .pipe.no-head .head { display: none; }
+  /* A strip as short as the launcher's 48 px action view: the three columns alone, smaller. */
+  @media (max-height: 96px) {
+    .pipe, .pipe.launcher { padding: 3px 6px; gap: 3px; }
+    .pipe .col { padding: 2px 4px 3px; }
+    .pipe .col b { font-size: clamp(13px, calc(20.5cqi - 8.7px), 17px); line-height: 1.05; }
+    .pipe .col span { margin-top: 0; font-size: clamp(9px, calc(10.4cqi - 4.4px), 10px); line-height: 1.2; }
+  }
 </style>
 <main>
-  <header>
-    <h1>Projects</h1>
-    <nav aria-label="Projects views"></nav>
-  </header>
-  <div class="toolbar">
-    <label for="project">Project</label
-    ><select id="project"></select>
+  <div class="desk">
+    <header>
+      <h1>Projects</h1>
+      <nav aria-label="Projects views"></nav>
+    </header>
+    <div class="finder" id="finder">
+      <input type="search" id="search" placeholder="Search work items" aria-label="Search work items" data-find="words" />
+      <div class="chips" id="chips" role="group" aria-label="Filters and sort">
+        <button type="button" aria-pressed="false" data-facet="waits">Waits on me</button
+        ><button type="button" aria-pressed="false" data-facet="mine">Yours</button
+        ><button type="button" aria-pressed="false" data-facet="blocked">Blocked</button
+        ><button type="button" aria-pressed="false" data-facet="stale">Needs a look</button
+        ><button type="button" id="add" aria-expanded="false" aria-controls="facets" data-find="add">+ Filter</button
+        ><span class="picked" id="picked"></span
+        ><button type="button" id="clear" hidden data-find="clear">Clear</button
+        ><span class="order"
+          ><label for="sort">Sort</label
+          ><select id="sort" data-find="sort">
+            <option value="priority">Priority first</option>
+            <option value="recent">Recently changed</option>
+            <option value="oldest">Oldest first</option>
+          </select></span
+        >
+      </div>
+      <div class="facets" id="facets" role="group" aria-label="More filters" hidden></div>
+      <p class="meta found" id="found" role="status"></p>
+    </div>
+    <div class="toolbar">
+      <label for="project">Project</label
+      ><select id="project"></select
+      ><label for="scope" hidden>Show</label
+      ><select id="scope" hidden></select>
+    </div>
+    <p class="strip" id="strip" hidden></p>
+    <p class="strip" id="grillStrip" hidden></p>
+    <div id="rules"></div>
+    <div id="board" tabindex="-1"></div>
   </div>
-  <p class="strip" id="strip" hidden></p>
-  <p class="strip" id="grillStrip" hidden></p>
-  <div id="rules"></div>
-  <div id="board"></div>
+  <aside class="panel" id="panel" aria-labelledby="panel-title" hidden></aside>
 </main>
 <script>
-  // Projects (docs/dev/agent-team.md, Projects; docs/dev/work-layer.md, Approvals): the work of each project in its lanes,
-  // milestones and the ideas inbox. Good to go approves a ticket by the log write dispatch takes on its board
-  // (portfolio.goodToGo names it), and Undo takes the approval back; the page asks before it sends, so a ticket another
-  // session is working, or a milestone, shows why instead of a button. Close marks a card in Review Done that is yours to
-  // close (work.close.ok: a milestone whose every piece is Done or Cancelled, or a ticket that waits in Review for you),
-  // with one line on what it delivered, kept as its summary; it waits a few seconds with Undo before it is sent, and a
-  // card the engine would refuse shows its words instead. Grill it starts a T3 session on a Backlog or Ready card no agent
-  // works (work.grill.ok), whose first message is the prompt the install keeps; its questions show under Needs you on Agent
-  // Team. Where Grill isn't set up, portfolio.grill says why. The status menu on each card (work.status) sets its status
-  // by hand, marks it Not needed or deletes it; it asks before it sends, saying what the change ends (a lead's work, a
-  // session's claim, a check under Needs you). Add a note puts a few lines in the person's own words on any ticket
-  // (work.note), and says whom it tells: its lead, when dispatch has one, else nobody. Filed by agents lists the open
-  // tickets the orchestrator or a lead filed (work.filed), with Good to go and Drop (the status menu's Not needed), and how
-  // many wait for your review against each project's limit of 3; every card an agent filed says so. A project's ship rule and its
-  // leads' pin change here only where the host allows it (portfolio.projects[].rules.editable); otherwise the page shows
-  // the reason and the command.
+  // Projects (docs/dev/agent-team.md, Projects; docs/dev/work-layer.md, Approvals): the work of each project in its
+  // lanes, milestones and the ideas inbox, each ticket a compact card: its title, type and dispatch line, a mark when
+  // it wants the person (Good to go offered, theirs to close, a refusal, words not sent yet) and its one common press
+  // (Good to go, Undo or Close). Pressing a card opens the ticket in the panel: its words in full, who holds it, and
+  // every control. At 900px of the page's own width and more the panel sits beside the board, which stays in view and
+  // in use; pressing another card swaps it, and Hide or Escape puts it away. Narrower (a phone, or the page in a narrow
+  // pane), the ticket takes the full width with Back, which returns to the board where it was left. Good to go approves
+  // a ticket by the log write dispatch takes on its board (portfolio.goodToGo names it), and Undo takes the approval
+  // back; a ticket another session is working, or a milestone, shows why instead of a button. A goal (work.goal: a
+  // milestone with two to five done-lines, migration 134) takes Good to go itself: one approval that covers its pieces,
+  // the listed ones and those its lead writes, each approved on its own record; Stop goal withdraws it, and its pieces
+  // not started with it. Its panel lists its done-lines, each met, not met, yours to test or not checked yet by the
+  // checker's second look (work.goal.lines), and its report: what the checker found and the Learn answer. Close marks a
+  // ticket in Review Done that is yours to close (work.close.ok: a milestone whose every piece is Done or Cancelled, or a
+  // ticket that waits in Review for you), with one line on what it delivered, kept as its summary; on a goal whose
+  // project has a charter (work.goal.learn.charter) it also asks "Did this move you toward the vision?" (Yes, Partly, No
+  // or Too soon to tell, and an optional line), sent with the close; a no or a partly becomes a suggested change of the
+  // charter under Needs you on Agent Team. A Done goal whose question waits (never answered, or too soon to tell and its
+  // day has come) asks it in its panel, one tap sending it. Close waits a few seconds with Undo before it is sent, and a
+  // ticket the engine would refuse shows its words instead. Grill it starts a T3 session on a Backlog or Ready ticket no agent works (work.grill.ok), whose
+  // first message is the prompt the install keeps; its questions show under Needs you on Agent Team. Where Grill isn't
+  // set up, portfolio.grill says why. The status menu (work.status) sets a ticket's status by hand, marks it Not needed
+  // or deletes it; it asks before it sends, saying what the change ends (a lead's work, a session's claim, a check
+  // under Needs you). Add a note puts a few lines in the person's own words on any ticket (work.note), and says whom it
+  // tells: its lead, when dispatch has one, else nobody. Filed by agents lists the open tickets the orchestrator or a
+  // lead filed (work.filed), with Good to go and Drop (the status menu's Not needed), and how many wait for your review
+  // against each project's limit of 3; every ticket an agent filed says so. A goal's piece that names one of its
+  // done-lines (work.filed.doneLine) is its goal's to approve and is not listed there; one filed under a goal that
+  // names none is. A project's ship rule and its leads' pin change here only where the host allows it
+  // (portfolio.projects[].rules.editable); otherwise the page shows the reason and the command. Opened at a ticket (the
+  // delivery's focus: Agent Team's Approve, a crate dropped on a planet's house), the board outlines its card and opens
+  // the ticket in the panel, once each time it is asked: a delivery's focusAsked counts the focuses the app handed this
+  // page, so the same ticket asked again (a second Approve on a board open beside) opens it again, and a refresh of the
+  // same data does not. From an app before the count, once. The filters in force stay: a ticket they leave out is drawn
+  // under "Not in this view".
+  //
+  // Version 17 is the one Projects page: the household's own page and the starter's, made one (docs/dev/agent-team.md,
+  // One Projects page). From the household's page it keeps the board's tools, each generic: a search over Work, Filed by
+  // agents and the ideas inbox; the filters Blocked, Yours (assigned to the person reading, as the projects feed names
+  // them: portfolio.viewer) and Needs a look (Active a day with no agent holding it, or In review two days unchanged), and
+  // the lanes' order (priority first, recently changed, oldest first), with Reset; a project's board shown for one of its
+  // milestones (its open pieces) or for the work in no milestone; lanes of eight cards with Show all; each project's counts
+  // where projects are chosen; Choose several, which approves (or takes back) many tickets of a milestone or a project
+  // in one Save, through the same log write as Good to go; "For someone else" on an idea tagged third-party-project; and
+  // a card in the ideas inbox for each source the page reads (a contents feed of its own: the starter's install keeps a
+  // page's own source feeds, and the template declares none).
+  //
+  // Version 18 adds the Releases view (docs/dev/agent-team.md, The Releases view), a view of its own in
+  // the views nav: a project's delivery targets (portfolio.projects[].releases), what waits to go out with Package these
+  // (the team write package, then the board's Good to go for the release ticket it filed), the release tickets being
+  // packaged, and each version that went out with its record and its tickets.
+  //
+  // Version 21 makes Work shorter and its filters better (docs/dev/agent-team.md, The Work board). What
+  // waits on you comes first, each ticket drawn once. Below 900px of the page's own width the board is one list: Waits on
+  // you, In review, Active and Ready open, then Backlog, Milestones and Done folded behind their counts. At 900px and
+  // more it is four columns, Backlog, Ready, Active and In review, with Waits on you and the folded milestones above them.
+  // Done and Cancelled tickets are drawn once asked for: a search finds them, State picks them, or (on the list) Done is
+  // unfolded. The filters are chips that combine (Waits on me, Yours, Blocked, Needs a look, and State, Project, Type and
+  // Priority under + Filter), each taken off by one press, and the app keeps them and the sort on this device
+  // (rhythm.keep; docs/dev/screens.md 10.9, Kept). One project picked shows what picking a project showed before: its
+  // rules, its overview, its milestone menu and Choose several.
+  //
+  // Version 22 comes back where it was left (docs/dev/screens.md 10.9, Place). When a phone had to end the
+  // page and the launcher opens it again, the same view is up, with the ticket that was open, the sections as they were
+  // folded, and the scroll (the app's own part); opened afresh it starts at Work, as before.
   const board = document.querySelector("#board"),
     select = document.querySelector("#project"),
     strip = document.querySelector("#strip"),
-    rulesBox = document.querySelector("#rules");
+    rulesBox = document.querySelector("#rules"),
+    main = document.querySelector("main"),
+    panel = document.querySelector("#panel");
   const lanes = [
     ["backlog", "Backlog"],
     ["ready", "Ready"],
     ["active", "Active"],
     ["review", "In review"],
     ["done", "Done"],
+    ["cancelled", "Cancelled"],
   ];
+  const SHUT = new Set(["done", "cancelled"]);
+  const VIEWS = [
+    ["work", "Work"],
+    ["filed", "Filed by agents"],
+    ["ideas", "Ideas inbox"],
+    ["releases", "Releases"],
+    ["charter", "Charter"],
+  ];
+  // The one project the page shows now, set at each draw (paint): on Work and Filed by agents, the one the Project filter
+  // picks when it picks exactly one; on Releases and Charter, the one their own menu picks (about); else none.
   let feeds = {},
     edits = false,
     view = "work",
-    project = "";
-  // The board's own words under a card after a refusal, by ticket; and each card the person opened or closed, by ticket.
+    project = "",
+    about = "";
+  // The board's own words after a refusal, by ticket, with the part of the panel they belong under (go, close, learn,
+  // grill, status, note or, on an idea, lookback).
   const refused = {};
-  const opened = new Map();
+  function refuse(m, at, answer) {
+    refused[m.id] = { at, words: answer.reason || answer.action?.reason || "Refused." };
+  }
+  function refusal(box, m, at) {
+    if (refused[m.id]?.at === at) box.append(el("p", refused[m.id].words, "dl bad"));
+  }
+  // The ticket open in the panel, the record last drawn there (and what the board last said of it), and where the board
+  // was when it opened: on a narrow page the ticket takes the board's place, and Back puts the board back where it was.
+  let chosen = null,
+    shownLast = null,
+    leftAt = null;
+  // The page's own width decides, never the device: the page has a frame of its own, so this is the room it is given.
+  const WIDE = "(min-width: 900px)";
+  const wide = () => typeof matchMedia === "function" && matchMedia(WIDE).matches;
+  // The focus acted on (its count and its id), the ticket outlined, and whether to bring it into view after this draw.
+  let focused = null,
+    marked = null,
+    aim = false;
   // Close, by ticket: the line being written, a Close waiting its few seconds with Undo, and one the board took.
   const GRACE = 5000,
     SUMMARY = 280;
@@ -94,9 +423,190 @@
     grace = {},
     closed = {};
   const projectOf = (id) => (feeds.portfolio?.projects || []).find((p) => p.id === id);
-  const isMilestone = (m) => m.work.type === "feature" && m.work.dependencies?.total > 0;
+  const isGoal = (m) => !!m.work.goal;
+  const isMilestone = (m) => isGoal(m) || (m.work.type === "feature" && m.work.dependencies?.total > 0);
   const approved = (m) => !!m.work.dispatch?.grantActive;
   const started = (m) => m.work.state === "active" || m.work.state === "review" || !!m.work.claim;
+  // Search, filters and sort (version 21): the words searched for; the four quick filters, on or off; the values picked of
+  // State, Project, Type and Priority (any of them within one filter; every filter in force holds at once); the order of
+  // the cards; and whether + Filter is open. Then the milestone a project's board shows ("" all of it, "none" the work in
+  // no milestone).
+  const find = { words: "", waits: false, mine: false, blocked: false, stale: false, state: [], project: [], type: [], priority: [], sort: "priority", open: false };
+  const QUICK = ["waits", "mine", "blocked", "stale"];
+  const LISTS = { state: "State", project: "Project", type: "Type", priority: "Priority" };
+  // The values each of them offers; Project's are the projects the board shows. A ticket's priority is 1 (first) to 4, or
+  // none, kept as 0.
+  const VALUES = {
+    state: lanes,
+    type: [["bug", "Bug"], ["feature", "Feature"], ["improvement", "Improvement"], ["task", "Task"]],
+    priority: [[1, "1 (first)"], [2, "2"], [3, "3"], [4, "4"], [0, "None"]],
+  };
+  let scope = "";
+  // How many cards an open section draws before Show all: in a column or the row above them, and on the one list, where
+  // four keep the page within three phone screens however much work there is. And the sections shown whole.
+  const SHOWN = { columns: 8, list: 4 },
+    whole = new Set();
+  // The sections a person folded or unfolded, by section, while this page is open: one set for the board as it opens, and
+  // one while a search or a filter is in force, forgotten when those change (so a section with matches opens again).
+  const folds = { plain: new Map(), narrowed: new Map() };
+  // The section that holds each ticket now, whether its card is drawn or not; and the last ticket approved or taken back
+  // here, whose card stays drawn where it went.
+  const placed = new Map();
+  let pressed = null;
+  const searchBox = document.querySelector("#search"),
+    scopeBox = document.querySelector("#scope");
+  // How long a ticket has sat is counted from when the work feed was read, never from the viewer's clock.
+  const HOUR = 3600000;
+  const readAt = () => Date.parse(feeds.work?.asOf) || Date.now();
+  // Why a ticket needs a look, or null: Active a day with no agent holding it (its claim ended or was never taken), or
+  // In review two days since its last change. A claim's renewal changes no memory, so a ticket held now never needs one.
+  function stale(m) {
+    const w = m.work,
+      changed = Date.parse(m.updatedAt) || Date.parse(m.createdAt);
+    if (!w || !changed) return null;
+    const now = readAt(),
+      sat = now - changed,
+      held = !!w.claim && Date.parse(w.claim.expiresAt) > now;
+    const hours = Math.floor(sat / HOUR),
+      span = hours < 48 ? `${hours} hour${hours === 1 ? "" : "s"}` : `${Math.floor(hours / 24)} days`;
+    if (w.state === "active" && !held && hours >= 24) return `Active ${span} with no agent holding it`;
+    if (w.state === "review" && hours >= 48) return `In review ${span} with no change`;
+    return null;
+  }
+  // Yours: a ticket assigned to the person reading the page, as the projects feed names them; none for a reader who is no
+  // person (a guest, an agent's login), where the filter isn't offered.
+  const viewer = () => feeds.portfolio?.viewer || null;
+  const mine = (m) => {
+    const v = viewer(),
+      a = m.work?.assignee;
+    return !!v && !!a && a.kind === v.kind && a.name === v.name;
+  };
+  const prio = (m) => {
+    const p = Number(m.work?.priority);
+    return p >= 1 && p <= 4 ? p : 9;
+  };
+  const ORDER = {
+    priority: (a, b) => prio(a) - prio(b) || String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
+    recent: (a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")),
+    oldest: (a, b) => String(a.updatedAt || "").localeCompare(String(b.updatedAt || "")),
+  };
+  const query = () => find.words.trim().toLowerCase();
+  const searched = (m) =>
+    !query() ||
+    [m.preview, m.work?.type, m.work?.state, m.work?.assignee?.name, m.project?.name, m.project?.slug, ...(m.tags || [])].some((v) =>
+      String(v || "").toLowerCase().includes(query()),
+    );
+  // Whether a search or a filter is in force.
+  const narrowed = () => !!query() || QUICK.some((k) => find[k]) || Object.keys(LISTS).some((k) => find[k].length > 0);
+  // What waits on you, on the board and under Waits on me alike: each card with a mark of its own (wants) and each open
+  // ticket assigned to you. A Done goal whose vision question waits is one of them: the one Done ticket the board draws
+  // without being asked, for its question is yours to answer.
+  const waitsOn = (m, related) => wants(m, related).length > 0 || yours(m);
+  const yours = (m) => mine(m) && !SHUT.has(m.work.state);
+  // A ticket the search and every filter in force take, given the tickets that wait on you (their ids).
+  const passes = (m, waiting) =>
+    searched(m) && (!find.waits || waiting.has(m.id)) && (!find.mine || mine(m)) && (!find.blocked || !!m.work.blocked) && (!find.stale || !!stale(m))
+    && (!find.state.length || find.state.includes(m.work.state)) && (!find.project.length || find.project.includes(m.project?.id))
+    && (!find.type.length || find.type.includes(m.work.type)) && (!find.priority.length || find.priority.includes(prio(m) === 9 ? 0 : prio(m)));
+  // What the app keeps on this device (rhythm.keep): the filters and the sort, never the search's words, the open ticket or
+  // a fold; nothing when all are as the page opens. An app from before rhythm.keep keeps nothing, and the page works alike.
+  function remember() {
+    const kept = {};
+    for (const k of QUICK) if (find[k]) kept[k] = true;
+    for (const k of Object.keys(LISTS)) if (find[k].length) kept[k] = find[k];
+    if (find.sort !== "priority") kept.sort = find.sort;
+    window.rhythm.keep?.(Object.keys(kept).length ? kept : null);
+  }
+  // What the app kept, at the page's first delivery: known fields with known values only, whatever else it holds. A project
+  // is checked once the projects are read (settle), for an id says nothing by itself.
+  let recalled = false;
+  function recall(kept) {
+    recalled = true;
+    if (!kept || typeof kept !== "object" || Array.isArray(kept)) return;
+    for (const k of QUICK) find[k] = kept[k] === true;
+    for (const k of Object.keys(LISTS)) {
+      const given = Array.isArray(kept[k]) ? kept[k] : [];
+      find[k] = k === "project" ? [...new Set(given.filter((v) => typeof v === "string"))].slice(0, 50) : VALUES[k].map(([v]) => v).filter((v) => given.includes(v));
+    }
+    if (typeof kept.sort === "string" && Object.hasOwn(ORDER, kept.sort)) find.sort = kept.sort;
+  }
+  // Where the person is on the page (rhythm.place), said after each draw that moved them: the view, the project Releases and
+  // Charter show, the milestone Work shows, the sections folded, unfolded or shown whole, the ticket open and how far down
+  // the board was when it opened. The filters are kept above; the search's words are kept nowhere, nor the folds made while
+  // it searches. Nothing to say while all is as the page opens.
+  const SECTIONS = ["waits", "milestones", ...lanes.map(([state]) => state)];
+  let whereabouts = "null",
+    owed = null;
+  function place() {
+    const at = {},
+      by = [...(narrowed() ? folds.narrowed : folds.plain)];
+    if (view !== "work") at.view = view;
+    if (about) at.about = about;
+    if (scope) at.scope = scope;
+    if (by.length && !query()) at.folds = Object.fromEntries(by);
+    if (whole.size) at.whole = [...whole];
+    if (chosen) at.open = chosen;
+    if (chosen && leftAt?.id === chosen && leftAt.y > 0) at.from = Math.round(leftAt.y);
+    const now = Object.keys(at).length ? at : null,
+      said = JSON.stringify(now);
+    // A return still waits for its feeds: it holds until the person goes somewhere themselves.
+    if (owed && now === null) return;
+    owed = null;
+    if (said === whereabouts) return;
+    whereabouts = said;
+    window.rhythm.place?.(now);
+  }
+  // Back there, at the first draw of a page the phone had ended (the delivery says returning), or once the work and the
+  // projects are read (owed until then): known fields with known values only. A project, a milestone or a ticket that is
+  // gone is dropped as the page draws, so a ticket that is gone leaves the board.
+  function returnTo(at) {
+    if (!at || typeof at !== "object" || Array.isArray(at)) return;
+    if (VIEWS.some(([v]) => v === at.view)) view = at.view;
+    if (typeof at.about === "string") about = at.about;
+    if (typeof at.scope === "string") scope = at.scope;
+    for (const key of SECTIONS) {
+      if (typeof at.folds?.[key] === "boolean") (narrowed() ? folds.narrowed : folds.plain).set(key, at.folds[key]);
+      if (Array.isArray(at.whole) && at.whole.includes(key)) whole.add(key);
+    }
+    if (typeof at.open !== "string") return;
+    chosen = at.open;
+    leftAt = { id: chosen, y: Number.isFinite(at.from) ? at.from : 0 };
+  }
+  // Filters that can't hold here, once the projects are read: a project the board no longer shows, and Yours for a reader
+  // who is no person.
+  function settle(projects) {
+    if (feeds.portfolio?.status !== "ok") return;
+    find.project = find.project.filter((id) => projects.has(id));
+    if (!viewer()) find.mine = false;
+  }
+  // A search or a filter changed: the folds made under the last one are forgotten, and a ticket the board was opened at is
+  // outlined no more, unless it is still open.
+  function refilter() {
+    folds.narrowed.clear();
+    if (marked !== chosen) marked = null;
+    pressed = null;
+    draw();
+  }
+  // A milestone's open pieces (what it waits on: a finished piece is only counted).
+  const openPieces = (m) => new Set((m.work.blockedBy || []).map((d) => d.id));
+  // A milestone's pieces done, of all but the cancelled ones.
+  const piecesDone = (m) => {
+    const d = m.work.dependencies;
+    return d?.total ? `${d.done} of ${d.total - d.cancelled} done` : "No pieces yet";
+  };
+  // A source the page reads (a contents feed of its own), as a card in the ideas inbox: its star's title, its text in
+  // the panel, and Open source. The template declares none; the starter's install keeps the ones a page had.
+  function sources() {
+    return Object.entries(feeds)
+      .filter(([, f]) => f?.kind === "contents" && f.status === "ok")
+      .map(([name, f]) => ({
+        id: "source:" + name,
+        source: true,
+        preview: (f.title || f.star?.title || "A source") + "\n" + (typeof f.text === "string" ? f.text : ""),
+        graphId: f.star?.graphId || null,
+        truncated: !!f.truncated,
+      }));
+  }
   // A live claim's own words: a session outside T3, any other plain claim. A dispatched claim is dispatch's.
   function claimWords(m) {
     const label = m.work.claim?.label;
@@ -105,50 +615,39 @@
       return `A session outside T3 is working this ticket (${label}). Good to go waits until it releases the ticket or closes its work.`;
     return `${label} is working this ticket. Good to go waits until it releases it.`;
   }
-  function send(m, note, label) {
+  function send(m, note) {
     const go = feeds.portfolio?.goodToGo;
     delete refused[m.id];
+    pressed = m.id;
     window.rhythm.write(go.write, { date: go.today, note }).then((answer) => {
-      if (!answer.ok) refused[m.id] = answer.reason || "Refused.";
+      if (!answer.ok) refuse(m, "go", answer);
       draw();
     });
-    return label;
   }
-  // What a Backlog or Ready card offers: Good to go (with the unapproved, unfinished prerequisites in this project), or
-  // why not; an approved card offers Undo, or Withdraw approval once started.
-  function approval(box, m, related) {
+  // What a Backlog or Ready ticket offers: Good to go (with the unapproved, unfinished prerequisites in this project), or
+  // why not; an approved one offers Undo, or Withdraw approval once started. Undo and Good to go are its card's press too.
+  function offered(m, related) {
     const go = feeds.portfolio?.goodToGo,
       w = m.work,
       slug = m.project?.slug;
-    if (!go?.ok || !slug) return;
-    if (isMilestone(m)) {
-      if (["backlog", "ready", "active"].includes(w.state))
-        box.append(el("p", "A milestone is closed by you when its pieces are done; it is not handed to a lead.", "dl"));
-      return;
-    }
-    const acts = el("div", undefined, "gtg");
+    if (!go?.ok || !slug) return null;
+    if (isGoal(m)) return goalOffered(m, slug);
+    if (isMilestone(m))
+      return ["backlog", "ready", "active"].includes(w.state)
+        ? { words: [["A milestone is closed by you when its pieces are done; it is not handed to a lead.", "dl"]] } : null;
     if (approved(m)) {
-      if (w.state === "done" || w.state === "cancelled") return;
-      const b = action(started(m) ? "Withdraw approval" : "Undo", () => send(m, `dispatch/1 ${slug} -${m.id}`));
-      b.disabled = !edits;
-      acts.append(b);
-      box.append(acts);
-      if (started(m)) box.append(el("p", "Its lead stops, and the ticket goes back to Ready.", "why"));
-      return;
+      if (w.state === "done" || w.state === "cancelled") return null;
+      return started(m)
+        ? { label: "Withdraw approval", note: `dispatch/1 ${slug} -${m.id}`, words: [["Its lead stops, and the ticket goes back to Ready.", "why"]] }
+        : { label: "Undo", note: `dispatch/1 ${slug} -${m.id}`, card: true, words: [] };
     }
-    if (w.state === "review") return;
+    if (w.state === "review") return null;
     // A live plain claim (a claim moves its ticket to Active): Good to go waits until it is released or closed.
     const claim = claimWords(m);
-    if (claim) {
-      box.append(el("p", claim, "dl warn"));
-      return;
-    }
-    if (w.state !== "backlog" && w.state !== "ready") return;
+    if (claim) return { words: [[claim, "dl warn"]] };
+    if (w.state !== "backlog" && w.state !== "ready") return null;
     // A grill session on it is live: Good to go waits until it ends (dispatch leaves the ticket alone until then too).
-    if (w.grill?.session) {
-      box.append(el("p", "A grill session is running on this ticket: Good to go waits until it ends.", "dl warn"));
-      return;
-    }
+    if (w.grill?.session) return { words: [["A grill session is running on this ticket: Good to go waits until it ends.", "dl warn"]] };
     // Its unfinished prerequisites, and theirs in turn: the board takes Good to go only with every one approved before or
     // in the same write, so the chain in this project goes with it (at most 20); one in another project must be approved
     // there first.
@@ -164,24 +663,208 @@
       along.push(d);
       queue.push(...(d.work.blockedBy || []));
     }
-    const b = action(along.length ? `Good to go (and ${along.length} prerequisite${along.length === 1 ? "" : "s"})` : "Good to go",
-      () => send(m, ["dispatch/1", slug, `+${m.id}`, ...along.map((d) => `+${d.id}`)].join(" ")));
-    b.className = "primary";
-    b.disabled = !edits || !!elsewhere;
-    acts.append(b);
-    box.append(acts);
-    if (elsewhere)
-      box.append(el("p", `Waits on ${firstLine(elsewhere)} in ${elsewhere.project?.name || elsewhere.project?.slug}: approve that there first.`, "why"));
-    else if (along.length) box.append(el("p", along.length === 1 ? "Its prerequisite in this project is approved with it." : "Its prerequisites in this project are approved with it.", "why"));
+    return {
+      label: along.length ? `Good to go (and ${along.length} prerequisite${along.length === 1 ? "" : "s"})` : "Good to go",
+      note: ["dispatch/1", slug, `+${m.id}`, ...along.map((d) => `+${d.id}`)].join(" "),
+      primary: true,
+      card: true,
+      held: !!elsewhere,
+      words: elsewhere ? [[`Waits on ${firstLine(elsewhere)} in ${elsewhere.project?.name || elsewhere.project?.slug}: approve that there first.`, "why"]]
+        : along.length ? [[along.length === 1 ? "Its prerequisite in this project is approved with it." : "Its prerequisites in this project are approved with it.", "why"]]
+        : [],
+    };
   }
-  // Close on a card in Review (work.close): offered where the board takes it; else its words, why not. Pressing it asks
-  // for one line on what it delivered; Close it waits GRACE with Undo, then sends the team write close with the ticket's
-  // revision as the feed read it. A milestone drawn again in its lane leaves the control to its card under Milestones.
-  function closing(box, m, lane) {
+  // What a goal offers (migration 134): Good to go on the goal, which covers its pieces, or Stop goal once it is approved;
+  // in Review it is closed by you, as any milestone. A live plain claim or a grill session holds it, as any ticket.
+  function goalOffered(m, slug) {
+    const w = m.work,
+      lines = w.goal.doneLines,
+      listed = w.dependencies?.total || 0;
+    if (approved(m)) {
+      if (["review", "done", "cancelled"].includes(w.state)) return null;
+      return {
+        label: "Stop goal",
+        note: `dispatch/1 ${slug} -${m.id}`,
+        card: true,
+        words: [["Its pieces not started yet are withdrawn and not worked; the started ones finish. Its lead is told.", "why"]],
+      };
+    }
+    if (w.state === "review") return null;
+    const claim = claimWords(m);
+    if (claim) return { words: [[claim, "dl warn"]] };
+    if (w.state !== "backlog" && w.state !== "ready") return null;
+    if (w.grill?.session) return { words: [["A grill session is running on this goal: Good to go waits until it ends.", "dl warn"]] };
+    const pieces = listed ? `its ${listed} listed piece${listed === 1 ? "" : "s"} and the pieces its lead writes` : "the pieces its lead writes";
+    return {
+      label: "Good to go on this goal",
+      note: `dispatch/1 ${slug} +${m.id}`,
+      primary: true,
+      card: true,
+      words: [
+        [`One Good to go covers ${pieces} for its ${lines} done-lines, each with an approval of its own. A piece that asks you (owner-decision) waits for you; one that names no done-line waits under Filed by agents.`, "why"],
+      ],
+    };
+  }
+  // Choose several (version 17, the household's own page's T3 dispatch list): Good to go, or Undo, on many tickets of a
+  // milestone or a project in one Save. It lists each Backlog or Ready ticket that is no milestone: ticked where it is
+  // approved, offered where Good to go is (ticking it ticks the unapproved prerequisites Good to go takes with it, which
+  // can't be unticked while it is), and otherwise its words why not. Save sends the board's log write as Good to go does,
+  // prerequisites first, at most 20 changes in one write; Approve all ticks every ticket offered and saves. By list (a
+  // milestone's id, or "project:" and the project's): open, the changes chosen, whether a Save runs, and what it said.
+  const several = { open: null, chosen: new Map(), busy: false, said: {} };
+  // A milestone's pieces: its open ones, and theirs in turn for a piece that is a milestone itself, in its project.
+  function leaves(m, related) {
+    const found = new Map(),
+      seen = new Set([m.id]);
+    for (const queue = [...openPieces(m)]; queue.length; ) {
+      const piece = related.get(queue.shift());
+      if (!piece || seen.has(piece.id) || piece.project?.id !== m.project?.id) continue;
+      seen.add(piece.id);
+      if (isMilestone(piece)) queue.push(...openPieces(piece));
+      else found.set(piece.id, piece);
+    }
+    return [...found.values()];
+  }
+  function severalBox(box, key, name, candidates, related) {
+    const go = feeds.portfolio?.goodToGo;
+    if (!go?.ok) return;
+    const listed = candidates.filter((m) => m.work && !isMilestone(m) && ["backlog", "ready"].includes(m.work.state));
+    // What each one offers now: Good to go with the tickets it takes (prerequisites first), Undo, or why neither.
+    const rows = listed.map((m) => {
+      const o = offered(m, related);
+      if (approved(m) && !started(m)) return { m, on: true, can: true, words: "Approved" };
+      if (o?.primary && !o.held) {
+        const takes = o.note.split(" ").slice(2).map((t) => t.slice(1));
+        const more = takes.length - 1;
+        return { m, on: false, can: true, takes: takes.reverse(), words: named(m.work.state) + (more ? ` · with ${more} prerequisite${more === 1 ? "" : "s"}` : "") };
+      }
+      return { m, on: false, can: false, words: o?.words?.[0]?.[0] || named(m.work.state) };
+    });
+    const offeredCount = rows.filter((r) => r.can && !r.on).length,
+      approvedCount = rows.filter((r) => r.on).length;
+    if (!rows.length) return;
+    const open = several.open === key;
+    const toggle = action(`Choose several · ${offeredCount} offered${approvedCount ? ` · ${approvedCount} approved` : ""}`, () => {
+      several.open = open ? null : key;
+      several.chosen.clear();
+      draw();
+    });
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.dataset.several = key;
+    const row = el("div", undefined, "gtg");
+    row.append(toggle);
+    box.append(row);
+    if (!open) {
+      if (several.said[key]) box.append(el("p", several.said[key], "dl"));
+      return;
+    }
+    const list = el("section", undefined, "several");
+    list.setAttribute("aria-label", "Choose several in " + name);
+    list.append(el("h3", "Choose several in " + name));
+    // A change chosen that no longer applies (the feed moved on) is dropped.
+    for (const [id, on] of [...several.chosen]) {
+      const r = rows.find((x) => x.m.id === id);
+      if (!r || !r.can || r.on === on) several.chosen.delete(id);
+    }
+    const byId = new Map(rows.map((r) => [r.m.id, r]));
+    // The tickets the ones ticked take with them.
+    const taken = new Set();
+    for (const [id, on] of several.chosen) if (on) for (const t of byId.get(id)?.takes || []) if (t !== id) taken.add(t);
+    const locked = !edits || several.busy;
+    for (const r of rows) {
+      const ticked = several.chosen.get(r.m.id) ?? (r.on || taken.has(r.m.id));
+      const pick = el("button");
+      pick.type = "button";
+      pick.setAttribute("role", "checkbox");
+      pick.setAttribute("aria-checked", String(ticked));
+      pick.dataset.choose = key + ":" + r.m.id;
+      pick.disabled = locked || !r.can || (taken.has(r.m.id) && !r.on);
+      const words = el("span");
+      words.append(el("span", firstLine(r.m)), el("small", taken.has(r.m.id) && !r.on ? "Approved with the ticket that waits on it" : r.words));
+      pick.append(words);
+      pick.addEventListener("click", () => {
+        if (ticked === r.on) several.chosen.set(r.m.id, !r.on);
+        else several.chosen.delete(r.m.id);
+        draw();
+      });
+      list.append(pick);
+    }
+    // The changes a Save sends, in order: each ticket ticked with its prerequisites first, then each one unticked.
+    const tokens = [];
+    for (const [id, on] of several.chosen)
+      if (on) for (const t of byId.get(id).takes) !tokens.includes("+" + t) && tokens.push("+" + t);
+      else tokens.push("-" + id);
+    const acts = el("div", undefined, "gtg");
+    const save = action(`Save choices${tokens.length ? ` (${tokens.length})` : ""}`, () => saveSeveral(key, tokens));
+    save.className = "primary";
+    save.disabled = locked || !tokens.length;
+    acts.append(save);
+    if (offeredCount) {
+      const all = action(`Approve all offered (${offeredCount})`, () => {
+        const every = [];
+        for (const r of rows) if (r.can && !r.on) for (const t of r.takes) !every.includes("+" + t) && every.push("+" + t);
+        saveSeveral(key, every);
+      });
+      all.disabled = locked || several.chosen.size > 0;
+      acts.append(all);
+    }
+    list.append(acts);
+    list.append(el("p", !edits ? "Turn on Allow edits in Dashboard settings to choose here."
+      : "A ticket ticked goes with its unfinished prerequisites in this project; each waits for them to finish before its lead takes it.", "why"));
+    if (several.said[key]) list.append(el("p", several.said[key], "dl"));
+    box.append(list);
+  }
+  async function saveSeveral(key, tokens) {
+    const go = feeds.portfolio?.goodToGo,
+      slug = tokens.length && (feeds.portfolio?.projects || []).find((p) => p.id === projectOfKey(key))?.slug;
+    if (!edits || several.busy || !tokens.length || !go?.ok || !slug) return;
+    several.busy = true;
+    several.chosen.clear();
+    delete several.said[key];
+    draw();
+    let saved = 0;
+    try {
+      while (saved < tokens.length) {
+        if (!edits) throw new Error("Allow edits was turned off.");
+        const batch = tokens.slice(saved, saved + 20);
+        const answer = await window.rhythm.write(go.write, { date: go.today, note: ["dispatch/1", slug, ...batch].join(" ") });
+        if (!answer?.ok) throw new Error(answer?.reason || answer?.action?.reason || "Refused.");
+        saved += batch.length;
+        several.said[key] = answer.summary || "Saved.";
+      }
+    } catch (e) {
+      several.said[key] = (saved ? `Saved ${saved} of ${tokens.length} changes. ` : "") + sentence(e.message) + " The list shows each ticket as it stands now.";
+    } finally {
+      several.busy = false;
+      draw();
+    }
+  }
+  // The project a Choose several list belongs to: "project:<id>", or a milestone's.
+  const projectOfKey = (key) =>
+    key.startsWith("project:") ? key.slice(8) : records(feeds.work).find((m) => m.id === key)?.project?.id;
+  // The approval's button, and in the panel its words; on a card only Good to go or Undo, never Withdraw approval.
+  function approval(box, m, related, card = false) {
+    const o = offered(m, related);
+    if (!o || (card && !o.card)) return;
+    if (o.label) {
+      const acts = el("div", undefined, "gtg");
+      const b = action(o.label, () => send(m, o.note));
+      if (o.primary) b.className = "primary";
+      b.disabled = !edits || !!o.held;
+      if (card) b.dataset.press = m.id;
+      acts.append(b);
+      box.append(acts);
+    }
+    if (!card) for (const [words, cls] of o.words) box.append(el("p", words, cls));
+  }
+  // Close in the panel, on a ticket in Review (work.close): offered where the board takes it; else its words, why not.
+  // Pressing it asks for one line on what it delivered; Close it waits GRACE with Undo, then sends the team write close
+  // with the ticket's revision as the feed read it.
+  function closing(box, m) {
     const c = m.work.close;
-    if (!c || (lane && isMilestone(m))) return;
+    if (!c) return;
     if (closed[m.id]) {
-      box.append(el("p", "Closed: it moves to Done.", "dl"));
+      box.append(el("p", closed[m.id], "dl"));
       return;
     }
     if (!c.ok) {
@@ -195,13 +878,8 @@
         box.append(el("p", "Saving the closing summary…", "dl"));
         return;
       }
-      row.append(el("span", `Closing in a few seconds: “${held.summary}”`));
-      row.append(action("Undo", () => {
-        clearTimeout(held.timer);
-        delete grace[m.id];
-        drafts[m.id] = held.summary;
-        draw();
-      }));
+      row.append(el("span", `Closing in a few seconds: “${held.summary}”${held.learn ? ` · ${LEARN.find(([k]) => k === held.learn)?.[1]}` : ""}${held.call ? ` · ${callNamed(held.call)}` : ""}`));
+      row.append(action("Undo", () => keep(m)));
       box.append(row);
       return;
     }
@@ -231,25 +909,219 @@
     input.value = drafts[m.id];
     const go = action("Close it", () => start(m, input.value));
     go.className = "primary";
-    go.disabled = !edits || !input.value.trim();
+    // A goal whose project has a charter asks the Learn question too: Close it waits for one of its four answers. A code
+    // ticket whose project makes public release calls waits for its call (work.close.releaseCall).
+    const asks = asksLearn(m);
+    const ready = () => !!input.value.trim() && (!asks || !!learnDraft(m).answer) && (!c.releaseCall || !!calls[m.id]);
+    go.disabled = !edits || !ready();
     input.addEventListener("input", () => {
       drafts[m.id] = input.value;
-      go.disabled = !edits || !input.value.trim();
+      go.disabled = !edits || !ready();
     });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !go.disabled) start(m, input.value);
       if (e.key === "Escape") {
+        e.preventDefault();
         delete drafts[m.id];
         draw();
       }
     });
-    row.append(label, input, go, action("Cancel", () => { delete drafts[m.id]; draw(); }));
+    row.append(label, input);
+    if (asks) row.append(learnQuestion(m, (answer) => { learnDraft(m).answer = answer; draw(); }));
+    if (c.releaseCall) row.append(callQuestion(m));
+    row.append(go, action("Cancel", () => { delete drafts[m.id]; delete calls[m.id]; draw(); }));
+    box.append(row);
+    if (asks) box.append(el("p", "A no or a partly becomes a suggested change of the project's charter, under Needs you on Agent Team: it goes in only when you tap Apply.", "why"));
+  }
+  // The Learn question (migration 137): "Did this move you toward the vision?", Yes, Partly, No or Too soon to tell, and
+  // an optional line. In the close form a press picks the answer (sent with Close it); on a Done goal whose question waits,
+  // a press sends it at once. By goal: the answer picked and the line being written; an answer on its way, and what the
+  // board said of it until the feed has it.
+  const LEARN = [
+    ["yes", "Yes"],
+    ["partly", "Partly"],
+    ["no", "No"],
+    ["later", "Too soon to tell"],
+  ];
+  const LEARN_LINE = 280;
+  const learnDrafts = {},
+    learned = {};
+  const asksLearn = (m) => !!m.work.goal?.learn?.charter;
+  const learnDraft = (m) => (learnDrafts[m.id] ||= { answer: null, line: "" });
+  function learnQuestion(m, pick, picked = true) {
+    const d = learnDraft(m);
+    const box = el("fieldset", undefined, "learn");
+    box.append(el("legend", "Did this move you toward the vision?"));
+    const row = el("div", undefined, "grill");
+    for (const [key, words] of LEARN) {
+      const b = action(words, () => pick(key));
+      if (picked) b.setAttribute("aria-pressed", String(d.answer === key));
+      b.dataset.pick = `${m.id}:${key}`;
+      b.disabled = !edits;
+      row.append(b);
+    }
+    box.append(row);
+    const id = "learn-" + m.id;
+    const label = el("label", "Anything to add? One optional line.");
+    label.setAttribute("for", id);
+    const input = el("input");
+    input.id = id;
+    input.type = "text";
+    input.dataset.learn = m.id;
+    input.setAttribute("maxlength", String(LEARN_LINE));
+    input.value = d.line;
+    input.disabled = !edits;
+    input.addEventListener("input", () => { d.line = input.value; });
+    box.append(label, input);
+    return box;
+  }
+  // The Learn question on a Done goal whose question waits: one press sends the answer, with the line if one is written.
+  function learnLater(box, m) {
+    const L = m.work.goal?.learn,
+      held = learned[m.id];
+    if (held?.pending) {
+      box.append(el("p", "Keeping your answer…", "dl"));
+      return;
+    }
+    if (held?.said) {
+      box.append(el("p", held.said, "dl"));
+      return;
+    }
+    if (!L?.waits || m.work.state !== "done") return;
+    box.append(el("p", L.answer === "later" ? "Its day has come: you said it was too soon to tell." : "You closed this goal without answering its Learn question.", "dl warn"));
+    box.append(learnQuestion(m, (answer) => sendLearn(m, answer), false));
+    if (!edits) box.append(el("p", "Turn on Allow edits in Dashboard settings to answer it here.", "why"));
+  }
+  async function sendLearn(m, answer) {
+    if (!edits || learned[m.id]?.pending) return;
+    const line = learnDraft(m).line.trim().slice(0, LEARN_LINE);
+    delete refused[m.id];
+    learned[m.id] = { pending: true };
+    draw();
+    const said = await window.rhythm.write("close", line ? { work: m.id, learn: answer, line } : { work: m.id, learn: answer });
+    if (!said.ok || ["refused", "failed"].includes(said.action?.state)) {
+      delete learned[m.id];
+      refuse(m, "learn", said);
+    } else {
+      learned[m.id] = { said: said.summary || "Kept." };
+      delete learnDrafts[m.id];
+    }
+    draw();
+  }
+  // The public release call (migration 149), on a code ticket of a project that makes the calls (work.status.releaseCall
+  // for Done, work.close.releaseCall for Close): Ready (public-safe, it waits in the Releases queue), Keep private or
+  // Pending (its project lead settles it at its next batch). A press picks it; Set to Done and Close it wait for one, and
+  // send it as the write's call. By ticket: the call picked.
+  const CALLS = [
+    ["ready", "Ready"],
+    ["private", "Keep private"],
+    ["pending", "Pending"],
+  ];
+  const calls = {};
+  const callNamed = (call) => CALLS.find(([k]) => k === call)?.[1] || call;
+  function callQuestion(m) {
+    const box = el("fieldset", undefined, "call");
+    box.append(el("legend", "Public release call"));
+    const row = el("div", undefined, "grill");
+    for (const [key, words] of CALLS) {
+      const b = action(words, () => { calls[m.id] = key; draw(); });
+      b.setAttribute("aria-pressed", String(calls[m.id] === key));
+      b.dataset.call = `${m.id}:${key}`;
+      b.disabled = !edits;
+      row.append(b);
+    }
+    box.append(row);
+    box.append(el("p", calls[m.id] === "pending" ? "Its project lead settles it at its next batch."
+      : calls[m.id] === "private" ? "It stays private and never waits to go out."
+      : calls[m.id] === "ready" ? "Public-safe: it waits in the Releases queue." : "It changed code, so pick one before it is Done."));
+    return box;
+  }
+  // A goal's done-lines (work.goal.lines), each with where it stands by the checker's second look.
+  const LINE_STATES = {
+    met: ["met", ""],
+    unmet: ["not met yet", "warn"],
+    yours: ["yours to test, under Needs you on Agent Team", "warn"],
+    unchecked: ["not checked yet", ""],
+  };
+  function goalLines(box, m) {
+    const lines = m.work.goal?.lines || [];
+    if (!lines.length) return;
+    box.append(el("p", "Done-lines", "meta"));
+    const list = el("ol", undefined, "lines");
+    for (const l of lines) {
+      const [words, cls] = l.state === "unchecked" && m.work.state === "done" ? ["closed without the checker's second look", ""]
+        : LINE_STATES[l.state] || [l.state, ""];
+      const item = el("li", l.text, cls || undefined);
+      item.append(" ", el("small", `· ${words}`));
+      list.append(item);
+    }
+    box.append(list);
+  }
+  // The Learn answer in the goal's report (work.goal.learn): what you said, your line, and what became of the charter
+  // change it suggested; or, for too soon to tell, when it asks again.
+  const LEARN_SAID = {
+    yes: "You said this goal moved you toward the vision.",
+    partly: "You said this goal moved you only partly toward the vision.",
+    no: "You said this goal did not move you toward the vision.",
+  };
+  const SUGGESTION_SAID = {
+    waiting: ["The charter change it suggested waits under Needs you on Agent Team.", "dl warn"],
+    applied: ["You applied the charter change it suggested.", "meta"],
+    dismissed: ["You let the charter change it suggested go.", "meta"],
+    replaced: ["The charter change it suggested was replaced by a newer suggestion.", "meta"],
+  };
+  const UNSUGGESTED = {
+    no_charter: "No charter change was suggested: the project had no charter then.",
+    too_long: "No charter change was suggested: the charter had no room for one more line.",
+    held: "No charter change was suggested: the charter was held for review then.",
+  };
+  function learnLines(box, m) {
+    const L = m.work.goal?.learn;
+    if (!L?.answer || learned[m.id]) return;
+    if (L.answer === "later") {
+      if (!L.waits)
+        box.append(el("p", L.askAt ? `You said it was too soon to tell: it asks again on ${day(L.askAt)}.`
+          : "You said it was too soon to tell, three times: it won't ask again.", "meta"));
+    } else box.append(el("p", LEARN_SAID[L.answer], "dl"));
+    if (L.line) box.append(el("p", `Your line: ${L.line}`, "meta"));
+    const said = L.suggestion && SUGGESTION_SAID[L.suggestion.state];
+    if (said) box.append(el("p", said[0], said[1]));
+    else if (L.unsuggested) box.append(el("p", UNSUGGESTED[L.unsuggested] || L.unsuggested, "meta"));
+  }
+  // Close on a card: one press opens the ticket with its line ready to write; while a Close waits its few seconds, Undo.
+  function closeOnCard(box, m) {
+    const c = m.work.close,
+      held = grace[m.id];
+    if (m.work.state !== "review" || !c?.ok || closed[m.id] || held?.timer === null) return;
+    const row = el("div", undefined, "gtg");
+    const b = held ? action("Undo", () => keep(m)) : action("Close", () => {
+      if (drafts[m.id] === undefined) drafts[m.id] = "";
+      show(m.id, `input[data-close="${m.id}"]`);
+    });
+    if (!held) {
+      b.className = "primary";
+      b.disabled = !edits;
+    }
+    b.dataset.press = m.id;
+    row.append(b);
     box.append(row);
   }
-  // Grill it on a Backlog or Ready card (work.grill): offered where work.grill.ok; a grill starting or running says so
-  // instead (work.grill.session), and one whose launch answer was lost offers Try again, which retries it under its own
-  // request id; else the board's words why not. The team write grill sends the ticket and a request id made once per
-  // press; the prompt is the install's, never the page's. A milestone drawn again in its lane leaves it to its card.
+  // Undo of a Close waiting its few seconds: nothing is sent, and the line comes back to send again.
+  function keep(m) {
+    const held = grace[m.id];
+    if (!held || held.timer === null) return;
+    clearTimeout(held.timer);
+    delete grace[m.id];
+    drafts[m.id] = held.summary;
+    draw();
+  }
+  // Grill it on a Backlog or Ready ticket (work.grill), or on an idea (idea.grill): offered where its grill.ok; a grill
+  // starting or running says so instead (its grill.session), and one whose launch answer was lost offers Try again, which
+  // retries it under its own request id; else the board's words why not. The team write grill sends the ticket (work) or
+  // the idea (idea) and a request id made once per press; a ticket's prompt is the install's, an idea's Rhythm's own, never
+  // the page's. On an idea's card (card) it is the idea's one common press, offered where the opened idea offers it: the
+  // same button or the same line on a grill starting or running, without the words the ideas view says once above its
+  // list (grillNote) and without why an idea isn't offered one, which the opened idea says.
   const grills = {};
   function uuid() {
     const b = crypto.getRandomValues(new Uint8Array(16));
@@ -257,10 +1129,10 @@
     const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   }
-  function grilling(box, m, lane) {
-    const g = m.work.grill,
+  function grilling(box, m, card = false) {
+    const g = m.work ? m.work.grill : m.idea?.grill,
       s = g?.session;
-    if (!g || (lane && isMilestone(m))) return;
+    if (!g) return;
     // Once the feed shows the session, its words stand in for the press's answer.
     if (s && grills[m.id] && !grills[m.id].pending) delete grills[m.id];
     const held = grills[m.id];
@@ -273,6 +1145,7 @@
       box.append(el("p", s?.state === "unknown" ? g.reason : held.said, "dl warn"));
       const row = el("div", undefined, "grill");
       const again = action("Try again", () => grill(m, lost, true));
+      if (card) again.dataset.press = m.id;
       again.disabled = !edits;
       row.append(again);
       box.append(row);
@@ -283,46 +1156,154 @@
       return;
     }
     if (!g.ok) {
-      if (g.reason) box.append(el("p", g.reason, "meta"));
+      if (g.reason && !card) box.append(el("p", g.reason, "meta"));
       return;
     }
     const row = el("div", undefined, "grill");
     const b = action("Grill it", () => grill(m));
+    if (card) b.dataset.press = m.id;
     b.disabled = !edits;
     row.append(b);
     box.append(row);
+    if (card) return;
     box.append(el("p", !edits ? "Turn on Allow edits in Dashboard settings to grill it here."
-      : "A T3 session asks you about this ticket, one question at a time, under Needs you on Agent Team. It runs in a new "
-        + "worktree with your leads' permission mode (full access unless you set another).", "meta"));
+      : m.work ? "A T3 session asks you about this ticket, one question at a time, under Needs you on Agent Team. It runs in a new "
+        + "worktree with your leads' permission mode (full access unless you set another)."
+      : "A T3 session asks you about this idea, one question at a time, under Needs you on Agent Team, and ends in a verdict: "
+        + "go, test first, park or drop. It runs in your ideas folder.", "meta"));
+  }
+  // Above the ideas: what Grill it does, once for the list, where an idea offers it; or, where none of several does and each
+  // says the same, why not (an idea's own reason is in the opened idea).
+  function grillNote(ideas) {
+    const all = ideas.map((m) => m.idea?.grill).filter(Boolean);
+    if (all.some((g) => g.ok))
+      return !edits ? "Turn on Allow edits in Dashboard settings to grill an idea here."
+        : "Grill it starts a T3 session that asks you about the idea, one question at a time, under Needs you on Agent Team, and ends in a "
+          + "verdict: go, test first, park or drop. It runs in your ideas folder.";
+    const why = new Set(all.map((g) => (g.session ? "" : g.reason || "")));
+    return all.length > 1 && why.size === 1 && [...why][0] ? `Grill it isn't offered on these ideas. ${sentence([...why][0])}` : null;
   }
   async function grill(m, request = uuid(), retry = false) {
     if (!edits || grills[m.id]?.pending) return;
     delete refused[m.id];
     grills[m.id] = { request, pending: true };
     draw();
-    const answer = await window.rhythm.write("grill", retry ? { work: m.id, request, retry: true } : { work: m.id, request });
+    const what = m.work ? { work: m.id } : { idea: m.id };
+    const answer = await window.rhythm.write("grill", retry ? { ...what, request, retry: true } : { ...what, request });
     const state = answer.action?.state;
     if (!answer.ok || ["refused", "failed"].includes(state)) {
       delete grills[m.id];
-      refused[m.id] = answer.reason || answer.action?.reason || "Refused.";
+      refuse(m, "grill", answer);
     } else grills[m.id] = { request, said: answer.summary || "Grill started in T3.", unknown: state === "unknown" };
     draw();
   }
-  // A Close waits GRACE with Undo before it is sent; the board's answer is shown under the card.
+  // An idea (its idea, migration 136): the verdict its newest grill ended on and what you decided, the reason, its
+  // bring-it-back line, the test on your list and its day, the project it became, and how you answered its look-back.
+  // Once a verdict's day comes, the idea wants you: a go asks how it turned out (It worked out, It didn't, Not yet); a park
+  // or a drop whether to leave it (Leave it, Not yet) or bring it back (Grill it); test first what the test showed (Grill
+  // it) or Not yet. An answer is the team write grill {decision, revision, answer}, with the revision the feed gave; what
+  // the board said is shown until the feed has it.
+  const VERDICT = { go: "go", test_first: "test first", park: "park", drop: "drop" };
+  const looked = {};
+  const pad = (n) => String(n).padStart(2, "0");
+  function day(at) {
+    const d = at ? new Date(at) : null;
+    return d && !isNaN(d) ? `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` : "";
+  }
+  const lastVerdict = (m) => (m.idea?.verdicts || []).find((v) => !v.settled);
+  function lookBackDue(m) {
+    const v = lastVerdict(m);
+    return v?.due && !looked[v.decision] ? v : null;
+  }
+  const ANSWERED = {
+    go: { right: "You looked back: going ahead worked out.", wrong: "You looked back: going ahead didn't work out." },
+    park: { right: "You looked back: leaving it was right." },
+    drop: { right: "You looked back: leaving it was right." },
+  };
+  function verdictLines(box, m) {
+    const v = lastVerdict(m);
+    if (!v) return;
+    box.append(el("p", v.overruled ? `The grill said ${VERDICT[v.verdict]}; you decided ${VERDICT[v.decided]}.` : `Grilled: ${VERDICT[v.decided]}.`, "dl"));
+    box.append(el("p", v.reason, "meta"));
+    if (v.bringBackIf) box.append(el("p", `Bring it back if: ${v.bringBackIf}`, "meta"));
+    if (v.decided === "test_first" && v.test) box.append(el("p", `The test is on your list, due ${day(v.test.due)}.`, "meta"));
+    if (v.decided === "go" && v.project) box.append(el("p", `It went ahead as the project ${v.project}.`, "meta"));
+    const said = looked[v.decision]?.said;
+    if (said) box.append(el("p", said, "dl"));
+    else if (ANSWERED[v.decided]?.[v.outcome]) box.append(el("p", ANSWERED[v.decided][v.outcome], "meta"));
+    else if (!v.due && v.reviewAt) box.append(el("p", `It comes back on ${day(v.reviewAt)}.`, "meta"));
+    const earlier = (m.idea.verdicts || []).length - 1;
+    if (earlier > 0) box.append(el("p", `${earlier} earlier verdict${earlier > 1 ? "s" : ""}, settled by a later grill.`, "meta"));
+  }
+  const ASK = {
+    go: "Its look-back is due: how did going ahead turn out?",
+    test_first: "Its test was due: Grill it to say what the test showed.",
+    park: "Its look-back is due: bring it back with Grill it, or leave it?",
+    drop: "Its look-back is due: bring it back with Grill it, or leave it?",
+  };
+  function lookBack(box, m) {
+    if (looked[lastVerdict(m)?.decision]?.pending) {
+      box.append(el("p", "Keeping your answer…", "dl"));
+      return;
+    }
+    const v = lookBackDue(m);
+    if (!v) return;
+    box.append(el("p", ASK[v.decided], "dl warn"));
+    const row = el("div", undefined, "grill");
+    for (const a of v.answers) {
+      if (a === "grill") continue;
+      const words = a === "unknown" ? "Not yet" : a === "wrong" ? "It didn't" : v.decided === "go" ? "It worked out" : "Leave it";
+      const b = action(words, () => answer(m, v, a));
+      b.disabled = !edits;
+      row.append(b);
+    }
+    box.append(row);
+    if (!edits) box.append(el("p", "Turn on Allow edits in Dashboard settings to answer it here.", "meta"));
+  }
+  async function answer(m, v, choice) {
+    if (!edits || looked[v.decision]) return;
+    delete refused[m.id];
+    looked[v.decision] = { pending: true };
+    draw();
+    const said = await window.rhythm.write("grill", { decision: v.decision, revision: v.revision, answer: choice });
+    if (!said.ok || ["refused", "failed"].includes(said.action?.state)) {
+      delete looked[v.decision];
+      refuse(m, "lookback", said);
+    } else looked[v.decision] = { said: said.summary || "Kept." };
+    draw();
+  }
+  // A Close waits GRACE with Undo before it is sent, with the Learn answer when the goal asks it; the board's answer is
+  // shown in the panel.
   function start(m, text) {
     const summary = text.trim().slice(0, SUMMARY);
-    if (!edits || !summary || grace[m.id]) return;
+    const learn = asksLearn(m) ? learnDraft(m) : null;
+    const call = m.work.close.releaseCall ? calls[m.id] : null;
+    if (!edits || !summary || grace[m.id] || (learn && !learn.answer) || (m.work.close.releaseCall && !call)) return;
     delete drafts[m.id];
     delete refused[m.id];
+    const line = learn ? learn.line.trim().slice(0, LEARN_LINE) : "";
     grace[m.id] = {
       summary,
+      learn: learn?.answer || null,
+      call,
       timer: setTimeout(async () => {
         if (edits) {
           grace[m.id].timer = null;
           draw();
-          const answer = await window.rhythm.write("close", { work: m.id, revision: m.work.close.revision, summary });
-          if (answer.ok && !["refused", "failed"].includes(answer.action?.state)) closed[m.id] = summary;
-          else refused[m.id] = answer.reason || answer.action?.reason || "Refused.";
+          const change = { work: m.id, revision: m.work.close.revision, summary };
+          if (learn) {
+            change.learn = learn.answer;
+            if (line) change.line = line;
+          }
+          if (call) change.call = call;
+          const answer = await window.rhythm.write("close", change);
+          if (answer.ok && !["refused", "failed"].includes(answer.action?.state)) {
+            // With a Learn answer, the board's words say what became of it (a charter change waiting under Needs you).
+            closed[m.id] = learn && answer.summary ? answer.summary
+              : call ? `Closed: it moves to Done · public release call: ${callNamed(call)}.` : "Closed: it moves to Done.";
+            delete learnDrafts[m.id];
+            delete calls[m.id];
+          } else refuse(m, "close", answer);
         } else drafts[m.id] = summary;
         delete grace[m.id];
         draw();
@@ -333,9 +1314,9 @@
   // The status menu (work.status): a person's own change of a ticket, which always goes through. Choosing asks first, with
   // what the change ends (work.status.warning), how many pieces of a milestone are still open (work.status.pieces) and,
   // for Done, Cancelled, Not needed and Delete, an approval never handed going too; Done, Cancelled and Not needed (which
-  // is Cancelled) take one line, kept as its summary. "Set to" sends the team write status {work, revision, state[,
-  // summary]}, "Move to trash" {work, revision, delete: true}, with the revision the card gave. A milestone drawn again in
-  // its lane leaves the menu to its card under Milestones.
+  // is Cancelled) take one line, kept as its summary, and Done of a code ticket whose project makes public release calls
+  // (work.status.releaseCall) its call too, picked with a tap. "Set to" sends the team write status {work, revision, state[,
+  // summary][, call]}, "Move to trash" {work, revision, delete: true}, with the revision the feed gave.
   const CHOICES = [
     ["backlog", "Backlog"],
     ["ready", "Ready"],
@@ -355,11 +1336,10 @@
   // shows it.
   const moving = {},
     moved = {};
-  let archiveOpen = false;
   const named = (to) => (CHOICES.find(([k]) => k === to)?.[1] || to).replace("…", "");
-  function statusMenu(box, m, lane) {
+  function statusMenu(box, m) {
     const st = m.work.status;
-    if (!st || (lane && isMilestone(m))) return;
+    if (!st) return;
     if (moved[m.id]) {
       box.append(el("p", moved[m.id].words, "dl"));
       return;
@@ -411,6 +1391,7 @@
     const send = action(ask.to === "delete" ? "Move to trash" : ask.to === "not-needed" ? "Mark not needed" : `Set to ${named(ask.to)}`,
       () => setStatus(m));
     send.className = "primary";
+    const asksCall = ask.to === "done" && !!st.releaseCall;
     if (LINES[ask.to]) {
       const lineId = "line-" + m.id;
       const words = el("label", LINES[ask.to]);
@@ -422,39 +1403,68 @@
       input.setAttribute("maxlength", String(SUMMARY));
       input.setAttribute("enterkeyhint", "done");
       input.value = ask.line;
-      send.disabled = !edits || !ask.line.trim();
+      const ready = () => !!ask.line.trim() && (!asksCall || !!calls[m.id]);
+      send.disabled = !edits || !ready();
       input.addEventListener("input", () => {
         ask.line = input.value;
-        send.disabled = !edits || !input.value.trim();
+        send.disabled = !edits || !ready();
       });
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !send.disabled) setStatus(m);
         if (e.key === "Escape") {
+          e.preventDefault();
           delete moving[m.id];
           draw();
         }
       });
       step.append(words, input);
+      if (asksCall) step.append(callQuestion(m));
     } else send.disabled = !edits;
-    step.append(send, action("Keep it", () => { delete moving[m.id]; draw(); }));
+    step.append(send, action("Keep it", () => { delete moving[m.id]; delete calls[m.id]; draw(); }));
     box.append(step);
   }
   // A ticket the orchestrator or a lead filed (work.filed, migration 117): who filed it, and whether the approval it got on
   // its own is still in force (auto) or it waits for your review (and so counts toward its project's limit of 3).
   function filedWords(f) {
     const by = f.by === "lead" ? "a lead" : "the orchestrator";
+    if (f.goal && f.doneLine) return `Filed by ${by} · a piece of its goal`;
+    if (f.goal) return `Filed by ${by} under its goal · names no done-line, so it waits for your review`;
     return f.auto ? `Filed by ${by} · approved on its own` : f.waiting ? `Filed by ${by} · waits for your review` : `Filed by ${by}`;
   }
-  // Drop on a ticket agents filed: the status menu's Not needed, so it asks for one line and sends the team write status
-  // {work, revision, state: "cancelled", summary} as the menu does. Where the menu is not this reader's, its words why.
+  // A goal's report (work.goal.report, migration 135): what the fresh checker's newest look of each number found, in plain
+  // lines with no button. What its lead fixes says so; what is yours is a card under Needs you on Agent Team, answered there.
+  const LOOK_STATES = { waiting: "not asked for yet", due: "about to start", running: "running", ended: "ended without findings" };
+  function checkerLines(report) {
+    if (!report.length) return [];
+    const lines = [];
+    for (const look of report) {
+      const name = look.look === 1 ? "Checker, first look (the pieces)" : "Checker, second look (the finished goal)";
+      if (look.state !== "done") { lines.push([`${name}: ${LOOK_STATES[look.state] || look.state}.`, "meta"]); continue; }
+      const n = look.findings.length;
+      lines.push([n ? `${name}: ${n} finding${n === 1 ? "" : "s"}.` : `${name}: nothing found.`, "meta"]);
+      for (const f of look.findings) {
+        const what = {
+          off_target: "A piece serves none of the done-lines",
+          unmet: `Done-line ${f.doneLine} is not really met`,
+          rule: `Hard rule ${f.rule} ${look.look === 1 ? "at risk" : "broken"}`,
+          ask_me: "An Ask me when line decided without you",
+          person: `Done-line ${f.doneLine} is yours to test`,
+        }[f.kind] || "A finding";
+        const answered = f.answer === "A" ? "you marked it completed" : f.answer === "B" ? "you answered Didn't work" : null;
+        const where = f.route === "lead" && !f.disputed ? "for its lead to fix"
+          : f.route === "lead" ? (answered ? `its lead disputed it; you ${f.answer === "A" ? "sided with the lead" : "kept the finding"}` : "its lead disputed it: under Needs you")
+          : answered || "under Needs you";
+        lines.push([`${what}: ${f.why} · ${where}`, answered || f.route === "lead" && !f.disputed ? "dl" : "dl warn"]);
+      }
+    }
+    return lines;
+  }
+  // Drop on an open ticket agents filed: the status menu's Not needed, so it asks for one line there and sends the team
+  // write status {work, revision, state: "cancelled", summary} as the menu does. Where the menu is not this reader's, the
+  // menu's words say why.
   function drop(box, m) {
     const st = m.work.status;
-    if (!st) return;
-    if (moving[m.id] || moved[m.id]) return statusMenu(box, m, false);
-    if (!st.ok) {
-      if (st.reason) box.append(el("p", st.reason, "meta"));
-      return;
-    }
+    if (!m.work.filed || !st?.ok || moving[m.id] || moved[m.id] || ["done", "cancelled"].includes(m.work.state)) return;
     const row = el("div", undefined, "gtg");
     const b = action("Drop", () => {
       delete refused[m.id];
@@ -466,26 +1476,30 @@
     row.append(b);
     box.append(row);
   }
-  // Sends the choice asked about, once; what the board answers is shown under the card.
+  // Sends the choice asked about, once; what the board answers is shown in the panel.
   async function setStatus(m) {
     const ask = moving[m.id],
       st = m.work.status;
     if (!edits || !ask || ask.sending) return;
     const summary = ask.line.trim().slice(0, SUMMARY);
     if (LINES[ask.to] && !summary) return;
+    const call = ask.to === "done" && st.releaseCall ? calls[m.id] : null;
+    if (ask.to === "done" && st.releaseCall && !call) return;
     const change = ask.to === "delete" ? { work: m.id, revision: st.revision, delete: true }
       : { work: m.id, revision: st.revision, state: ask.to === "not-needed" ? "cancelled" : ask.to };
     if (LINES[ask.to]) change.summary = summary;
+    if (call) change.call = call;
     ask.sending = true;
     delete refused[m.id];
     draw();
     const answer = await window.rhythm.write("status", change);
     delete moving[m.id];
-    if (answer.ok && !["refused", "failed"].includes(answer.action?.state))
+    if (answer.ok && !["refused", "failed"].includes(answer.action?.state)) {
       moved[m.id] = ask.to === "delete" ? { to: "trash", words: "In the trash: Memories brings it back for 14 days." }
-        : { to: change.state, words: `Set: it moves to ${named(ask.to)}.` };
-    else {
-      refused[m.id] = answer.reason || answer.action?.reason || "Refused.";
+        : { to: change.state, words: call ? `Set: it moves to ${named(ask.to)} · public release call: ${callNamed(call)}.` : `Set: it moves to ${named(ask.to)}.` };
+      delete calls[m.id];
+    } else {
+      refuse(m, "status", answer);
       moving[m.id] = { to: ask.to, line: ask.line };
     }
     draw();
@@ -495,14 +1509,13 @@
   const notes = {},
     noting = {},
     noted = {};
-  // Add a note on a card (work.note) where one can be saved (work.note.ok; else why not, unless the status menu says it):
-  // one box of a few lines, and under it whom the note tells (work.note.tells) and that words that read like instructions
-  // to an AI are refused. Add note sends the team write note with the ticket's revision as the feed read it; Ctrl+Enter
-  // sends too, Escape or Cancel puts it away. The board's answer (who is told, or why nothing was saved) stays under the
-  // card. A milestone drawn again in its lane leaves the control to its card under Milestones.
-  function noteBox(box, m, lane) {
+  // Add a note (work.note) where one can be saved (work.note.ok; else why not, unless the status menu says it): one box of
+  // a few lines, and under it whom the note tells (work.note.tells) and that words that read like instructions to an AI
+  // are refused. Add note sends the team write note with the ticket's revision as the feed read it; Ctrl+Enter sends too,
+  // Escape or Cancel puts it away. The board's answer (who is told, or why nothing was saved) stays in the panel.
+  function noteBox(box, m) {
     const n = m.work.note;
-    if (!n || (lane && isMilestone(m))) return;
+    if (!n) return;
     // A ticket this reader may not change takes no note here: why, instead of the box.
     if (n.ok === false) {
       if (n.reason && !m.work.status?.reason) box.append(el("p", n.reason, "meta"));
@@ -545,6 +1558,7 @@
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !go.disabled) jot(m, input.value);
       if (e.key === "Escape") {
+        e.preventDefault();
         delete notes[m.id];
         draw();
       }
@@ -554,7 +1568,7 @@
     box.append(el("p", n.tells, "why"));
     box.append(el("p", "Words that read like instructions to an AI are refused: nothing is saved, and the ticket's work goes on.", "why"));
   }
-  // A note is sent once: its words stay in the box until the board takes it, and a refusal shows under the card.
+  // A note is sent once: its words stay in the box until the board takes it, and a refusal shows in the panel.
   async function jot(m, text) {
     const said = text.trim().slice(0, NOTE);
     if (!edits || !said || noting[m.id]) return;
@@ -566,10 +1580,10 @@
     if (answer.ok && !["refused", "failed"].includes(answer.action?.state)) {
       delete notes[m.id];
       noted[m.id] = { summary: answer.summary || "Note added." };
-    } else refused[m.id] = answer.reason || answer.action?.reason || "Refused.";
+    } else refuse(m, "note", answer);
     draw();
   }
-  // A project's rules: its ship switch and its leads' pin, or their values with the reason and the command.
+  // A project's rules: its ship switch, its leads' pin and its workers' pin, or their values with the reason and the command.
   function drawRules() {
     rulesBox.replaceChildren();
     const p = projectOf(project);
@@ -590,23 +1604,36 @@
       ship.append(sw);
     } else ship.append(el("b", r.ship ? "On" : "Off"));
     box.append(ship);
-    const lead = el("div", undefined, "rule");
-    const leadText = el("div", "Its leads run on");
-    leadText.append(el("small", 'A pin falls back down your pool when its model is out; "only" waits for it.'));
-    lead.append(leadText);
+    /* account role controls */
+    if (r.routing) {
+      for (const [key,title] of [["lead","Lead"],["worker","Workers"]])
+        accountRoleControls(box,title,key,r.routing,roleCatalog(r.routing.accounts),r[key+"Route"],ok && r.editable?.ok,
+          policy => window.rhythm.write("rules",{project:p.slug,role:key,policy,revision:r.routing.revision}).then(done), p.slug);
+    } else {
     const named = (v) => !v ? "the pool's order" : v.startsWith("model-require:") ? `${v.slice(14)} only (waits)` : `${v.slice(6)} (falls back)`;
-    if (r.editable?.ok) {
-      const pick = el("select");
-      pick.setAttribute("aria-label", "Lead pin");
-      const values = ["", ...(r.targets || []).flatMap((t) => [`model:${t}`, `model-require:${t}`])];
-      if (r.lead && !values.includes(r.lead)) values.push(r.lead);
-      for (const v of values) pick.append(new Option(named(v), v));
-      pick.value = r.lead || "";
-      pick.disabled = !ok;
-      pick.addEventListener("change", () => window.rhythm.write("rules", { project: p.slug, lead: pick.value }).then(done));
-      lead.append(pick);
-    } else lead.append(el("b", named(r.lead)));
-    box.append(lead);
+    // Its leads' pin, then its workers' pin (for its tickets with no pin of their own).
+    for (const [key, label, aria, note] of [
+      ["lead", "Its leads run on", "Lead pin", 'A pin falls back down your pool when its model is out; "only" waits for it.'],
+      ["worker", "Its workers run on", "Worker pin", "For its tickets with no pin of their own: a ticket's own pin comes first."],
+    ]) {
+      const rule = el("div", undefined, "rule");
+      const ruleText = el("div", label);
+      ruleText.append(el("small", note));
+      rule.append(ruleText);
+      if (r.editable?.ok) {
+        const pick = el("select");
+        pick.setAttribute("aria-label", aria);
+        const values = ["", ...(r.targets || []).flatMap((t) => [`model:${t}`, `model-require:${t}`])];
+        if (r[key] && !values.includes(r[key])) values.push(r[key]);
+        for (const v of values) pick.append(new Option(named(v), v));
+        pick.value = r[key] || "";
+        pick.disabled = !ok;
+        pick.addEventListener("change", () => window.rhythm.write("rules", { project: p.slug, [key]: pick.value }).then(done));
+        rule.append(pick);
+      } else rule.append(el("b", named(r[key])));
+      box.append(rule);
+    }
+    }
     const auto = el("div", undefined, "rule");
     const autoText = el("div", "Approved in advance");
     autoText.append(el("small", `Set on the engine's host (rhythm dispatch rules ${p.slug} --auto-approve …).`));
@@ -618,67 +1645,638 @@
         : `${sentence(r.editable?.reason || "Changing these here is off")} Or on the engine's host: rhythm dispatch rules ${p.slug} --ship ${r.ship ? "off" : "on"}`, "meta"));
     rulesBox.append(box);
   }
+  // The Charter view (docs/dev/agent-team.md, A charter's suggestions and changes): a project's charter as stored, the
+  // suggestion an AI client's change of it became (before and after, with Apply and Not now), and its versions, each naming
+  // who made it and from where (a person on the app or at the terminal, or a chat on a named login and the client label
+  // it gave), with Put back on an earlier one. Put back saves those words again as a new version, so it is undone the
+  // same way. Words show to a person on the app; Projects' charter write sends each tap, and the engine refuses one from
+  // an AI client's login whatever the page sends.
+  let charterSaid = null;
+  function byWho(by) {
+    if (!by) return "someone";
+    if (by.channel === "app" || by.role === "app") return by.person ? `${by.person}, on the app` : "someone on the app";
+    if (by.channel === "cli") return `${by.person || by.login || "someone"}, at the terminal`;
+    return `a chat on ${by.login || "an AI client's login"}${by.client ? ` (client ${by.client})` : ""}`;
+  }
+  const when = (t) => (t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+  function charterWrite(change) {
+    charterSaid = null;
+    window.rhythm.write("charter", change).then((answer) => {
+      charterSaid = answer.ok && !["refused", "failed"].includes(answer.action?.state)
+        ? { words: answer.summary || "Done.", cls: "dl" }
+        : { words: answer.reason || answer.action?.reason || "Refused.", cls: "dl bad" };
+      draw();
+    });
+  }
+  function wordsBox(parent, text) {
+    parent.append(el("div", text, "words"));
+  }
+  function drawCharter(projects) {
+    if (!project) {
+      board.append(el("p", "Pick a project to see its charter.", "empty"));
+      const list = el("ul");
+      for (const [id, name] of projects) {
+        const c = projectOf(id)?.charter,
+          item = el("li"),
+          open = el("button", name);
+        open.onclick = () => { about = id; draw(); };
+        item.append(open);
+        if (c?.suggestion) item.append(el("span", " · a suggestion waits", "meta"));
+        else if (!c) item.append(el("span", " · no charter yet", "meta"));
+        list.append(item);
+      }
+      board.append(list);
+      return;
+    }
+    const p = projectOf(project),
+      c = p?.charter;
+    const box = el("section", undefined, "charter");
+    box.setAttribute("aria-label", "Charter");
+    board.append(box);
+    box.append(el("h3", `${p?.name || p?.slug} · charter`));
+    if (!c) {
+      box.append(el("p", "No charter yet. Grill the project with your agent: its charter is saved in the project capsule's charter box.", "empty"));
+      return;
+    }
+    if (charterSaid) box.append(el("p", charterSaid.words, charterSaid.cls));
+    if (!edits) box.append(el("p", "Turn on Allow edits in Dashboard settings to apply a suggestion or put a version back here.", "why"));
+    if (c.memory) {
+      if (c.words == null) box.append(el("p", "The words show to a person on the app.", "why"));
+      else wordsBox(box, c.words);
+      box.append(el("p", `Revision ${c.revision}`, "meta"));
+      if (c.others > 0)
+        box.append(el("p", `${c.others === 1 ? "Another memory fills" : `${c.others} other memories fill`} this project's charter box too, so its capsule leaves them all out until one is left: take the others out of the box. This is the one changed last.`, "dl warn"));
+      if (c.graphId) {
+        const row = el("div", undefined, "gtg");
+        row.append(action("Open memory", () => rhythm.openStar(c.graphId)));
+        box.append(row);
+      }
+    } else box.append(el("p", "No charter yet: a suggestion for one waits.", "meta"));
+    const s = c.suggestion;
+    if (s) {
+      box.append(el("h3", "A suggestion waits"));
+      box.append(el("p", `From ${byWho(s.by)}, ${when(s.at)}. ${s.kind === "fill"
+        ? "It asks to make that memory the charter." : "Apply saves its words exactly as suggested."}`, "meta"));
+      if (s.words != null || s.before != null) {
+        const pair = el("div", undefined, "pair");
+        for (const [label, text] of [["Now", s.before], [s.kind === "fill" ? "The memory" : "Suggested", s.words]]) {
+          if (text == null) continue;
+          const side = el("div");
+          side.append(el("small", label));
+          wordsBox(side, text);
+          pair.append(side);
+        }
+        box.append(pair);
+      }
+      // Apply shows only to a person who may apply it (mayApply: with per-person scopes on, of a Family charter a person
+      // wrote, its author or a Family admin); any reader of the charter may have suggested it.
+      const row = el("div", undefined, "gtg");
+      if (s.mayApply) {
+        const apply = action("Apply", () => charterWrite({ suggestion: s.id, choice: "apply" }));
+        apply.className = "primary";
+        apply.disabled = !edits || !s.current || s.words == null;
+        row.append(apply);
+      }
+      const later = action("Not now", () => charterWrite({ suggestion: s.id, choice: "dismiss" }));
+      later.disabled = !edits;
+      row.append(later);
+      box.append(row);
+      if (!s.mayApply) box.append(el("p", "Only its author or a Family admin can apply it.", "why"));
+      if (!s.current) box.append(el("p", "The charter changed after this was suggested, so it can't be applied as it stands: Not now lets it go.", "dl warn"));
+    }
+    const versions = c.versions || [];
+    if (!versions.length) return;
+    box.append(el("h3", "Versions"));
+    const list = el("ul", undefined, "versions");
+    for (const v of versions) {
+      const item = el("li");
+      const who = byWho(v.by);
+      item.append(el("p", `Revision ${v.revision}${v.current ? " (now)" : ""} · ${who[0].toUpperCase()}${who.slice(1)} ${v.what} · ${when(v.at)}`, "meta"));
+      if (!v.current && v.words != null) {
+        const more = el("details");
+        more.append(el("summary", "Its words"));
+        wordsBox(more, v.words);
+        item.append(more);
+      }
+      if (!v.current && v.kept) {
+        const row = el("div", undefined, "gtg");
+        const back = action("Put back", () => charterWrite({ memory: c.memory, to: v.revision, revision: c.revision }));
+        back.disabled = !edits;
+        row.append(back);
+        item.append(row);
+      }
+      list.append(item);
+    }
+    box.append(list);
+  }
+  // The Releases view (version 18; docs/dev/agent-team.md, The Releases view): a project's delivery
+  // targets as the projects feed gives them (portfolio.projects[].releases, read as the person reads each memory): Public
+  // GitHub, the launcher APK and the Play Store, each in a box of its own. A target with a queue lists the tickets tagged
+  // its ready tag, with Package these: one press files one release ticket for them (the team write package: in the
+  // target's project, linking each of them as drawn_from), then sends the board's own Good to go for it once the feed has
+  // it, so dispatch hands it on as any approved ticket. The press approves the packaging only: the ticket's words say
+  // publishing waits for the person's explicit approval under Needs you. While that target's release ticket is open, a
+  // press files nothing new (the engine names the open one), and its Good to go is sent if it has none. Then the release
+  // tickets being packaged, and each version that went out, the newest first: its version and build code, when, its
+  // notes, where it came from (commit, tag, CI run, the store's read-back, the artifact, a link), how it was verified and
+  // the tickets it shipped, or "not recorded". A launcher build is a version its tickets' verified launcher-apk checks
+  // name. A ticket opens in the panel when the board has it, else its own memory.
+  const STATES = Object.fromEntries([...lanes, ["cancelled", "Cancelled"]]);
+  // Package these, by "<project id> <target>": a press on its way (busy), the board's words after it, and whether the
+  // release ticket's Good to go is still to be sent (approve: sent once the feed shows the ticket).
+  const packing = {};
+  function openTicket(t) {
+    if (records(feeds.work).some((m) => m.id === t.id)) show(t.id);
+    else if (t.graphId) rhythm.openStar(t.graphId);
+  }
+  function ticketList(items) {
+    const list = el("ul", undefined, "shipped");
+    for (const t of items) {
+      const item = el("li"),
+        open = action(t.title || "Untitled", () => openTicket(t));
+      open.dataset.release = t.id;
+      item.append(open, el("small", [t.type, STATES[t.state] || t.state].filter(Boolean).join(" · ")));
+      list.append(item);
+    }
+    return list;
+  }
+  // A project's releases in a line, where projects are chosen.
+  function releaseWords(r) {
+    if (!r) return "Its releases couldn't be read just now";
+    if (!r.targets.length) return "No releases yet";
+    const waiting = r.targets.reduce((n, t) => n + (t.waiting?.length || 0), 0),
+      latest = r.targets.flatMap((t) => t.versions).filter((v) => v.version).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+    return [r.targets.map((t) => t.name).join(", "), waiting && `${waiting} waiting to go out`, latest && `latest ${latest.version}`]
+      .filter(Boolean).join(" · ");
+  }
+  function drawReleases(projects, related) {
+    if (!project) {
+      board.append(el("p", projects.size ? "Pick a project to see its releases." : "No projects yet.", "empty"));
+      const list = el("ul", undefined, "projects");
+      for (const [id, name] of [...projects].sort((a, b) => a[1].localeCompare(b[1]))) {
+        const item = el("li"),
+          open = el("button", name);
+        open.type = "button";
+        open.dataset.project = id;
+        open.onclick = () => { about = id; draw(); };
+        item.append(open, el("small", releaseWords(projectOf(id)?.releases)));
+        list.append(item);
+      }
+      board.append(list);
+      return;
+    }
+    const p = projectOf(project),
+      r = p?.releases;
+    board.append(el("h2", `${p?.name || p?.slug} · releases`));
+    if (!r) {
+      board.append(el("p", "This project's releases couldn't be read just now. The rest of the page is as it was, and they show again at the next read.", "empty"));
+      return;
+    }
+    if (!r.targets.length) {
+      board.append(el("p", "No releases in this project yet. A target shows here once a ticket waits to go out (tagged public-release-ready), "
+        + "a release ticket is filed (tagged release with public-release or google-play), or its tickets name launcher-apk among their completion checks.", "empty"));
+      return;
+    }
+    for (const t of r.targets) drawTarget(p, t, related);
+  }
+  function drawTarget(p, t, related) {
+    const box = el("section", undefined, "release");
+    box.setAttribute("aria-label", t.name);
+    box.dataset.target = t.key;
+    board.append(box);
+    box.append(el("h3", t.name));
+    box.append(el("p", t.key === "launcher-apk"
+      ? "It ships through its tickets: each version is the one their verified launcher-apk checks name."
+      : t.queue ? `Tickets tagged ${t.queue} wait here to go out${t.shipped ? `; those a version shipped are tagged ${t.shipped}` : ""}.`
+      : "Each version is a release ticket of it, Done with its record.", "meta"));
+    if (t.waiting) {
+      box.append(el("h4", `Waiting to go out · ${t.waiting.length}`));
+      if (t.waiting.length) box.append(ticketList(t.waiting));
+      else box.append(el("p", "Nothing waits to go out.", "meta"));
+      packBox(box, p, t);
+    }
+    if (t.packaging.length) {
+      box.append(el("h4", "Being packaged"));
+      for (const m of t.packaging) {
+        const card = related.get(m.id);
+        if (card) box.append(tile(card, related));
+        else box.append(ticketList([m]));
+        box.append(el("p", m.approved
+          ? "Its Good to go is for the packaging: its lead cuts the candidate, runs the checks and writes the notes. Publishing waits for your explicit approval under Needs you."
+          : "Not approved yet: Package these, or Good to go on it, hands it to a lead.", m.approved ? "why" : "dl warn"));
+      }
+    }
+    box.append(el("h4", `Versions · ${t.versions.length}`));
+    if (!t.versions.length) box.append(el("p", "No version recorded yet.", "meta"));
+    for (const v of t.versions) versionBox(box, v);
+  }
+  // Package these, where Good to go is offered: off while edits are, and not offered while the target's release ticket is
+  // open and approved (a second press would file nothing new).
+  function packBox(box, p, t) {
+    const go = feeds.portfolio?.goodToGo,
+      key = p.id + " " + t.key,
+      held = packing[key],
+      going = t.packaging.some((m) => m.approved);
+    if (!go?.ok) {
+      if (t.waiting.length && go?.reason) box.append(el("p", go.reason, "why"));
+    } else if (t.waiting.length && !going) {
+      const row = el("div", undefined, "gtg"),
+        b = action(held?.busy ? "Packaging…" : "Package these", () => pack(p, t));
+      b.className = "primary";
+      b.dataset.pack = key;
+      b.disabled = !edits || !!held?.busy;
+      row.append(b);
+      box.append(row);
+      box.append(el("p", !edits ? "Turn on Allow edits in Dashboard settings to package here."
+        : `One release ticket for ${t.waiting.length === 1 ? "this ticket" : `these ${t.waiting.length}`}, with Good to go for its packaging: `
+          + "its lead cuts the candidate, runs the checks and writes the notes. Publishing waits for your explicit approval under Needs you.", "why"));
+    }
+    if (held?.said) box.append(el("p", held.said, held.cls));
+  }
+  async function pack(p, t) {
+    const key = p.id + " " + t.key;
+    if (!edits || !feeds.portfolio?.goodToGo?.ok || packing[key]?.busy || !t.waiting?.length) return;
+    packing[key] = { busy: true };
+    draw();
+    const answer = await window.rhythm.write("package", { project: p.id, target: t.key, tickets: t.waiting.map((m) => m.id), request: uuid() });
+    packing[key] = !answer.ok || ["refused", "failed"].includes(answer.action?.state)
+      ? { said: sentence(answer.reason || answer.action?.reason || "Refused."), cls: "dl bad" }
+      : { said: sentence(answer.summary || "Filed."), cls: "dl", approve: true };
+    draw();
+    approvePacked();
+  }
+  // After Package these: the target's open release ticket, once the feed has it, gets the board's Good to go if it has none,
+  // once.
+  function approvePacked() {
+    const go = feeds.portfolio?.goodToGo;
+    for (const [key, held] of Object.entries(packing)) {
+      if (!held.approve) continue;
+      const [id, target] = key.split(" "),
+        p = projectOf(id),
+        open = p?.releases?.targets?.find((x) => x.key === target)?.packaging?.[0];
+      if (!open) continue;
+      held.approve = false;
+      if (open.approved) continue;
+      if (!edits || !go?.ok || !p.slug) {
+        held.said += " Its Good to go wasn't sent: open it and press Good to go.";
+        draw();
+        continue;
+      }
+      held.busy = true;
+      draw();
+      window.rhythm.write(go.write, { date: go.today, note: `dispatch/1 ${p.slug} +${open.id}` }).then((answer) => {
+        held.busy = false;
+        if (answer.ok) held.said += " " + sentence(answer.summary || "Good to go saved.");
+        else {
+          held.said += ` Its Good to go wasn't saved: ${sentence(answer.reason || answer.action?.reason || "Refused.")} Open it and press Good to go.`;
+          held.cls = "dl bad";
+        }
+        draw();
+      });
+    }
+  }
+  // A version: its number and build code, when, its notes (else its Done summary), where it came from, how it was
+  // verified, and the tickets it shipped.
+  function versionBox(box, v) {
+    const item = el("div", undefined, "version");
+    item.append(el("b", v.version || v.title || "A version with no number recorded"));
+    item.append(el("p", [v.code != null && `Build ${v.code}`, v.released || day(v.at)].filter(Boolean).join(" · "), "meta"));
+    if (v.notes?.length) {
+      const notes = el("ul", undefined, "notes");
+      for (const n of v.notes) notes.append(el("li", n));
+      item.append(notes);
+    } else if (v.summary) item.append(el("p", v.summary, "dl"));
+    else item.append(el("p", "No notes recorded.", "meta"));
+    for (const [label, value] of [["Commit", v.commit], ["Tag", v.tag], ["CI run", v.ci], ["Store read-back", v.readBack], ["Artifact", v.artifact], ["Source", v.link]])
+      if (value) item.append(el("p", `${label}: ${value}`, "meta"));
+    if (v.verification) item.append(el("p", `Verified: ${v.verification}`, "meta"));
+    if (v.tickets?.length) {
+      item.append(el("p", `Tickets in it · ${v.tickets.length}`, "meta"));
+      item.append(ticketList(v.tickets));
+    } else item.append(el("p", "Tickets in it: not recorded.", "meta"));
+    if (v.id) {
+      const row = el("div", undefined, "gtg");
+      const b = action("Open its release ticket", () => openTicket(v));
+      b.dataset.release = v.id;
+      row.append(b);
+      item.append(row);
+    }
+    box.append(item);
+  }
   // A rules write's refusal, in the engine's words, under the rules.
   let rulesRefused = null;
   function done(answer) {
     rulesRefused = answer.ok ? null : answer.reason || "Refused.";
     draw();
   }
-  function draw() {
-    // The line someone is writing keeps its place across a redraw (a feed's refresh draws the board again).
-    const typing = document.activeElement?.dataset?.close,
-      lining = document.activeElement?.dataset?.line;
-    const writing = document.activeElement?.dataset?.note,
-      at = [document.activeElement?.selectionStart, document.activeElement?.selectionEnd];
-    paint();
-    const again = (typing && document.querySelector(`input[data-close="${typing}"]`)) ||
-      (lining && document.querySelector(`input[data-line="${lining}"]`));
-    if (again) {
-      again.focus();
-      again.setSelectionRange(again.value.length, again.value.length);
+  // What a ticket waits on: its pieces done (a bar), and on the panel each unfinished one by name.
+  function pieces(box, m, related, brief) {
+    const w = m.work;
+    if (w.dependencies?.total) {
+      const d = w.dependencies,
+        total = d.total - d.cancelled,
+        bar = el("progress");
+      bar.max = Math.max(1, total);
+      bar.value = d.done;
+      box.append(el("p", brief ? piecesDone(m) : d.done + " of " + total + " dependencies done", "meta"), bar);
     }
-    // A note being written keeps its focus and where the cursor was.
-    const note = writing && document.querySelector(`textarea[data-note="${writing}"]`);
-    if (note) {
-      note.focus();
-      note.setSelectionRange(at[0] ?? note.value.length, at[1] ?? note.value.length);
-    }
+    if (brief) return;
+    for (const dep of w.blockedBy || [])
+      box.append(el("p", "Waiting for " + (related.has(dep.id) ? firstLine(related.get(dep.id)) : dep.type + " (" + dep.state + ")"), "meta"));
+    const needed = [...related.values()].filter((x) => x.work && !["done", "cancelled"].includes(x.work.state) && (x.work.blockedBy || []).some((d) => d.id === m.id));
+    if (needed.length) box.append(el("p", "Needed by " + needed.map(firstLine).join(", "), "meta"));
   }
+  // When a ticket is due (its memory's due: a deadline, an event or a plain reminder), on the install's own date as the
+  // feed gives it; a deadline whose day is over, counted from when the work feed was read, reads Overdue.
+  const DUE = { due: "Due", event: "Happens", wake: "Comes back" };
+  function dueLine(m) {
+    const d = m.due;
+    if (!d?.at && !d?.local) return null;
+    const on = d.local ? String(d.local).replace("T", " ") : day(d.at);
+    const end = Date.parse(d.at) + (String(d.local || "").includes("T") ? 0 : 24 * HOUR);
+    const over = (d.kind || "due") === "due" && end < readAt();
+    return { text: over ? `Overdue, was due ${on}` : `${DUE[d.kind] || "Due"} ${on}`, over };
+  }
+  // The marks of a card that wants the person: a refusal, words not sent yet, a Close on its way or theirs to make, and
+  // Good to go offered.
+  function wants(m, related) {
+    const out = [],
+      w = m.work;
+    if (refused[m.id]) out.push(["Refused: open it to see why", "want bad"]);
+    if (notes[m.id] !== undefined || drafts[m.id] !== undefined || moving[m.id]) out.push(["Not sent yet: open it to finish", "want"]);
+    if (grace[m.id]) out.push(["Closing in a few seconds", "want"]);
+    else if (w.state === "review" && w.close?.ok && !closed[m.id]) out.push(["Waits for you to close it", "want said"]);
+    if (w.state === "done" && w.goal?.learn?.waits && !learned[m.id]) out.push(["Did it move you toward the vision? Open it to answer", "want"]);
+    const o = offered(m, related);
+    if (o?.primary && !o.held) out.push(["Waits for your Good to go", "want said"]);
+    return out;
+  }
+  // A card on the board: its title is the press that opens it (a press anywhere on the card does too, but on a control of
+  // its own), then its facts (why it wants you first, then what holds it up, its project, type and state, its dispatch
+  // line, who filed it and a milestone's bar) and its one common press. `lane` says it stands under its state's own name,
+  // which the card then leaves out. A mark its press says too (said) is left to the press where the facts are one line.
+  const PRESSABLE = new Set(["button", "select", "input", "textarea", "a", "summary", "label"]);
+  function tile(m, related = new Map(), lane = false) {
+    const box = cardOf(m),
+      facts = el("div", undefined, "facts"),
+      w = m.work;
+    let marks;
+    if (w) {
+      marks = wants(m, related);
+      if (yours(m)) marks.push(["Assigned to you", "want"]);
+      for (const [words, cls] of marks) facts.append(el("p", words, cls));
+      const fields = [w.blocked && "Blocked", stale(m) && "Needs a look", !project && (m.project?.name || m.project?.slug), w.type,
+        !lane && !(w.dispatch && dispatchLine(w).startsWith(named(w.state))) && named(w.state)];
+      facts.append(el("p", fields.filter(Boolean).join(" · "), stale(m) ? "meta warn" : "meta"));
+      if (w.dispatch) facts.append(el("p", dispatchLine(w), w.dispatch.next === "person" ? "meta warn" : "meta"));
+      if (w.filed) facts.append(el("p", filedWords(w.filed), "meta"));
+      if (isMilestone(m)) pieces(facts, m, related, true);
+      box.append(facts);
+      closeOnCard(box, m);
+      approval(box, m, related, true);
+    } else {
+      marks = [];
+      if (refused[m.id]) marks.push(["Refused: open it to see why", "want bad"]);
+      if (lookBackDue(m)) marks.push(["Its look-back is due: open it", "want"]);
+      for (const [words, cls] of marks) facts.append(el("p", words, cls));
+      if (!project && m.project) facts.append(el("p", m.project.name || m.project.slug, "meta"));
+      if (m.source) facts.append(el("p", "A source this page reads", "meta"));
+      if (m.tags?.includes("third-party-project")) facts.append(el("p", "For someone else", "meta"));
+      const v = lastVerdict(m);
+      if (v) facts.append(el("p", v.decided === "go" && v.project ? `Went ahead: ${v.project}` : `Grilled: ${VERDICT[v.decided]}`, "meta"));
+      if (facts.children.length) box.append(facts);
+      if (m.idea) grilling(box, m, true);
+    }
+    if (marks.length) box.classList.add(refused[m.id] ? "refused" : "wants");
+    return box;
+  }
+  // A milestone in its own section: one line, its title and its pieces done. A press opens it, with its pieces.
+  function milestoneLine(m) {
+    const box = cardOf(m);
+    box.classList.add("line");
+    if (!project && m.project) box.append(el("p", m.project.name || m.project.slug, "meta whose"));
+    box.append(el("p", piecesDone(m), "meta"));
+    return box;
+  }
+  // What each card has: its title, which opens it, the press anywhere on it, and how it looks outlined or open.
+  function cardOf(m) {
+    const box = el("article", undefined, "tile");
+    box.dataset.ticket = m.id;
+    const open = action(undefined, () => show(m.id));
+    open.append(el("span", firstLine(m)));
+    open.className = "open";
+    open.dataset.open = m.id;
+    open.setAttribute("aria-controls", "panel");
+    open.setAttribute("aria-expanded", String(chosen === m.id));
+    box.append(open);
+    box.addEventListener("click", (e) => {
+      for (let n = e.target; n && n !== box; n = n.parentNode) if (PRESSABLE.has(n.localName)) return;
+      show(m.id);
+    });
+    if (m.id === marked) {
+      box.classList.add("focus");
+      box.dataset.focus = "1";
+    }
+    if (m.id === chosen) box.classList.add("chosen");
+    return box;
+  }
+  // The ticket open: Back (on a narrow page) and Hide (beside the board), its title, where it stands and who holds it, its
+  // approval and Close, its words in full, then Grill it, the status menu and Add a note; each refusal under the control
+  // that met it. A ticket that left the feeds (deleted, say) keeps its title and the board's last words of it.
+  function drawPanel(known, related) {
+    const fresh = chosen ? known.get(chosen) : null;
+    if (fresh) shownLast = { m: fresh, said: moved[fresh.id]?.words };
+    const m = fresh || (chosen && shownLast?.m.id === chosen ? shownLast.m : null);
+    if (!m) chosen = null;
+    main.classList.toggle("reading", !!m);
+    panel.hidden = !m;
+    panel.replaceChildren();
+    if (!m) return;
+    const bar = el("div", undefined, "bar");
+    const back = action("Back to the board", putAway);
+    back.className = "back";
+    back.dataset.away = "back";
+    const hide = action("Hide", putAway);
+    hide.className = "hide";
+    hide.dataset.away = "hide";
+    hide.title = "Hide the ticket (Esc)";
+    bar.append(back, hide);
+    const title = el("h2", firstLine(m));
+    title.id = "panel-title";
+    title.setAttribute("tabindex", "-1");
+    title.dataset.heading = m.id;
+    panel.append(bar, title);
+    if (!fresh) {
+      panel.append(el("p", shownLast.said || "It is no longer on this board.", "dl"));
+      return;
+    }
+    const w = m.work;
+    if (w) {
+      panel.append(el("p", [m.project?.name || m.project?.slug, w.type, named(w.state), w.blocked && "Blocked"].filter(Boolean).join(" · "), "meta"));
+      panel.append(el("p", w.claim?.label ? `Held by ${w.claim.label}` : w.assignee?.name ? `Assigned to ${mine(m) ? "you" : w.assignee.name}` : "No one holds it now.", "meta"));
+      if (stale(m)) panel.append(el("p", `Needs a look: ${stale(m)}.`, "meta warn"));
+      if (dueLine(m)) panel.append(el("p", dueLine(m).text, dueLine(m).over ? "meta warn" : "meta"));
+      if (m.tags?.length) panel.append(el("p", "Tags: " + m.tags.join(", "), "meta"));
+      if (w.dispatch) panel.append(el("p", dispatchLine(w), w.dispatch.next === "person" ? "meta warn" : "meta"));
+      if (w.dispatch?.coordination) panel.append(el("p", (w.dispatch.coordination.contacted ? "Lead contacted · " : "Coordination pending · ") + w.dispatch.coordination.reason, "meta"));
+      if (w.filed) panel.append(el("p", filedWords(w.filed), "meta"));
+      if (w.goal) {
+        goalLines(panel, m);
+        for (const [words, cls] of checkerLines(w.goal.report || [])) panel.append(el("p", words, cls));
+        learnLines(panel, m);
+        learnLater(panel, m);
+        refusal(panel, m, "learn");
+      }
+      pieces(panel, m, related, false);
+      approval(panel, m, related);
+      refusal(panel, m, "go");
+      if (isMilestone(m) && !["done", "cancelled"].includes(w.state)) severalBox(panel, m.id, firstLine(m), leaves(m, related), related);
+      drop(panel, m);
+      if (w.state === "review") closing(panel, m);
+      refusal(panel, m, "close");
+    } else {
+      if (m.project) panel.append(el("p", m.project.name || m.project.slug, "meta"));
+      if (m.source) panel.append(el("p", "A source this page reads", "meta"));
+      if (m.tags?.includes("third-party-project")) panel.append(el("p", "For someone else", "meta"));
+      if (m.idea) {
+        verdictLines(panel, m);
+        lookBack(panel, m);
+        refusal(panel, m, "lookback");
+      }
+    }
+    const rest = m.preview?.includes("\n") ? m.preview.substring(m.preview.indexOf("\n") + 1).trim() : "";
+    if (rest) panel.append(el("p", rest, "copy"));
+    if (m.truncated) panel.append(el("p", m.source ? "Open source for the rest of its words." : "Open memory for the rest of its words.", "meta"));
+    if (m.graphId) {
+      const row = el("div", undefined, "gtg");
+      row.append(action(m.source ? "Open source" : "Open memory", () => rhythm.openStar(m.graphId)));
+      panel.append(row);
+    }
+    if (!w) {
+      if (!m.idea) return;
+      const tools = el("div", undefined, "tools");
+      grilling(tools, m);
+      refusal(tools, m, "grill");
+      if (tools.children.length) panel.append(tools);
+      return;
+    }
+    const tools = el("div", undefined, "tools");
+    if (w.state === "backlog" || w.state === "ready") grilling(tools, m);
+    refusal(tools, m, "grill");
+    statusMenu(tools, m);
+    refusal(tools, m, "status");
+    noteBox(tools, m);
+    refusal(tools, m, "note");
+    if (tools.children.length) panel.append(tools);
+  }
+  // Pressing a card opens its ticket in the panel (`field`, when given, takes the focus there; else the ticket's title).
+  // Beside the board, the card stays in view; on a narrow page the ticket starts at the top.
+  function show(id, field) {
+    if (chosen !== id) leftAt = { id, y: typeof window.scrollY === "number" ? window.scrollY : null };
+    chosen = id;
+    draw();
+    if (wide()) document.querySelector(`[data-ticket="${id}"]`)?.scrollIntoView({ block: "nearest" });
+    else if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+    ((field && document.querySelector(field)) || panel.querySelector("[data-heading]"))?.focus({ preventScroll: true });
+  }
+  // Hide, Back and Escape: the panel goes, and the focus goes back to the ticket's card; on a narrow page the board is
+  // where it was left (or, opened at a ticket, at its card).
+  function putAway() {
+    if (!chosen) return;
+    const id = chosen,
+      at = leftAt;
+    chosen = null;
+    leftAt = null;
+    draw();
+    const card = document.querySelector(`button[data-open="${id}"]`) || document.querySelector(`button[data-release="${id}"]`) || stands(id);
+    if (wide()) card?.scrollIntoView({ block: "nearest" });
+    else if (at?.id === id && typeof at.y === "number" && typeof window.scrollTo === "function") window.scrollTo(0, at.y);
+    else card?.scrollIntoView({ block: "center" });
+    (card || board).focus({ preventScroll: true });
+  }
+  // Where a ticket stands when its card isn't drawn (behind Show all, or in a folded section): that section's Show all, or
+  // the heading that unfolds it.
+  function stands(id) {
+    const key = placed.get(id);
+    return key ? document.querySelector(`button[data-more="${key}"]`) || document.querySelector(`button[data-fold="${key}"]`) : null;
+  }
+  // Escape anywhere puts the ticket away, unless a field took it first (a line or a note being written puts itself away).
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !chosen) return;
+    e.preventDefault();
+    putAway();
+  });
+  // What keeps the focus across a redraw (a feed's refresh draws the board and the panel again): a line or a note being
+  // written (with its words and its cursor), a Learn answer pressed, the status menu, the press that opens a card and the
+  // card's own press (press), whichever section the card is in now, Back or Hide, and the ticket's title; a section's
+  // heading, its Show all, and the filters.
+  const KEEP = ["close", "line", "note", "learn", "pick", "status", "open", "away", "heading", "choose", "several", "more", "fold", "facet", "find",
+    "chip", "value", "project", "pack", "release", "press"];
+  function draw() {
+    const a = document.activeElement,
+      key = a?.dataset ? KEEP.find((k) => a.dataset[k] !== undefined) : undefined,
+      value = key ? a.dataset[key] : null,
+      at = [a?.selectionStart, a?.selectionEnd],
+      scrolled = panel.scrollTop;
+    paint();
+    place();
+    panel.scrollTop = scrolled;
+    // A card whose press is gone (approved, say) keeps the focus on its title, and one no longer drawn leaves it where the
+    // ticket stands now.
+    const again = key && (document.querySelector(`${a.localName}[data-${key}="${value}"]`)
+      || (key === "press" && document.querySelector(`button[data-open="${value}"]`)) || (["press", "open"].includes(key) && stands(value)));
+    if (!again) return;
+    again.focus({ preventScroll: true });
+    if (again.localName === "textarea" || again.localName === "input")
+      again.setSelectionRange(at[0] ?? again.value.length, at[1] ?? again.value.length);
+  }
+  // Notes about how ideas are captured, kept beside the ideas in the same feeds: never listed as ideas.
+  const NO_IDEA = new Set(["inbox-guide", "capture-rule", "capture-workflow", "standing", "idea-inbox"]);
   function paint() {
     choose(
       document.querySelector("nav"),
-      [
-        ["work", "Work"],
-        ["filed", "Filed by agents"],
-        ["ideas", "Ideas inbox"],
-      ],
+      VIEWS,
       view,
       (key) => {
+        // Releases and Charter open at the project the board shows, when it shows one.
+        if (["releases", "charter"].includes(key) && project) about = project;
         view = key;
+        charterSaid = null;
         draw();
       },
     );
     board.replaceChildren();
+    placed.clear();
     const allWork = records(feeds.work);
     const ideas = [
       ...new Map(
         [...records(feeds.ideas), ...records(feeds.inbox)]
-          .filter((m) => !m.tags?.includes("inbox-guide"))
+          .filter((m) => !(m.tags || []).some((t) => NO_IDEA.has(String(t).toLowerCase())))
           .map((m) => [m.id, m]),
       ).values(),
     ];
+    const guides = records(feeds.projectGuides);
     const projects = new Map(
       (feeds.portfolio?.projects || []).map((p) => [p.id, p.name || p.slug]),
     );
-    select.parentElement.hidden = view === "ideas";
-    if (!projects.has(project)) project = "";
-    select.replaceChildren(
-      new Option("All projects", ""),
-      ...[...projects]
-        .sort((a, b) => a[1].localeCompare(b[1]))
-        .map(([id, name]) => new Option(name, id)),
-    );
-    select.value = project;
+    settle(projects);
+    if (!projects.has(about)) about = "";
+    const tools = view === "work" || view === "filed";
+    project = tools ? (find.project.length === 1 && projects.has(find.project[0]) ? find.project[0] : "") : view === "ideas" ? "" : about;
+    // The Project menu, on Releases and Charter: on Work and Filed by agents a project is picked as a filter.
+    const menu = view === "releases" || view === "charter";
+    document.querySelector('label[for="project"]').hidden = select.hidden = !menu;
+    if (menu) {
+      select.replaceChildren(
+        new Option("All projects", ""),
+        ...[...projects]
+          .sort((a, b) => a[1].localeCompare(b[1]))
+          .map(([id, name]) => new Option(name, id)),
+      );
+      select.value = about;
+    }
+    drawFinder(projects);
+    select.parentElement.hidden = !menu && scopeBox.hidden;
     // Where Good to go is not offered, and why: not dispatch's board, or no dispatch set up.
     const go = feeds.portfolio?.goodToGo;
     strip.hidden = !(view === "work" && go && !go.ok);
@@ -689,12 +2287,39 @@
     grillStrip.hidden = !(view === "work" && gr && !gr.ok);
     if (!grillStrip.hidden) grillStrip.textContent = gr.reason;
     drawRules();
-    const visible = (m) => !project || m.project?.id === project;
+    const related = new Map(allWork.map((m) => [m.id, m]));
+    if (pressed && (!related.has(pressed) || SHUT.has(related.get(pressed).work.state))) pressed = null;
+    // A Close the board took is shown until the feed has the ticket out of Review.
+    for (const m of allWork) if (closed[m.id] && m.work.state !== "review") delete closed[m.id];
+    // A status change the board took is shown until the feed has the ticket in its new state, or (in the trash) not at all.
+    for (const [id, was] of Object.entries(moved))
+      if (!related.has(id) ? was.to === "trash" : related.get(id).work.state === was.to) delete moved[id];
+    // A Learn answer the board took is shown until the feed no longer asks it.
+    for (const m of allWork) if (learned[m.id]?.said && !m.work.goal?.learn?.waits) delete learned[m.id];
+    // A look-back answer the board took is shown until the feed has it answered.
+    for (const m of ideas) for (const v of m.idea?.verdicts || []) if (looked[v.decision]?.said && !v.due) delete looked[v.decision];
+    // The ticket open, whichever view or project the board shows now.
+    drawPanel(new Map([...guides, ...ideas, ...sources(), ...allWork].map((m) => [m.id, m])), related);
+    if (view === "charter") {
+      feedNotice(board, feeds.portfolio);
+      drawCharter(projects);
+      return;
+    }
+    if (view === "releases") {
+      feedNotice(board, feeds.portfolio);
+      if (feeds.portfolio?.status === "ok") drawReleases(projects, related);
+      return;
+    }
     if (view === "ideas") {
       feedNotice(board, feeds.ideas);
       feedNotice(board, feeds.inbox);
-      const list = ideas;
-      if (!list.length)
+      // The grill's record over the look-backs you answered.
+      const record = feeds.portfolio?.grillRecord;
+      if (record) board.append(el("p", record.line, "meta record"));
+      const found = ideas.filter(searched),
+        read = sources().filter(searched);
+      foundLine(`${found.length} of ${ideas.length} idea${ideas.length === 1 ? "" : "s"}`);
+      if (!ideas.length)
         board.append(
           el(
             "p",
@@ -702,40 +2327,29 @@
             "empty",
           ),
         );
-      for (const idea of list) board.append(card(idea));
+      else if (!found.length) board.append(el("p", "No ideas match that search.", "empty"));
+      const note = found.length ? grillNote(ideas) : null;
+      if (note) board.append(el("p", note, "why grill-note"));
+      for (const idea of found) board.append(tile(idea));
+      // Each source the page reads (a contents feed of its own), after the ideas.
+      if (read.length) board.append(el("h2", "Sources this page reads"));
+      for (const source of read) board.append(tile(source));
       return;
     }
     feedNotice(board, feeds.work);
     feedNotice(board, feeds.portfolio);
-    const work = allWork.filter((m) => projects.has(m.project?.id) && visible(m)),
-      related = new Map(allWork.map((m) => [m.id, m]));
-    // A Close the board took is shown until the feed has the ticket out of Review.
-    for (const m of allWork) if (closed[m.id] && m.work.state !== "review") delete closed[m.id];
-    // A status change the board took is shown until the feed has the ticket in its new state, or (in the trash) not at all.
-    for (const [id, was] of Object.entries(moved))
-      if (!related.has(id) ? was.to === "trash" : related.get(id).work.state === was.to) delete moved[id];
-    // A card that offers Good to go, Undo or Withdraw approval, or says why it waits or what the board refused, is drawn
-    // open; one the person opened or closed stays so across a redraw. A browser sends toggle for the page's own choice too,
-    // so only a choice that differs from the page's is kept as the person's.
-    const shown = (m, lane = false) => {
-      const box = card(m, related);
-      if (m.work.filed) box.append(el("p", filedWords(m.work.filed), "meta"));
-      approval(box, m, related);
-      if (m.work.state === "review") closing(box, m, lane);
-      if (m.work.state === "backlog" || m.work.state === "ready") grilling(box, m, lane);
-      statusMenu(box, m, lane);
-      noteBox(box, m, lane);
-      if (refused[m.id] && !(lane && isMilestone(m))) box.append(el("p", refused[m.id], "dl bad"));
-      const own = ["gtg", "shut", "dl", "why", "ask"].some((c) => box.querySelector("." + c));
-      box.open = opened.has(m.id) ? opened.get(m.id) : own;
-      box.addEventListener("toggle", () => { if (box.open === own) opened.delete(m.id); else opened.set(m.id, box.open); });
-      return box;
-    };
-    // Filed by agents: the open tickets the orchestrator or a lead filed, by project, each with Good to go and Drop, and how
-    // many of them wait for your review against the project's limit of 3 (bugs never count).
+    const work = allWork.filter((m) => projects.has(m.project?.id));
+    // What waits on you, worked out once for the whole draw.
+    const waiting = new Set(work.filter((m) => waitsOn(m, related)).map((m) => m.id));
+    // Filed by agents: the open tickets the orchestrator or a lead filed, by project, each with Good to go (Drop is in its
+    // panel), and how many of them wait for your review against the project's limit of 3 (bugs never count). A goal's piece
+    // that names one of its done-lines is the goal's, never listed here.
     if (view === "filed") {
-      const filed = work.filter((m) => m.work.filed && (!["done", "cancelled"].includes(m.work.state) || moved[m.id]));
-      if (!filed.length) board.append(el("p", "No open tickets agents filed.", "empty"));
+      const every = work.filter((m) => m.work.filed && !m.work.filed.doneLine && (!["done", "cancelled"].includes(m.work.state) || moved[m.id])),
+        filed = every.filter((m) => passes(m, waiting) || m.id === chosen);
+      foundLine(`${filed.length} of ${every.length} ticket${every.length === 1 ? "" : "s"} shown`);
+      if (!every.length) board.append(el("p", "No open tickets agents filed.", "empty"));
+      else if (!filed.length) board.append(el("p", "No ticket agents filed matches this search and these filters.", "empty"));
       for (const [id, name] of projects) {
         const mine = filed.filter((m) => m.project?.id === id);
         if (!mine.length) continue;
@@ -743,77 +2357,508 @@
         const waiting = Math.max(0, ...mine.map((m) => m.work.filed?.projectWaiting ?? 0));
         board.append(el("h2", `${name} · ${waiting} of 3 wait for your review`));
         if (waiting >= 3) board.append(el("p", "Agents file nothing more here, but bugs, until you give one Good to go, drop it or change it.", "why"));
-        for (const m of mine) {
-          const box = card(m, related);
-          box.append(el("p", filedWords(m.work.filed), "meta"));
-          approval(box, m, related);
-          drop(box, m);
-          if (refused[m.id]) box.append(el("p", refused[m.id], "dl bad"));
-          box.open = opened.has(m.id) ? opened.get(m.id) : true;
-          box.addEventListener("toggle", () => { if (box.open) opened.delete(m.id); else opened.set(m.id, false); });
-          board.append(box);
-        }
+        for (const m of mine) board.append(tile(m, related));
       }
       return;
     }
-    if (!project) {
-      const list = el("ul");
-      for (const [id, name] of projects) {
-        const item = el("li"), open = el("button", name);
-        open.onclick = () => { project = id; draw(); };
-        item.append(open);
-        list.append(item);
-      }
-      board.append(list);
-    }
-    if (project) {
-      for (const overview of records(feeds.projectGuides).filter(visible))
-        board.append(card(overview));
-    }
-    if (!work.length) {
-      board.append(
-        el(
-          "p",
-          "Ask your agent to create a Ready work item in your project and describe how to check it.",
-          "empty",
-        ),
-      );
+    drawWork(projects, guides, allWork, work, waiting, related);
+  }
+  // The Work board (version 21). Each ticket the filters take has one place, the first that fits:
+  //   Waits on you    what waits on you (waitsOn), whatever its state, milestones and goals too
+  //   Milestones      every other milestone and goal, each one line
+  //   its state       every other ticket: In review, Active, Ready, Backlog, and Done or Cancelled
+  // A section's count is the cards it holds, and beside it how many more of its kind are above, waiting on you: so the
+  // counts add up to the tickets, and none is counted twice. Done and Cancelled tickets have a place once asked for: State
+  // picks them, a search finds them, or they wait on you (a goal's vision question). Tickets Done have a folded section of
+  // their own on the one list too, as Done · 303, and are drawn when a person unfolds it. Done and Cancelled milestones come
+  // with State alone: not with that section, and not with a search.
+  // A ticket the person has open, was brought to, sees a refusal on or approved just now (kept) that the filters leave out
+  // is drawn first, under Not in this view: opening the page at a ticket never changes the filters, and a Good to go given
+  // under Waits on me leaves its Undo in reach.
+  function drawWork(projects, guides, allWork, work, waiting, related) {
+    const picked = work.filter((m) => !find.project.length || find.project.includes(m.project.id));
+    if (project) for (const overview of guides.filter((m) => m.project?.id === project).filter(searched)) board.append(tile(overview));
+    if (!picked.length) {
+      foundLine("");
+      board.append(el("p", "Ask your agent to create a Ready work item in your project and describe how to check it.", "empty"));
       return;
     }
-    const milestones = work.filter(isMilestone);
-    if (milestones.length) {
-      board.append(el("h2", "Milestones"));
-      for (const m of milestones) board.append(shown(m));
+    // The one milestone the board shows (its open pieces), or the work in no milestone; both with one project picked.
+    const milestones = picked.filter(isMilestone),
+      only = milestones.find((m) => m.id === scope) || null,
+      inSome = new Set(milestones.flatMap((m) => [...openPieces(m)])),
+      inScope = (m) => !scope || (!isMilestone(m) && (only ? openPieces(only).has(m.id) : !inSome.has(m.id)));
+    if (only) {
+      board.append(el("h2", "Milestone"));
+      board.append(tile(only, related));
+    } else if (project) severalBox(board, "project:" + project, projects.get(project), picked, related);
+
+    const asked = (m) => !SHUT.has(m.work.state) || find.state.includes(m.work.state) || (!!query() && !isMilestone(m)) || waiting.has(m.id);
+    const taken = picked.filter((m) => inScope(m) && passes(m, waiting));
+    const list = !wide();
+    const holds = { waits: [], milestones: [] },
+      above = { milestones: 0 };
+    for (const [state] of lanes) (holds[state] = []), (above[state] = 0);
+    for (const m of taken) {
+      const own = isMilestone(m) ? "milestones" : m.work.state;
+      if (waiting.has(m.id)) {
+        holds.waits.push(m);
+        // A Done goal is above for its question, and has no line among the open milestones to count beside.
+        if (!SHUT.has(m.work.state) || find.state.includes(m.work.state)) above[own]++;
+      } else if (asked(m) || (list && own === "done")) holds[own].push(m);
     }
-    const columns = el("div", undefined, "lanes");
-    board.append(columns);
-    for (const [state, label] of lanes) {
-      const column = el("section", undefined, "lane"),
-        items = work.filter((m) => m.work.state === state);
-      column.append(el("h2", label + " · " + items.length));
-      items.forEach((m) => column.append(shown(m, true)));
-      columns.append(column);
+    const order = ORDER[find.sort] || ORDER.priority,
+      step = ["review", "done", "active", "ready", "backlog", "cancelled"];
+    for (const items of Object.values(holds)) items.sort(order);
+    // Priority first is, among what waits on you, what is furthest along first (a Close, a goal's question, then a Good to go
+    // on a Ready ticket before one on a Backlog ticket, of which there can be dozens), in each state what is assigned to
+    // you, and then by priority.
+    if (find.sort === "priority")
+      holds.waits.sort((a, b) => step.indexOf(a.work.state) - step.indexOf(b.work.state) || Number(yours(b)) - Number(yours(a)) || order(a, b));
+    for (const [key, items] of Object.entries(holds)) for (const m of items) placed.set(m.id, key);
+
+    const shown = { drawn: 0, asked: 0 };
+    const section = (parent, key, label) => drawSection(parent, { key, label, items: holds[key], above: above[key] || 0, list, shown, related });
+    const beyond = allWork.filter((m) => kept(m) && m.id !== only?.id && !placed.has(m.id));
+    if (beyond.length) {
+      const box = el("section", undefined, "lane beyond"),
+        rows = el("div", undefined, "rows");
+      box.append(el("h2", "Not in this view"), rows);
+      for (const m of beyond) rows.append(tile(m, related));
+      for (const card of rows.children) card.classList.add("compact");
+      board.append(box);
     }
-    const cancelled = work.filter((m) => m.work.state === "cancelled");
-    if (cancelled.length) {
-      const archive = el("details");
-      archive.append(el("summary", "Cancelled · " + cancelled.length));
-      cancelled.forEach((m) => archive.append(shown(m)));
-      // Its cards have the status menu, so the list stays as the person left it, and open while one of them asks or
-      // answers, across a redraw.
-      archive.open = archiveOpen || cancelled.some((m) => moving[m.id] || moved[m.id] || refused[m.id]);
-      archive.addEventListener("toggle", () => { archiveOpen = archive.open; });
-      board.append(archive);
+    if (holds.waits.length) section(board, "waits", "Waits on you");
+    if (list) {
+      for (const key of ["review", "active", "ready", "backlog", "milestones", "done", "cancelled"]) {
+        // An empty section says so on the board as it opens (Active · 0); a search and the filters show what they found.
+        if (holds[key].length || (!narrowed() && ["review", "active", "ready", "backlog"].includes(key)))
+          section(board, key, key === "milestones" ? "Milestones" : lanes.find(([s]) => s === key)[1]);
+      }
+    } else {
+      if (holds.milestones.length) section(board, "milestones", "Milestones");
+      // The columns: the states State picks, or the four open ones, with Done and Cancelled where a search found some.
+      // Under Waits on me every ticket is in the row above.
+      const columns = find.waits ? [] : lanes.filter(([state]) => (find.state.length ? find.state.includes(state) : !SHUT.has(state) || holds[state].length));
+      if (columns.length && (!narrowed() || columns.some(([state]) => holds[state].length))) {
+        const grid = el("div", undefined, "lanes" + (columns.length === 1 ? " one" : ""));
+        grid.style.setProperty("--columns", String(columns.length));
+        for (const [state, label] of columns) section(grid, state, label);
+        board.append(grid);
+      }
+    }
+    if (!Object.values(holds).some((items) => items.length))
+      board.append(el("p", find.waits && !waiting.size ? "Nothing waits on you now." : "No ticket matches this search and these filters.", "empty"));
+    foundLine(`${shown.drawn} of ${shown.asked} ${narrowed() ? "matching " : ""}ticket${shown.asked === 1 ? "" : "s"} shown`
+      + (only ? ` in ${firstLine(only)}` : scope === "none" ? " in no milestone" : "") + (beyond.length ? `, and ${beyond.length} not in this view` : ""));
+  }
+  // A ticket open, outlined or refused, or approved or taken back here just now, is drawn past its section's limit.
+  const kept = (m) => m.id === chosen || m.id === marked || m.id === pressed || !!refused[m.id];
+  // Whether a section is open: as the person left it, else as the board opens. As it opens, what waits on you and the work
+  // under way are open, and Backlog, Milestones and Done are folded; while a search or a filter is in force, every section
+  // with a match is open, but Done only where the search or State asks for it. A section folded by nobody opens for the
+  // ticket the page was opened at, and for the one approved or taken back here just now, whose card has the Undo.
+  function unfolded(key, items) {
+    const by = narrowed() ? folds.narrowed : folds.plain;
+    if (aim && items.some((m) => m.id === marked)) by.set(key, true);
+    if (by.has(key)) return by.get(key);
+    if (items.some((m) => m.id === marked || m.id === pressed)) return true;
+    return narrowed() ? key !== "done" || find.state.includes("done") || !!query() : !["backlog", "milestones", "done"].includes(key);
+  }
+  // One section: its heading with its count, a press that folds and unfolds it (each on the one list; beside columns only
+  // Milestones folds), then its cards, the first few and Show all. A search shows every card it finds. What is drawn, and
+  // what the sections hold that was asked for (a folded Done was not), goes into `shown` for the line under the filters.
+  function drawSection(parent, { key, label, items, above, list, shown, related }) {
+    const box = el("section", undefined, "lane " + key),
+      heading = el("h2"),
+      rows = el("div", undefined, "rows"),
+      foldable = (list || key === "milestones") && items.length > 0,
+      open = !foldable || unfolded(key, items);
+    const shut = key === "milestones" && items.some((m) => SHUT.has(m.work.state));
+    const words = [el("span", `${label} · ${items.length}${key === "milestones" && !shut ? " open" : ""}`)];
+    if (above) words.push(el("small", ` + ${above} waiting on you`));
+    rows.id = "cards-" + key;
+    if (foldable) {
+      const b = action(undefined, () => {
+        (narrowed() ? folds.narrowed : folds.plain).set(key, !open);
+        draw();
+      });
+      b.className = "fold";
+      b.dataset.fold = key;
+      b.setAttribute("aria-expanded", String(open));
+      b.setAttribute("aria-controls", rows.id);
+      b.append(...words);
+      heading.append(b);
+    } else heading.append(...words);
+    box.append(heading, rows);
+    parent.append(box);
+    rows.hidden = !open || !items.length;
+    if (open || key !== "done") shown.asked += items.length;
+    if (!open) return;
+    const limit = list && key !== "milestones" ? SHOWN.list : SHOWN.columns,
+      all = !!query() || whole.has(key),
+      drawn = items.filter((m, i) => all || i < limit || kept(m));
+    for (const m of drawn) {
+      const card = key === "milestones" ? milestoneLine(m) : tile(m, related, key !== "waits");
+      if (key !== "milestones" && (list || key === "waits")) card.classList.add("compact");
+      rows.append(card);
+    }
+    shown.drawn += drawn.length;
+    if (items.length > limit && !query()) {
+      const more = action(whole.has(key) ? "Show fewer" : `Show all ${items.length}`, () => {
+        if (whole.has(key)) whole.delete(key);
+        else whole.add(key);
+        draw();
+      });
+      more.className = "more";
+      more.dataset.more = key;
+      more.setAttribute("aria-expanded", String(whole.has(key)));
+      more.setAttribute("aria-controls", rows.id);
+      box.append(more);
     }
   }
-  select.onchange = () => {
-    project = select.value;
-    rulesRefused = null;
+  // Search, filters and sort, and the milestone shown, drawn with the board, each on the views it serves. The quick filters
+  // and the sort stay the same elements at every draw; a chip for each other filter in force, and the values + Filter
+  // offers, are drawn again.
+  const chips = document.querySelector("#chips"),
+    facets = document.querySelector("#facets"),
+    add = document.querySelector("#add"),
+    clear = document.querySelector("#clear"),
+    sort = document.querySelector("#sort");
+  function drawFinder(projects) {
+    const tools = view === "work" || view === "filed";
+    document.querySelector("#finder").hidden = view === "charter" || view === "releases";
+    chips.hidden = !tools;
+    searchBox.placeholder = view === "ideas" ? "Search ideas" : "Search work items";
+    searchBox.setAttribute("aria-label", searchBox.placeholder);
+    if (searchBox.value !== find.words) searchBox.value = find.words;
+    for (const b of chips.querySelectorAll("[data-facet]")) {
+      b.setAttribute("aria-pressed", String(!!find[b.dataset.facet]));
+      // Yours, only for a reader the projects feed names as a person.
+      b.hidden = b.dataset.facet === "mine" && !viewer();
+    }
+    add.setAttribute("aria-expanded", String(find.open));
+    clear.hidden = !narrowed();
+    sort.value = find.sort;
+    const offers = (k) => (k === "project" ? [...projects].sort((a, b) => a[1].localeCompare(b[1])) : VALUES[k]);
+    const valueWords = (k, v) => offers(k).find(([x]) => x === v)?.[1];
+    document.querySelector("#picked").replaceChildren(
+      ...Object.keys(LISTS).filter((k) => find[k].length).map((k) => {
+        const words = `${LISTS[k]}: ${find[k].map((v) => valueWords(k, v) || "not read yet").join(", ")}`,
+          b = action(words, () => unpick(k));
+        b.className = "on";
+        b.dataset.chip = k;
+        b.setAttribute("aria-label", `Remove filter ${words}`);
+        return b;
+      }),
+    );
+    facets.hidden = !tools || !find.open;
+    facets.replaceChildren();
+    if (!facets.hidden)
+      for (const [k, label] of Object.entries(LISTS)) {
+        const row = el("div"),
+          name = el("span", label);
+        name.id = "facet-" + k;
+        row.setAttribute("role", "group");
+        row.setAttribute("aria-labelledby", name.id);
+        row.append(name);
+        for (const [v, words] of offers(k)) {
+          const b = action(words, () => {
+            // The values stay in the order they are offered, so the chip reads the same however they were picked.
+            find[k] = offers(k).map(([x]) => x).filter((x) => (x === v ? !find[k].includes(v) : find[k].includes(x)));
+            changed(k);
+          });
+          b.dataset.value = `${k}:${v}`;
+          b.setAttribute("aria-pressed", String(find[k].includes(v)));
+          row.append(b);
+        }
+        facets.append(row);
+      }
+    // The milestone a project's board shows, where the project has milestones.
+    const milestones = view === "work" && project ? records(feeds.work).filter((m) => m.project?.id === project && m.work && isMilestone(m)) : [];
+    const label = document.querySelector('label[for="scope"]');
+    label.hidden = scopeBox.hidden = !milestones.length;
+    if (!milestones.length) {
+      if (view === "work") scope = "";
+      return;
+    }
+    const open = milestones.filter((m) => !SHUT.has(m.work.state) || m.id === scope);
+    scopeBox.replaceChildren(
+      new Option("All work", ""),
+      ...open.map((m) => new Option(firstLine(m), m.id)),
+      new Option("Not in a milestone", "none"),
+    );
+    if (scope && scope !== "none" && !open.some((m) => m.id === scope)) scope = "";
+    scopeBox.value = scope;
+  }
+  // The line under the search: how many are drawn of how many, and the words searched for. Written only when it changes, so
+  // a refresh of the same board is not read out.
+  function foundLine(count) {
+    const line = document.querySelector("#found"),
+      words = [count, query() && `“${find.words.trim()}”`].filter(Boolean).join(" · ");
+    if (line.textContent !== words) line.textContent = words;
+  }
+  searchBox.addEventListener("input", () => {
+    find.words = searchBox.value;
+    refilter();
+  });
+  // A filter changed: kept on this device, and the board drawn. Another project's milestone menu starts at All work, and
+  // its Choose several and the last refusal of its rules go with it.
+  function changed(k) {
+    if (k === "project") {
+      scope = "";
+      several.open = null;
+      rulesRefused = null;
+    }
+    remember();
+    refilter();
+  }
+  for (const b of chips.querySelectorAll("[data-facet]"))
+    b.addEventListener("click", () => {
+      find[b.dataset.facet] = !find[b.dataset.facet];
+      changed(b.dataset.facet);
+    });
+  // A filter's chip pressed takes the whole filter off; the focus goes to the next chip, else to + Filter.
+  function unpick(k) {
+    const on = Object.keys(LISTS).filter((x) => find[x].length),
+      next = on[on.indexOf(k) + 1] || on[on.indexOf(k) - 1];
+    find[k] = [];
+    changed(k);
+    ((next && document.querySelector(`button[data-chip="${next}"]`)) || add).focus();
+  }
+  add.addEventListener("click", () => {
+    find.open = !find.open;
+    draw();
+  });
+  // Escape in + Filter's values, or on + Filter, puts them away and leaves the open ticket alone.
+  for (const box of [add, facets])
+    box.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !find.open) return;
+      e.preventDefault();
+      find.open = false;
+      draw();
+      add.focus();
+    });
+  sort.onchange = () => {
+    find.sort = Object.hasOwn(ORDER, sort.value) ? sort.value : "priority";
+    remember();
     draw();
   };
+  // Clear takes off every filter and the search's words; the sort is no filter, and stays.
+  clear.addEventListener("click", () => {
+    Object.assign(find, { words: "", waits: false, mine: false, blocked: false, stale: false, state: [], project: [], type: [], priority: [] });
+    whole.clear();
+    changed("project");
+    add.focus();
+  });
+  scopeBox.onchange = () => {
+    scope = scopeBox.value;
+    several.open = null;
+    refilter();
+  };
+  select.onchange = () => {
+    about = select.value;
+    charterSaid = null;
+    draw();
+  };
+  // The one list and the columns are different boards, so a page that crosses the width between them is drawn again.
+  if (typeof matchMedia === "function")
+    matchMedia(WIDE).addEventListener?.("change", () => {
+      if (!inCard() && feeds.work) draw();
+    });
+  // A focus is a ticket's star (docs/dev/screens.md 10.9, Focus): its card outlined and the ticket open in the panel. The
+  // filters, the project and the milestone picked stay as they are.
+  function aimAt(star) {
+    const m = records(feeds.work).find((x) => x.graphId === star || x.id === star);
+    if (!m) return false;
+    view = "work";
+    chosen = m.id;
+    leftAt = null;
+    marked = m.id;
+    return true;
+  }
+  // The card (version 20; docs/dev/agent-team.md, The Projects card): in a corner of Home or on the launcher the page draws
+  // only this, with no controls; Home's and the launcher's own press opens the board. Three columns, Active, Review and
+  // Ready, each the tickets in that state as the board counts them: in a project the board shows (the projects feed), a
+  // milestone not counted, a blocked one counted in its state. Then one line: what waits on you (a lead's question or a
+  // check, Good to go on a Ready ticket, a ticket in Review yours to close), else how many are blocked by other work, else
+  // the first Active ticket by priority, else that nothing is active, in review or ready. Review alone never waits on you.
+  // Home reads every feed whole, so the work feed holds every ticket; the launcher reads a preview (each memories feed's 20
+  // newest, with the count of all), so there each column is read from its state's own small feed (pipelineActive,
+  // pipelineReview, pipelineReady), whole while 20 or fewer are in that state. A count that can't be read (its feed or the
+  // projects feed unavailable) is a dash in a dashed box, never 0, and the line says so; one read in part (more in the
+  // state than its feed gave) is the tickets seen and "+".
+  const PIPELINE = [
+    ["active", "Active", "pipelineActive", "active"],
+    ["review", "Review", "pipelineReview", "in review"],
+    ["ready", "Ready", "pipelineReady", "ready"],
+  ];
+  const inCard = () => document.documentElement.dataset.mode === "card";
+  // A memories feed that holds every memory its filter matches: neither a preview's newest few nor cut at its limit.
+  function wholeFeed(f) {
+    if (f?.status !== "ok") return false;
+    const n = (f.memories || []).length;
+    return Number.isInteger(f.count) ? n >= f.count : !f.truncated && !Number.isInteger(f.previewOf);
+  }
+  // What the card shows: each column (n null while it can't be read; more when read in part), the tickets on the board
+  // that wait on the person by why, those blocked, the first Active one, and, when a count can't be read, the words that
+  // say so (unread) and the feed's own reason (why).
+  function tally() {
+    const cols = PIPELINE.map(([state, label, name, spoken]) => ({ state, label, name, spoken, n: null, more: false, items: [], tickets: [] }));
+    const t = { cols, waits: { asks: [], go: [], close: [] }, blocked: [], now: null, more: false, unread: null, why: null };
+    const portfolio = feeds.portfolio;
+    if (portfolio?.status !== "ok") {
+      t.unread = "Can't read your projects now";
+      t.why = portfolio?.reason || null;
+      return t;
+    }
+    const shown = new Set((portfolio.projects || []).map((p) => p.id));
+    const onBoard = (m) => !!m.work && shown.has(m.project?.id);
+    const all = wholeFeed(feeds.work);
+    const related = new Map(records(feeds.work).map((m) => [m.id, m]));
+    for (const col of cols) {
+      const own = feeds[col.name];
+      const source = all ? feeds.work : own?.status === "ok" ? own : feeds.work?.status === "ok" ? feeds.work : null;
+      if (!source) {
+        t.unread = "Can't read the work now";
+        t.why ||= own?.reason || feeds.work?.reason || null;
+        continue;
+      }
+      col.items = records(source).filter((m) => m.work?.state === col.state);
+      for (const m of col.items) if (!related.has(m.id)) related.set(m.id, m);
+      col.tickets = col.items.filter((m) => onBoard(m) && !isMilestone(m));
+      col.n = col.tickets.length;
+      col.more = !wholeFeed(source);
+    }
+    t.more = cols.some((c) => c.more);
+    // Each ticket once, by the first why that holds: a lead's question or a check, a ticket yours to close, Good to go.
+    for (const m of cols.flatMap((c) => c.items)) {
+      if (!onBoard(m)) continue;
+      const w = m.work;
+      if (w.dispatch?.next === "person") t.waits.asks.push(m);
+      else if (w.state === "review" && w.close?.ok) t.waits.close.push(m);
+      else if (w.state === "ready") {
+        const o = offered(m, related);
+        if (o?.primary && !o.held) t.waits.go.push(m);
+      }
+    }
+    t.blocked = cols.flatMap((c) => c.tickets.filter((m) => m.work.blocked));
+    t.now = [...cols[0].tickets].sort(ORDER.priority)[0] || null;
+    return t;
+  }
+  // The line under the columns, or null: {text, cls, lead}.
+  function cardLine(t) {
+    if (t.unread) return { text: t.unread, cls: "warn" };
+    const plus = t.more ? "+" : "",
+      { asks, go, close } = t.waits,
+      n = asks.length + go.length + close.length,
+      one = n === 1 && !plus;
+    if (n) {
+      const what = go.length === n ? "for your Good to go" : close.length === n ? `for you to close ${one ? "it" : "them"}` : "on you";
+      return { text: `${n}${plus} ${one ? "waits" : "wait"} ${what}`, cls: "warn" };
+    }
+    if (t.blocked.length) return { text: `${t.blocked.length}${plus} blocked by other work`, cls: "" };
+    if (t.now) return { lead: "Now", text: firstLine(t.now), cls: "now" };
+    if (!t.more && t.cols.every((c) => c.n === 0)) return { text: "Nothing active, in review or ready", cls: "" };
+    return null;
+  }
+  // What a card too short for all of it leaves out, whole: the line, then the launcher's header (never cut through).
+  function fitCard(box) {
+    if (!box?.isConnected) return;
+    box.classList.remove("no-line", "no-head");
+    for (const cls of ["no-line", "no-head"]) {
+      if (!(box.scrollHeight > box.clientHeight + 1)) return;
+      box.classList.add(cls);
+    }
+  }
+  let cardBox = null;
+  function drawCard(data) {
+    const shape = document.documentElement.dataset.shape || "compact";
+    let t;
+    try {
+      t = tally();
+    } catch {
+      t = { cols: PIPELINE.map(([state, label, , spoken]) => ({ state, label, spoken, n: null, more: false })), waits: { asks: [], go: [], close: [] }, blocked: [],
+        now: null, more: false, unread: "Can't count the work now", why: null };
+    }
+    const box = el("div", undefined, "pipe" + (shape === "launcher" ? " launcher" : ""));
+    // The launcher draws no header over a page's own preview, so on the launcher the card draws the one its previews have.
+    if (shape === "launcher") {
+      const head = el("header", undefined, "head"),
+        arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+        path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      head.append(el("span", "◈", "mark"), el("h1", data?.dashboard?.title || "Projects"));
+      arrow.setAttribute("viewBox", "0 0 24 24");
+      arrow.setAttribute("aria-hidden", "true");
+      path.setAttribute("d", "M7 7h10v10M7 17 17 7");
+      arrow.append(path);
+      head.append(arrow);
+      box.append(head);
+    }
+    const list = el("ul", undefined, "cols"),
+      said = [];
+    for (const c of t.cols) {
+      const item = el("li", undefined, "col" + (c.n === null ? " unknown" : c.n === 0 && !c.more ? " zero" : ""));
+      item.dataset.state = c.state;
+      const count = el("b", c.n === null ? "—" : String(c.n));
+      if (c.more) count.append(el("small", "+"));
+      item.append(count, el("span", c.label));
+      const words = c.n === null ? `${c.label} not read` : `${c.more ? "at least " : ""}${c.n} ${c.spoken}`;
+      item.setAttribute("aria-label", words);
+      said.push(words);
+      list.append(item);
+    }
+    box.append(list);
+    const line = cardLine(t);
+    let spoken = said.join(", ") + ".";
+    if (line) {
+      const p = el("p", undefined, "line" + (line.cls ? " " + line.cls : ""));
+      if (line.lead) p.append(el("b", line.lead + ": "));
+      p.append(line.text);
+      box.append(p);
+      spoken += ` ${line.lead ? line.lead + ": " : ""}${line.text}${/[.!?]$/.test(line.text) ? "" : "."}`;
+    }
+    if (t.why) box.setAttribute("title", t.why);
+    box.setAttribute("aria-label", `${data?.dashboard?.title || "Projects"}: ${spoken}`);
+    cardBox?.remove();
+    cardBox = box;
+    document.body.append(box);
+    fitCard(box);
+    document.fonts?.ready?.then(() => fitCard(box));
+  }
+  window.addEventListener("resize", () => {
+    if (inCard()) fitCard(cardBox);
+  });
   rhythm.onData((data) => {
     feeds = data.feeds;
     edits = !!data.edits;
+    if (inCard()) {
+      drawCard(data);
+      return;
+    }
+    // The filters kept on this device, before the first draw; from then on the page's own hold.
+    if (!recalled) recall(data.kept);
+    if (data.returning) owed = data.place;
+    if (owed && feeds.work?.status === "ok" && feeds.portfolio?.status === "ok") {
+      const at = owed;
+      owed = null;
+      returnTo(at);
+    }
+    const ask =
+      typeof data.focus === "string"
+        ? `${Number.isInteger(data.focusAsked) ? data.focusAsked : 0} ${data.focus}`
+        : null;
+    if (ask !== null && ask !== focused) {
+      focused = ask;
+      aim = aimAt(data.focus);
+    }
     draw();
+    approvePacked();
+    if (aim) {
+      aim = false;
+      if (wide()) document.querySelector("[data-focus]")?.scrollIntoView({ block: "center" });
+      else if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+      panel.querySelector("[data-heading]")?.focus({ preventScroll: true });
+    }
   });
 </script>

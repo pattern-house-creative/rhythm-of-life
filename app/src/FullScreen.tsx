@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { DashboardSizeButton } from "./DashboardActions";
 import type { GraphSession } from "./liveGraph";
 import type { DashboardParts } from "./DashboardView";
+import { useHandedFocus } from "./launcherCards";
 
 const DashboardView = lazy(() => import("./DashboardView"));
 export function FullScreen({
@@ -12,6 +13,7 @@ export function FullScreen({
   onOpenStar,
   parts,
   nativeReader = false,
+  openShare,
 }: {
   id: string;
   title: string;
@@ -22,9 +24,12 @@ export function FullScreen({
   parts?: DashboardParts;
   // Android provides Back/Home and safe-area sizing for this reader.
   nativeReader?: boolean;
+  // Share in its settings menu, where the host offers it (never the launcher's reader, which gives none).
+  openShare?: (share: string) => void;
 }) {
   const [header, setHeader] = useState<HTMLDivElement | null>(null);
   const ref = useRef<HTMLElement>(null);
+  const focusAsk = useHandedFocus(nativeReader ? id : null);
   // Focus comes here, out of the content now covered, and goes back once it is shown again.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -60,7 +65,10 @@ export function FullScreen({
           session={session}
           onOpenStar={onOpenStar}
           bare
+          stays={nativeReader}
+          focusAsk={focusAsk}
           fullHeader={nativeReader ? undefined : header}
+          openShare={nativeReader ? undefined : openShare}
           {...parts}
         />
       </Suspense>

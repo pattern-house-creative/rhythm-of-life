@@ -491,93 +491,6 @@
     display: none;
   }
 }
-/* Phones: the sky above, a sheet that rests low and pulls up, the dock in
-   the header row. Pulling the sheet down from rest returns to the ambient view. */
-@media (max-width: 760px) and (min-height: 501px) {
-  .explorer {
-    --sheet: 44svh;
-  }
-  .explorer-sky {
-    top: 58px;
-    right: 0;
-    /* The sky keeps its size as the sheet moves, so it never re-lays out. */
-    bottom: calc(44svh - 20px);
-  }
-  .exploration-context,
-  .sky-legend {
-    display: none;
-  }
-  .explorer-dock {
-    top: 6px;
-    left: 8px;
-    right: 8px;
-    transform: none;
-    justify-content: space-between;
-    animation-name: dock-in-phone;
-  }
-  @keyframes dock-in-phone {
-    from {
-      opacity: 0;
-      transform: translateY(-8px);
-    }
-  }
-  .explorer-modes {
-    flex: 1;
-    justify-content: space-around;
-  }
-  .explorer-modes button {
-    font-size: var(--ui-text-meta);
-    padding: 7px 10px;
-    gap: 5px;
-  }
-  .explorer .graph-controls {
-    right: 8px;
-    bottom: 26px;
-  }
-  /* The sheet lies over the sky, which reaches down behind it: it stacks
-     above the sky's svg (z-index 1, App.css) and its zoom controls, so a tap
-     on the sheet reaches the sheet, with or without the sky's entry animation
-     (reduced motion has none). The dock and a reader stay above it. */
-  .explorer-panel {
-    z-index: 2;
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: auto;
-    height: var(--sheet);
-    padding: 0 18px calc(22px + env(safe-area-inset-bottom));
-    border-width: 1px 0 0;
-    border-radius: 22px 22px 0 0;
-    box-shadow: 0 -12px 40px #0004;
-    transition: height 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
-    animation-name: sheet-in;
-  }
-  @keyframes sheet-in {
-    from {
-      opacity: 0;
-      transform: translateY(36px);
-    }
-  }
-  .explorer .graph-hint {
-    display: none;
-  }
-  .explorer-filters > div {
-    width: 270px;
-  }
-  .explorer-panel h2 {
-    font-size: 22px;
-    margin: 12px 0;
-  }
-  .explorer-panel p {
-    font-size: var(--ui-text-body);
-    line-height: 1.65;
-  }
-  .load-connections,
-  .knowledge-list button {
-    min-height: var(--ui-target);
-  }
-}
 @media (max-width: 360px) {
   .explorer-modes button {
     padding: 7px 7px;
@@ -596,6 +509,7 @@
   }
   .explorer-sky {
     top: 52px;
+    bottom: var(--phone-bar, 0px);
   }
   .exploration-context {
     display: none;
@@ -611,7 +525,7 @@
   }
   .explorer-panel {
     top: 52px;
-    bottom: 8px;
+    bottom: calc(8px + var(--phone-bar, 0px));
     right: 8px;
   }
 }
@@ -1234,62 +1148,6 @@
   }
 }
 @media (max-width: 760px) and (min-height: 501px) {
-  .explorer {
-    --sheet: 36svh;
-  }
-  .explorer[data-sheet="low"] {
-    --sheet: 13svh;
-  }
-  .explorer[data-sheet="half"] {
-    --sheet: 60svh;
-  }
-  .explorer[data-sheet="full"] {
-    --sheet: 90svh;
-  }
-  /* The sky reaches down behind the resting sheet, so lowering the sheet
-     while moving around shows more sky without laying it out again. */
-  .explorer-sky {
-    bottom: calc(13svh - 20px);
-  }
-  .explorer .graph-controls {
-    bottom: calc(23svh + 26px);
-  }
-  .explorer[data-sheet="low"] .explorer-panel h2 {
-    -webkit-line-clamp: 1;
-    line-clamp: 1;
-  }
-  .explorer-panel {
-    padding: 0 18px calc(22px + env(safe-area-inset-bottom));
-  }
-  .explorer-panel.dragging {
-    transition: none;
-  }
-  .sheet-grip {
-    margin: 0 -18px;
-    padding: 0 18px 2px;
-    background: linear-gradient(var(--ui-surface) 85%, transparent);
-    touch-action: none;
-    cursor: grab;
-  }
-  .panel-handle {
-    display: grid;
-    place-items: center;
-    width: 100%;
-    height: 24px;
-  }
-  .panel-handle i {
-    width: 38px;
-    height: 4px;
-    border-radius: 4px;
-    background: color-mix(in srgb, var(--ui-soft) 40%, transparent);
-  }
-  .explorer[data-sheet="peek"] .explorer-panel h2 {
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
-  .explorer-dock .dock-search {
-    margin-left: auto;
-  }
   .explorer-reader {
     inset: 0;
     z-index: 6;
@@ -1297,6 +1155,11 @@
     border-radius: 0;
     padding: calc(10px + env(safe-area-inset-top)) 16px
       calc(14px + env(safe-area-inset-bottom));
+  }
+  /* Above the bar of places, which is there whatever is open. Memories keeps
+     its own distance (MemoryView.css). */
+  .explorer-reader:not(.memory-view) {
+    bottom: var(--phone-bar, 0px);
   }
   /* A dashboard runs edge to edge; only Back's row and the lines around the
      page keep a margin. */
@@ -1360,12 +1223,343 @@
     border-radius: 22px 22px 0 0;
   }
 }
+/* ---------------------------------------------------------------------------
+   An upright phone: the stars have the screen. Search and View are over their
+   head, one line is under their foot, and the sheet that line belongs to opens
+   over them. Explorer.tsx sets .phone, which it also keeps while a keyboard
+   shortens the page, so these rules follow the class and not a query.
+   --------------------------------------------------------------------------- */
+.explorer.phone {
+  --bar: var(--phone-bar, 0px);
+  --safe: max(0px, env(safe-area-inset-bottom, 0px) - var(--bar));
+  --line: calc(52px + var(--safe));
+  --row: calc(8px + env(safe-area-inset-top, 0px));
+}
+/* The sky is as tall as it is at rest, whatever the sheet does: it is laid out
+   once, and the camera keeps what matters above the sheet (Constellation). */
+.explorer.phone .explorer-sky {
+  top: calc(var(--row) + 48px);
+  right: 0;
+  bottom: calc(var(--bar) + var(--line) - 16px);
+}
+.explorer.phone :is(.exploration-context, .sky-legend, .graph-hint) {
+  display: none;
+}
+.app:has(.explorer.phone) .topbar {
+  visibility: hidden;
+}
+.explorer.phone .explorer-dock {
+  top: var(--row);
+  left: 12px;
+  right: 12px;
+  transform: none;
+  gap: 8px;
+  height: 48px;
+  padding: 0;
+  background: none;
+  backdrop-filter: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation-name: dock-in-phone;
+}
+@keyframes dock-in-phone {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+.explorer.phone .explorer-dock .search-field {
+  align-self: stretch;
+  min-width: 0;
+  padding-right: 2px;
+  border-color: var(--ui-edge);
+}
+/* 16px, under which a phone's browser zooms the page when a field takes focus. */
+.explorer.phone .search-field input {
+  align-self: stretch;
+  padding: 0;
+  font-size: 16px;
+}
+.explorer.phone .search-field button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--ui-target);
+  height: var(--ui-target);
+  color: var(--ui-soft);
+}
+.explorer.phone .view-button {
+  align-self: stretch;
+  flex: none;
+  min-width: 68px;
+  padding: 0 14px;
+}
+.explorer.phone :is(.view-button, .sheet-choices > *) {
+  color: var(--ui-ink);
+  font-size: var(--ui-text-body);
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-edge);
+  border-radius: var(--ui-radius-control);
+}
+.explorer.phone
+  :is(.view-button, .sheet-choices > *):is(
+    [aria-expanded="true"],
+    [aria-pressed="true"]
+  ) {
+  background: var(--ui-mint-fill);
+  border-color: var(--ui-mint-edge);
+}
+
+/* The sheet stacks above the sky's svg (z-index 1, App.css), so a tap on it
+   reaches it, with or without the sky's entry animation (reduced motion has
+   none). The search row and a reader stay above it. */
+.explorer.phone .explorer-panel {
+  z-index: 2;
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: var(--bar);
+  width: auto;
+  height: calc(var(--sheet) - var(--bar));
+  min-height: var(--line);
+  padding: 0 18px calc(16px + var(--safe));
+  border-width: 1px 0 0;
+  border-radius: 18px 18px 0 0;
+  box-shadow: 0 -12px 40px #0004;
+  interpolate-size: allow-keywords;
+  transition: height 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+  animation-name: sheet-in;
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(36px);
+  }
+}
+/* Raised, it shows as much as it did before there was a bar, and stays below
+   the search row at its highest. */
+.explorer.phone {
+  --sheet: calc(36svh + var(--bar));
+}
+.explorer.phone[data-sheet="half"] {
+  --sheet: 60svh;
+}
+.explorer.phone[data-sheet="full"] {
+  --sheet: 90svh;
+}
+/* View, and a star with nothing unfolded, are as tall as what they say. */
+.explorer.phone[data-face="view"] .explorer-panel,
+.explorer.phone[data-face="star"][data-sheet="peek"] .explorer-panel {
+  height: auto;
+  max-height: calc(60svh - var(--bar));
+}
+.explorer.phone[data-sheet="low"] .explorer-panel {
+  height: var(--line);
+  padding-bottom: 0;
+  overflow: hidden;
+}
+/* What is under the line is out of reach, and goes once the sheet is down. */
+.explorer.phone[data-sheet="low"]
+  .explorer-panel:not(.dragging)
+  > :not(.sheet-grip) {
+  visibility: hidden;
+  transition: visibility 0s 0.35s;
+}
+.explorer.phone .explorer-panel.dragging {
+  max-height: none;
+  transition: none;
+}
+/* The whole row is the handle: the mark, and the line beneath it. */
+.explorer.phone .sheet-grip {
+  display: flex;
+  align-items: center;
+  min-height: 51px;
+  margin: 0 -18px;
+  padding: 12px 18px 4px;
+  background: linear-gradient(var(--ui-surface) 85%, transparent);
+  touch-action: none;
+  cursor: grab;
+}
+.explorer.phone .panel-handle {
+  display: block;
+  position: absolute;
+  inset: 0;
+  border-radius: 18px 18px 0 0;
+}
+.explorer.phone .panel-handle:focus-visible {
+  outline-offset: -4px;
+}
+.explorer.phone .panel-handle i {
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  width: 38px;
+  height: 4px;
+  margin-left: -19px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ui-soft) 40%, transparent);
+}
+.explorer.phone .sheet-title {
+  position: relative;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+  margin: 0;
+  font: 500 var(--ui-text-small)/1.5 var(--ui-font);
+  letter-spacing: 0;
+  color: var(--ui-soft);
+  pointer-events: none;
+}
+.explorer.phone[data-face="star"] .sheet-title {
+  font: 600 var(--ui-text-lead)/1.35 var(--ui-display);
+  letter-spacing: -0.3px;
+  color: var(--ui-ink);
+}
+.explorer.phone[data-face="star"]:not([data-sheet="low"]) .sheet-title {
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+/* A heading is no keyboard target. It takes the focus when the sheet changes,
+   which a browser rings even after a touch, so its ring waits for a key. */
+.explorer.phone:not([data-keys]) h2:focus-visible {
+  outline: none;
+}
+/* The line says it already. */
+.explorer.phone .explorer-panel > .eyebrow:not(.recall-eyebrow),
+.explorer.phone .trace-controls > .eyebrow {
+  display: none;
+}
+.explorer.phone .explorer-panel h2:not(.sheet-title) {
+  margin: 4px 0 10px;
+  font-size: 20px;
+  letter-spacing: -0.4px;
+}
+.explorer.phone .explorer-panel p {
+  line-height: 1.55;
+}
+.explorer.phone .explorer-panel > p + p {
+  margin-top: 10px;
+}
+.explorer.phone .explorer-panel .back-link {
+  margin-bottom: 8px;
+}
+.explorer.phone :is(.load-connections, .knowledge-list button, .text-button) {
+  min-height: var(--ui-target);
+}
+.explorer.phone :is(.knowledge-list, .source-details, .view-more) > summary {
+  min-height: var(--ui-target);
+  padding: 12px 0;
+  line-height: 20px;
+}
+.explorer.phone .trace-controls label {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr);
+  align-items: center;
+  margin-top: 8px;
+}
+.explorer.phone .trace-controls select {
+  margin-top: 0;
+}
+.explorer.phone .trace-route button {
+  min-width: var(--ui-target);
+}
+
+/* Choices side by side: how to look, the sky's controls, a star's actions. */
+.sheet-choices {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.sheet-choices > * {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: var(--ui-target);
+  min-height: 48px;
+  padding: 0 8px;
+  text-decoration: none;
+}
+.view-sheet {
+  outline: none;
+}
+.view-sheet > .sheet-choices:first-child {
+  margin-top: 2px;
+}
+.view-more {
+  margin-top: 8px;
+}
+.view-more > summary {
+  font-size: var(--ui-text-small);
+  color: var(--ui-soft);
+  cursor: pointer;
+}
+.view-filters {
+  display: flex;
+  gap: 8px;
+  margin: 2px 0 6px;
+}
+.view-filters select {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 16px;
+}
+.sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--ui-target);
+  font-size: var(--ui-text-body);
+  color: var(--ui-ink);
+  text-align: left;
+}
+.sheet-row:disabled {
+  opacity: 0.5;
+}
+.sheet-row svg {
+  flex: none;
+  color: var(--ui-soft);
+}
+.explorer.phone .star-about {
+  margin: 0 0 10px;
+}
+.explorer.phone .star-open {
+  font-weight: 600;
+  color: var(--ui-sky);
+  background: var(--ui-mint);
+  border-color: var(--ui-mint);
+}
+.star-part {
+  margin-top: 14px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ui-divider);
+  outline: none;
+}
+.star-part h3 {
+  margin-top: 12px;
+}
+.star-more .item-actions {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+.star-more > .item-kind {
+  margin: 12px 0 0;
+}
 @media (max-height: 500px) and (orientation: landscape) {
   .explorer-reader {
     top: 52px;
     left: 8px;
     right: calc(var(--drawer) + 16px);
     bottom: 8px;
+  }
+  .explorer-reader:not(.memory-view) {
+    bottom: calc(8px + var(--phone-bar, 0px));
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1465,6 +1659,27 @@
   .upload-status {
     bottom: calc(16px + env(safe-area-inset-bottom));
   }
+}
+/* A phone's sheet keeps the sky's foot, so how the upload went is under the search row, and at
+   the foot of whatever is open over both. */
+.explorer.phone .upload-status {
+  flex-wrap: wrap;
+  padding: 4px 4px 4px 16px;
+}
+.explorer.phone .upload-status > span {
+  flex: 1 1 190px;
+  padding: 6px 0;
+}
+/* The question where a file goes: its answers stay side by side, under it. */
+.explorer.phone .upload-status:has(button ~ button ~ button) > span {
+  flex-basis: 100%;
+}
+.explorer.phone:not(:has(.explorer-reader)) .upload-status {
+  top: calc(var(--row) + 56px);
+  bottom: auto;
+}
+.explorer.phone:has(.explorer-reader) .upload-status {
+  bottom: calc(16px + var(--bar) + var(--safe));
 }
 
 /* The combined search's stars in the search panel (SB-P2-10): why each was found beside its

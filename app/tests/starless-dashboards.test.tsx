@@ -258,7 +258,7 @@ it("finds both by title in the explorer's search, drawn as dashboards", async ()
   expect(star(everyBoard)).toHaveClass("loose-node");
   expect(star(everyBoard).style.color).not.toBe("rgb(111, 135, 150)");
   expect(star(porchBoard)).not.toHaveClass("loose-node");
-  const search = screen.getByRole("textbox", { name: "Search knowledge" });
+  const search = screen.getByRole("textbox", { name: "Search the sky" });
   const panel = () =>
     screen.getByRole("complementary", { name: "Selected knowledge details" });
   const matches = () =>

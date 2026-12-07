@@ -45,7 +45,11 @@ public sealed class MemoryCapsuleToolTests
         Assert.Equal((false, false, true, false), (mine.Annotations!.ReadOnlyHint, mine.Annotations.DestructiveHint, mine.Annotations.IdempotentHint,
             mine.Annotations.OpenWorldHint));
         Assert.Equal(["capsule", "expected_revision", "id", "slot"], mine.InputSchema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Order());
-        Assert.Equal(MemoryTools.OutputSchema("remember").GetRawText(), mine.OutputSchema!.Value.GetRawText());
+        // A write's shape, or (a project's charter through a login not marked, migration 132) a suggestion's.
+        Assert.Equal(MemoryTools.OutputSchema(MemoryTools.CapsuleWriteTool).GetRawText(), mine.OutputSchema!.Value.GetRawText());
+        Assert.Equal(MemoryTools.OutputSchema("remember").GetProperty("required").GetRawText(),
+            mine.OutputSchema!.Value.GetProperty("anyOf")[0].GetProperty("required").GetRawText());
+        Assert.Contains("suggestion", mine.OutputSchema!.Value.GetProperty("anyOf")[1].GetProperty("required").EnumerateArray().Select(r => r.GetString()));
         Assert.True(MemoryTools.Answers(MemoryTools.CapsuleWriteTool));
         Assert.DoesNotContain(MemoryTools.CapsuleWriteTool, MemoryTools.Names);
         // tools/list leaves it out unless all three are on, whatever the server was made with.

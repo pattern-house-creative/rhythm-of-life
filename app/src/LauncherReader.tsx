@@ -3,7 +3,6 @@ import {
   lazy,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -12,6 +11,7 @@ import { FullScreen } from "./FullScreen";
 import { dashboardCache } from "./dashboardCache";
 import { dashboardIdOf } from "./dashboards";
 import type { Dashboard } from "./dashboards";
+import { askCard, opensCards, stillTapped } from "./launcherCards";
 import type { launcherTarget } from "./launcherNavigation";
 import type { GraphSession } from "./liveGraph";
 import { pageAlone } from "./parts";
@@ -24,34 +24,39 @@ type Session = GraphSession;
 
 // The launcher's dashboard reader (launcher.html): the dashboard first. Its version and data are read as the page
 // starts (earlyDashboardReads.ts) and it draws as the app's full screen does, with none of Home's reads: no sky, no
-// insights, no health sources. Home's app loads only when the person goes there: a mark on the page that leads to a
-// star, a version arranged with Home's parts, or a dashboard that cannot open (which the app's full screen gives way
-// to Home for, as it always has). A mark naming another saved dashboard opens it here. Access checks, the privacy
-// curtain and what a return does stay with the page around it (launcherPage.tsx) and the native reader.
+// insights, no health sources. A mark on the page that names another saved dashboard opens it in a card of its own, and
+// one that leads to a star opens it in the sky's card (launcherCards.ts): this page stays as it is. Home's app loads only
+// where it is needed: a version arranged with Home's parts, a dashboard that cannot open (which the app's full screen
+// gives way to Home for, as it always has), and a star in a launcher from before those cards. Access checks and what a return
+// does stay with the page around it (launcherPage.tsx) and the native reader; the page has no privacy curtain.
 export default function LauncherReader({
   entry,
   session,
   first,
-  ready,
+  scope,
 }: {
   entry: Entry & { kind: "dashboard" };
   session: Session;
-  // The household check around it passed for this showing (launcherPage.tsx).
-  ready: boolean;
+  scope?: string;
   // The entry's version, already asked for with its data; without it, the reader asks.
   first?: Promise<Dashboard | null>;
 }) {
   const [open, setOpen] = useState<{ id: string; title: string } | null>(null);
   const [app, setApp] = useState<{ entry: Entry | null } | null>(null);
-  const flight = useRef(0);
+  const flight = useRef<symbol | null>(null);
   // Opens a dashboard here once its version says it draws alone; anything else goes to the app.
   const show = useCallback(
     (id: string, version: Promise<Dashboard | null> | undefined) => {
-      const request = ++flight.current;
+      const request = Symbol();
+      flight.current = request;
       void (version ?? Promise.resolve(null))
         .catch(() => null)
         .then((d) => {
           if (request !== flight.current) return;
+          if (d && (d.id !== id || d.readScope !== scope)) {
+            window.dispatchEvent(new Event("observatory-access-lost"));
+            return;
+          }
           // A version arranged with Home's own parts (a map, tiles, insights, a card) needs the app's sky and health
           // reads, so it opens in the app as before.
           if (d && !pageAlone(d.layout))
@@ -61,16 +66,20 @@ export default function LauncherReader({
           setOpen({ id, title: d?.title ?? "Dashboard" });
         });
     },
-    [],
+    [scope],
   );
   useEffect(() => {
     show(entry.id, first ?? session.dashboard?.(entry.id));
+    return () => { flight.current = null; };
   }, [entry.id, first, session, show]);
-  // Where a mark on the page leads (dashboards.ts markLeadsTo): a saved dashboard opens here; a star that can be
-  // read opens in the app's explorer, as the app's full screen does; anything else leads nowhere.
+  // Where a mark on the page leads (dashboards.ts markLeadsTo): a saved dashboard, in its own card; a star that can be
+  // read, in the sky's; anything else leads nowhere. A launcher without those cards, and a tap that no longer counts once
+  // the star was read, open it here.
   const openStar = useCallback(
     async (graphId: string) => {
       const board = dashboardIdOf(graphId);
+      // Asked for at once, while the tap counts. One that is not there any more says so in its card.
+      if (board !== null && opensCards()) return askCard("dashboard", board);
       if (board !== null) {
         const saved = await session.dashboards?.().catch(() => null);
         if (saved?.some((d) => d.id === board))
@@ -80,34 +89,12 @@ export default function LauncherReader({
       const page = await session
         .retrieve("neighbors", graphId, {})
         .catch(() => null);
-      if (page?.nodes.some((n) => n.id === graphId))
-        setApp({ entry: { kind: "star", id: graphId } });
+      if (!page?.nodes.some((n) => n.id === graphId)) return;
+      if (opensCards() && stillTapped()) askCard("star", graphId);
+      else setApp({ entry: { kind: "star", id: graphId } });
     },
     [session, show],
   );
-  // The privacy curtain, as the app's (useHealthRefresh.ts): hidden, the page is covered at once, before React draws
-  // again; shown, it stays covered until the household check passes again. The app keeps its own once it is open.
-  const own = !app;
-  useEffect(() => {
-    if (!own) return;
-    const cover = () => {
-      if (document.hidden)
-        document.documentElement.classList.add("privacy-curtain");
-    };
-    const hide = () =>
-      document.documentElement.classList.add("privacy-curtain");
-    document.addEventListener("visibilitychange", cover);
-    window.addEventListener("pagehide", hide);
-    return () => {
-      document.removeEventListener("visibilitychange", cover);
-      window.removeEventListener("pagehide", hide);
-      document.documentElement.classList.remove("privacy-curtain");
-    };
-  }, [own]);
-  useLayoutEffect(() => {
-    if (own && ready && !document.hidden)
-      document.documentElement.classList.remove("privacy-curtain");
-  }, [own, ready]);
   if (app)
     return (
       <Suspense

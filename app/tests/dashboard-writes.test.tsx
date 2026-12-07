@@ -466,7 +466,7 @@ it("draws a corner's card in card mode with no writes, and opens the dashboard w
   expect(frame.getAttribute("srcdoc")).toContain('data-mode=\\"card\\"');
   const p = await page(before);
   await waitFor(() => expect(p.heard.some((h) => h.type === "data")).toBe(true));
-  expect(p.heard.find((h) => h.type === "data")!.payload).toMatchObject({ mode: "card", shape: "compact", edits: false });
+  expect(p.heard.find((h) => h.type === "data")!.payload).toMatchObject({ mode: "card", shape: "compact", edits: false, kept: null });
   expect(frame.getAttribute("srcdoc")).toContain('data-shape=\\"compact\\"');
   await act(async () => p.say({ type: "write", id: 1, name: "effort", change: { note: "x" } }));
   expect(await p.answer(1)).toEqual({ ok: false, reason: "Open the dashboard to make changes." });
@@ -544,7 +544,7 @@ it("says what Agent Team's session and team writes do, and leaves their outcome 
     "message an agent session", "interrupt an agent session's run", "switch an agent session's model",
     "archive an agent session in T3, ending the work it holds, or bring it back", "start the orchestrator or a lead fresh with its own brief",
     "answer an agent's question or a check", "pause or resume dispatch", "continue or close a hand-off",
-    "change the model pool's order, efforts, reserve and the orchestrator's pin", "mark a model out of usage or clear it", "change a project's ship rule and lead pin",
+    "change the model pool's order, efforts, reserve and the orchestrator's pin", "mark a model out of usage or clear it", "change a project's ship rule, lead pin and worker pin",
     "close a ticket in Review that is yours to close, with one line on what it delivered",
   ]);
   expect(screen.queryByText(/add to the end of/)).toBeNull();

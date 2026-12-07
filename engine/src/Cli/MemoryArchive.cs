@@ -62,6 +62,10 @@ public sealed class MemoryArchive(NpgsqlDataSource source)
           'slug',p.slug,'name',p.name,'description',p.description,'status',p.status,'author',p.author_id,
           'aliases',to_jsonb(ARRAY(SELECT a.alias FROM memory_project_aliases a WHERE a.project_id=p.id ORDER BY a.alias)),
           'revision',p.revision,'createdAt',p.created_at,'updatedAt',p.updated_at)
+          ||CASE WHEN (nullif(p.private_description,'') IS NOT NULL OR cardinality(p.private_aliases)>0)
+            AND EXISTS(SELECT 1 FROM principals q WHERE q.id=@principal AND q.person_id=p.author_id AND reads_subject(q.id,q.person_id))
+            THEN jsonb_build_object('privateSettings',jsonb_build_object('description',coalesce(p.private_description,''),
+              'aliases',to_jsonb(coalesce(p.private_aliases,'{}')))) ELSE '{}'::jsonb END
           ||CASE WHEN p.show_in_projects THEN jsonb_build_object('showInProjects',true) ELSE '{}'::jsonb END
           ||CASE WHEN p.held THEN jsonb_build_object('held',true,'heldFor',p.held_for) ELSE '{}'::jsonb END)
         """;
@@ -86,7 +90,9 @@ public sealed class MemoryArchive(NpgsqlDataSource source)
           'revision',m.revision,'createdAt',m.created_at,'updatedAt',m.updated_at,
           'versions',coalesce((SELECT jsonb_agg(jsonb_build_object('revision',v.revision,'subject',v.subject_id,'scope',v.scope,
               'content',v.content,'tags',to_jsonb(v.tags),'status',v.status,'validFrom',v.valid_from,'validUntil',v.valid_until,
-              'state',v.state,'writtenAt',v.written_at,'retiredAt',v.retired_at) ORDER BY v.revision)
+              'state',CASE WHEN v.state ? 'project_id' AND NOT EXISTS(SELECT 1 FROM memory_projects hp
+                WHERE hp.id=(v.state->>'project_id')::uuid AND reads_subject(@principal,hp.subject_id))
+                THEN v.state-'project_id' ELSE v.state END,'writtenAt',v.written_at,'retiredAt',v.retired_at) ORDER BY v.revision)
             FROM memory_versions v WHERE v.memory_id=m.id AND v.revision>=f.floor),'[]'::jsonb),
           'trash',(SELECT jsonb_build_object('reason',t.reason,'trashedAt',t.trashed_at,'purgeAfter',t.purge_after)
             FROM memory_trash t WHERE t.memory_id=m.id))
@@ -192,10 +198,13 @@ public sealed class MemoryArchive(NpgsqlDataSource source)
         output.Write("\n],\n");
         var links = await Lines(c, tx, output, "links", LinkJson, ct, ("ids", ids.ToArray()));
         long touching;
-        await using (var cmd = Database.Command(c, tx, """
-            SELECT (SELECT count(*) FROM made_links l WHERE l.source_id=ANY(@ids) OR l.target_id=ANY(@ids))
-              +(SELECT count(*) FROM memory_trash x,jsonb_array_elements(x.links) e WHERE x.memory_id=ANY(@ids))
-            """, ("ids", ids.ToArray())))
+        await using (var cmd = Database.Command(c, tx, $"""
+            WITH readable AS (SELECT unnest(@ids) AS id UNION SELECT r.id FROM resources r WHERE {Database.Visible("r")})
+            SELECT (SELECT count(*) FROM made_links l WHERE (l.source_id=ANY(@ids) OR l.target_id=ANY(@ids))
+                AND l.source_id IN (SELECT id FROM readable) AND l.target_id IN (SELECT id FROM readable))
+              +(SELECT count(*) FROM memory_trash x,jsonb_array_elements(x.links) e WHERE x.memory_id=ANY(@ids)
+                AND (e->>'source_id')::uuid IN (SELECT id FROM readable) AND (e->>'target_id')::uuid IN (SELECT id FROM readable))
+            """, ("ids", ids.ToArray()), ("principal", reader)))
             touching = (long)(await cmd.ExecuteScalarAsync(ct))!;
         output.Write($"\"counts\":{{\"projects\":{projects},\"memories\":{memories},\"links\":{links}}}}}\n");
         await output.FlushAsync(ct);

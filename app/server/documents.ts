@@ -12,6 +12,7 @@ import {
   callTool,
   EngineError,
   engineMode,
+  hasDashboardLevels,
   offered,
 } from "./engine.js";
 import { inViewerSession } from "./viewerScope.js";
@@ -40,7 +41,18 @@ export async function handleDocuments(
       (await offered("app_upload_document", request.signal, fetcher).catch(
         () => false,
       ));
-    return json({ available, maxBytes: maxUploadBytes, types: uploadTypes });
+    // Inside a viewer session with memory scopes on (the engine lists the levels' steps then), the
+    // person chooses where a file lands: their Private, the default, or the Household
+    // (docs/dev/family-accounts.md section 7). Anywhere else nothing to choose, as before.
+    const family =
+      available &&
+      inViewerSession() &&
+      (await hasDashboardLevels(request.signal, fetcher).catch(() => false));
+    return json(
+      family
+        ? { available, maxBytes: maxUploadBytes, types: uploadTypes, family }
+        : { available, maxBytes: maxUploadBytes, types: uploadTypes },
+    );
   }
   const rejected = requestGuard(request, "POST");
   if (rejected) return rejected;

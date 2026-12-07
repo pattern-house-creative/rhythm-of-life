@@ -13,9 +13,13 @@ import { handleStatus } from "./status.js";
 import { handleSync } from "./sync.js";
 import { handleMemories } from "./memories.js";
 import { handleConnections } from "./connections.js";
+import { handleSharing } from "./sharing.js";
+import { handleMembers } from "./members.js";
+import { handleVault, maxVaultBody } from "./vault.js";
 import { maxMemoryBody } from "../src/memories.js";
 import { catalogProvider, settings } from "./config.js";
-import { answerRejected, engineMode } from "./engine.js";
+import { answerRejected, engineMode, sharedToken } from "./engine.js";
+import { readScope } from "./viewerScope.js";
 import { withViewerSessions } from "./viewer.js";
 import { handleWatchDaily } from "./watchDaily.js";
 import { handleWatchGlucose, handleWatchGlucoseNow } from "./watchGlucose.js";
@@ -47,6 +51,7 @@ export async function handleInstance(request: Request) {
       timezone: s.timezone,
       mode,
       catalogProvider: mode === "demo" ? "rhythm" : catalogProvider(),
+      ...(mode === "live" && s.viewers ? { readScope: readScope(sharedToken()) } : {}),
     });
   } catch {
     return json({ error: "Settings unavailable" }, 503);
@@ -152,7 +157,6 @@ export async function handleSources(request: Request) {
 }
 
 const handlers: Record<string, (request: Request) => Promise<Response>> = {
-  ...watchHandlers,
   "/api/instance": handleInstance,
   "/api/health": handleHealth,
   "/api/observatory": handleObservatory,
@@ -171,19 +175,28 @@ const handlers: Record<string, (request: Request) => Promise<Response>> = {
   "/api/memories": (request) => handleMemories(request),
   // Connections in Sources & settings (docs/dev/connectors.md): the list (GET) and one change to a connection (POST).
   "/api/connections": (request) => handleConnections(request),
+  // Dashboard sharing (docs/dev/sharing.md), only while the engine lists app_sharing: GET whether and every share, POST
+  // one op. The Node server's and the dev server's alone: no hosted front end serves it (sharing.ts).
+  "/api/sharing": (request) => handleSharing(request),
+  // The Members page (docs/security.md, Signing in), only for a Family admin's own session (members.ts).
+  "/api/members": (request) => handleMembers(request),
+  // Locked things (docs/security.md, Locked things), only for a person's own session (vault.ts).
+  "/api/vault": (request) => handleVault(request),
 };
 
-// The route table: the handlers above, and /api/viewer. Only while app.viewers is on (which this
-// version refuses) does a viewer session's request reach the engine with its own credential
-// (viewer.ts); while it is off each route answers as it did.
-export const routes = withViewerSessions(handlers);
+// Browser routes and /api/viewer use viewer sessions. Only the four fixed watch routes authenticate
+// their own per-projection bearer and ignore browser cookies.
+export const routes: typeof handlers = { ...withViewerSessions(handlers), ...watchHandlers };
 
 // The largest request body a route accepts; the server refuses more before a handler runs.
-// Only an added document (its file as base64) and a memory's whole text are larger than 128 KiB.
+// Only an added document (its file as base64), a memory's whole text and a locked file's ciphertext are larger than
+// 128 KiB.
 export const maxBody = 131072;
 export const bodyLimit = (path: string) =>
   path === "/api/documents"
     ? maxUploadBody
     : path === "/api/memories"
       ? maxMemoryBody
-      : maxBody;
+      : path === "/api/vault"
+        ? maxVaultBody
+        : maxBody;

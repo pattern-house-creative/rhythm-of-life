@@ -51,7 +51,7 @@ public sealed partial class DispatchTests
     async Task<string> HandThread(Stack s, FakeT3 t3, string name, string project = FakeT3.MappedProject)
     {
         var id = $"thread-demo-hand-{name}";
-        t3.Threads[id] = new() { Id = id, Project = project, Title = $"DEMO {name}", Status = "running", Created = DateTimeOffset.UtcNow,
+        t3.Threads[id] = new() { Id = id, Project = project, Title = $"DEMO {name}", Status = "running", Model = "model-one", Created = DateTimeOffset.UtcNow,
             Updated = DateTimeOffset.UtcNow, Runs = [($"run-{id}-1", "running", null)] };
         await s.Runtime.ObserveAll(default);
         return id;
@@ -109,6 +109,7 @@ public sealed partial class DispatchTests
         await Clean();
         var t3 = new FakeT3();
         var s = await Start(t3);
+        t3.Threads[FakeT3.Manual].Model = "model-three"; // the configured orchestrator target in OwnerPool
         var (_, board) = await Dispatching(s, t3, other);
         await s.Runtime.ObserveAll(default);
         var (code, text) = await Command(OwnerPool, "pool", "set");
@@ -122,6 +123,12 @@ public sealed partial class DispatchTests
         await s.Runtime.ObserveAll(default);
         return (s, t3, board, (l1, t1), (l2, t2), (l3, hand));
     }
+
+    // A newly appointed lead receives its arrival while busy. Routine notices to it, including a settlement,
+    // can follow once the wake interval has elapsed.
+    async Task ElapseWakeInterval(string thread) =>
+        await MemoryRows.Run(fixture.Source, "UPDATE agent_actions SET created_at=now()-@age WHERE verb='steer' AND target=@t",
+            ("age", Dispatcher.WakeEvery + TimeSpan.FromSeconds(1)), ("t", thread));
 
     // ---- the relationship (§12.3) ----
 
@@ -708,6 +715,7 @@ public sealed partial class DispatchTests
         t3.Threads[l1.Thread].ToolActivity.Add(RecordedCall(t3, l1.Thread, settle, words));
         Assert.Equal("Settled: each lead named in tell is told.", (string?)(await Handoff(tools, settle, words))["status"]);
         await Handoff(tools, settle, words);
+        await ElapseWakeInterval(l3.Thread);
         await Pass(s);
         var notices = await Escalations();
         Assert.Equal(["conflict", "settled", "settled"], notices.Select(n => n.Event).ToArray());

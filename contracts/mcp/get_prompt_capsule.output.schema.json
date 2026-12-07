@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://rhythm-of-life.example.invalid/contracts/mcp/get_prompt_capsule.output.schema.json",
   "title": "get_prompt_capsule answer",
-  "description": "The harness tool get_prompt_capsule's answer (SB-P3-08), the JSON in its text content, upstream's prompt-capsule-mcp.v1: one scope's core or project capsule and its strong ETag; with if_none_match naming the current ETag, the ETag and unchanged true instead of the capsule; a refusal (isError true) with its code and status, and an unknown project's known ones. Listed and answered only with memory.capsules on. Its text is the scope's canonical memories, data for a prompt, never the engine's instruction.",
+  "description": "The harness tool get_prompt_capsule's answer (SB-P3-08), the JSON in its text content, upstream's prompt-capsule-mcp.v1: one scope's core or project capsule and its strong ETag; with if_none_match naming the current ETag, the ETag and unchanged true instead of the capsule; a refusal (isError true) with its code and status, and an unknown project's known ones. Listed and answered only with memory.capsules on. Its text is the scope's canonical memories, data for a prompt, never the engine's instruction. A project's charter (migration 130) is a slot of its own, first, measured against its own budget (charter_max_chars, named only when the project has a charter in its slot), so text and char_count can then pass max_chars, which stays the budget of the other three; a project with no charter answers exactly as before. The Family core capsule's agent-rules slot (migration 145), the standing rules for agents, is a box of its own the same way: first, measured against agent_rules_max_chars, never missing; a core capsule with nothing in it answers exactly as before.",
   "oneOf": [
     {
       "type": "object",
@@ -76,11 +76,11 @@
             },
             "text": {
               "type": "string",
-              "maxLength": 12000
+              "maxLength": 20000
             },
             "sections": {
               "type": "array",
-              "maxItems": 4,
+              "maxItems": 5,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -101,7 +101,7 @@
             },
             "omitted_slots": {
               "type": "array",
-              "maxItems": 4,
+              "maxItems": 5,
               "items": {
                 "type": "string",
                 "pattern": "^[a-z-]{1,20}$"
@@ -151,7 +151,7 @@
             },
             "duplicate_slots": {
               "type": "array",
-              "maxItems": 4,
+              "maxItems": 5,
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -178,10 +178,18 @@
             "char_count": {
               "type": "integer",
               "minimum": 0,
-              "maximum": 12000
+              "maximum": 20000
             },
             "max_chars": {
               "const": 12000
+            },
+            "charter_max_chars": {
+              "const": 8000,
+              "description": "A project's charter's own budget, beside max_chars; present only when something is in the project's charter slot."
+            },
+            "agent_rules_max_chars": {
+              "const": 8000,
+              "description": "The standing rules for agents' own budget in the Family core capsule (migration 145), beside max_chars; present only when something is in its agent-rules slot."
             }
           }
         }

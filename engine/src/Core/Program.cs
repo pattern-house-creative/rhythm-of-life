@@ -60,7 +60,7 @@ catch (Exception ex) when (ex is not OperationCanceledException)
 static async Task Serve(RhythmConfig config, string data, string[] args, CancellationToken stopping)
 {
     var builder = WebApplication.CreateBuilder(args);
-    builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = IngestEndpoint.MaxBody);
+    builder.WebHost.ConfigureKestrel(Engine.Limits);
     // No source payloads, URLs with credentials, SQL parameters or request headers in logs: only our own lines.
     builder.Logging.ClearProviders();
     builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "yyyy-MM-ddTHH:mm:ssZ "; o.UseUtcTimestamp = true; });
@@ -93,11 +93,21 @@ static async Task Serve(RhythmConfig config, string data, string[] args, Cancell
     builder.Services.AddSingleton<ScreenWaits>().AddSingleton<ScreenStore>().AddSingleton<StudioStore>();
     // Sync now from the app's Sources view (SB-P6-09): the requests app_sync records, which the scheduler runs.
     builder.Services.AddSingleton<SyncRequests>();
-    // Viewer sessions in the app only while app.viewers is on, which this version refuses when the settings load
-    // (ViewerSettings, D-046): without the service app_viewer is neither listed nor accepted, and the door refuses every
+    // Signing in to the app only while app.viewers is on or required (ViewerSettings; docs/security.md, Signing in):
+    // without the service app_viewer is neither listed nor accepted, and the door refuses every
     // session's credential (Database.Authenticate), so a session opened while they were on reads nothing once they are off.
     var viewers = ViewerSettings.From(config).On;
     if (viewers) builder.Services.AddSingleton(new ViewerSessions(db.Source));
+    // Dashboard sharing (docs/dev/sharing.md): its settings always, so the app endpoint can tell it is off; the share store,
+    // the Access token check and the allow-list sync only while sharing.enabled is on.
+    var sharing = SharingSettings.From(config);
+    builder.Services.AddSingleton(sharing);
+    if (sharing.On)
+    {
+        builder.Services.AddSingleton(new ShareStore(db.Source)).AddSingleton(new AccessTokens(sharing)).AddSingleton(new ShareReads());
+        builder.Services.AddSingleton(sp => new ShareAccessSync(sharing, sp.GetRequiredService<ShareStore>(), sp.GetRequiredService<ILogger<ShareAccessSync>>()));
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<ShareAccessSync>());
+    }
     builder.Services.AddSingleton(sp => new RequestLog(sp.GetRequiredService<ILogger<RequestLog>>()));
     builder.Services.AddSingleton<ISourceValidation, SourceValidation>().AddSingleton<Retrieval>().AddSingleton(sp => new HealthInvestigation(sp.GetRequiredService<Database>()));
     builder.Services.AddHostedService<Scheduler>();
@@ -114,7 +124,7 @@ static async Task Serve(RhythmConfig config, string data, string[] args, Cancell
         App: (context, caller) => AppEndpoint.Handle(context, caller, host, context.RequestServices.GetRequiredService<AppHealth>(), registry),
         Ingest: (context, caller) => IngestEndpoint.Handle(context, caller, context.RequestServices.GetRequiredService<Ingest>(), config),
         Document: (context, caller, document) => AppFiles.Handle(context, caller.Id, document, db, archive, config),
-        Capture: Engine.CaptureRoute(config, db), WorkHook: Engine.WorkHookRoute(config, db)),
+        Capture: Engine.CaptureRoute(config, db), WorkHook: Engine.WorkHookRoute(config, db), Share: Engine.ShareRoute(config)),
         app.Services.GetRequiredService<RequestLog>(), oauth, config.Engine.AcceptsRole).Handle);
     if (oauth is not null) oauth.Map(app);
     app.MapGet("/health", async (HttpContext context) =>
@@ -179,6 +189,11 @@ public static class Engine
         }.ConnectionString;
     }
 
+    // Every request's body is at most 512 KiB; the door lifts it for the calls that may carry more: an app upload or memory
+    // (AppEndpoint) and a harness call that carries a dashboard page (HarnessDoor).
+    public static void Limits(Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions options) =>
+        options.Limits.MaxRequestBodySize = IngestEndpoint.MaxBody;
+
     public static Database Database(RhythmConfig config, AdapterRegistry registry) =>
         new(new NpgsqlDataSourceBuilder(EngineConnection()) { Name = "rhythm-engine" }.Build(), registry.Policies(config));
 
@@ -200,6 +215,9 @@ public static class Engine
                 o.ConfigureSessionOptions = (context, options, _) =>
                 {
                     if (ReadOnlyHarness.Active(context.RequestServices)) options.ServerInstructions = ReadOnlyHarness.Instructions;
+                    // The shared AI account's door (SharedAccount): its client is told how speaker works.
+                    if (SharedAccount.Instructions(context.RequestServices) is { } shared)
+                        options.ServerInstructions = options.ServerInstructions is { Length: > 0 } memory ? memory + "\n\n" + shared : shared;
                     return Task.CompletedTask;
                 };
             })
@@ -211,7 +229,7 @@ public static class Engine
             .WithPrompts([McpServerPrompt.Create(() => ToolText.DashboardGuide, new McpServerPromptCreateOptions
                 { Name = ToolText.DashboardGuideUri, Description = "The dashboard design guide, as a prompt to read before save_dashboard." })])
             .WithRequestFilters(f => f.AddListToolsFilter(next => async (request, ct) =>
-                HarnessTools.Filter(await next(request, ct), request.Services!, config))
+                SharedAccount.Listed(HarnessTools.Filter(await next(request, ct), request.Services!, config), request.Services))
                 .AddCallToolFilter(next => (request, ct) =>
                     ReadOnlyHarness.Active(request.Services) && !ReadOnlyHarness.AllowsTool(request.Params?.Name)
                         ? throw new ModelContextProtocol.McpException("Unavailable to a read-only credential.")
@@ -252,6 +270,15 @@ public static class Engine
     // token reaches nothing (harness/hooks/work-hooks.md).
     public static Func<HttpContext, Caller, Task>? WorkHookRoute(RhythmConfig config, Database db) => MemorySettings.WorkOn(config)
         ? (context, caller) => WorkHookEndpoint.Handle(context, caller, db)
+        : null;
+
+    // The share door's route only with sharing.enabled on: otherwise it is no route at all, and a share-door token reaches
+    // nothing (docs/dev/sharing.md). It reads with the services Serve registers while sharing is on.
+    public static Func<HttpContext, Caller, Task>? ShareRoute(RhythmConfig config) => SharingSettings.From(config).On
+        ? (context, caller) => ShareEndpoint.Handle(context, caller, context.RequestServices.GetRequiredService<ShareStore>(),
+            context.RequestServices.GetRequiredService<AccessTokens>(), context.RequestServices.GetRequiredService<DashboardStore>(),
+            context.RequestServices.GetRequiredService<Knowledge.Relationships.DashboardFeeds>(), context.RequestServices.GetRequiredService<ShareReads>(),
+            context.RequestServices.GetRequiredService<Knowledge.Relationships.DashboardWriter>())
         : null;
 
     public static RelationshipHost Host(Database db, RhythmConfig config, AdapterRegistry registry, Func<Guid> principal, string data,

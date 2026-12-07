@@ -1,5 +1,7 @@
 import { handleInstance } from "../server/routes.js";
-// Hosted front end (deploy/vercel/): the same handler the Node server runs.
-export const GET = handleInstance;
-export const POST = handleInstance;
-export const OPTIONS = handleInstance;
+import { hostedRoute } from "../server/viewer.js";
+// Hosted front end (deploy/vercel/): the same handler the Node server runs, through the hosted sign-in guard.
+const handle = hostedRoute(handleInstance);
+export const GET = handle;
+export const POST = handle;
+export const OPTIONS = handle;

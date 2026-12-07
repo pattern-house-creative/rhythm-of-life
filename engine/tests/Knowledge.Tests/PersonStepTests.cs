@@ -53,7 +53,7 @@ public sealed class PersonStepTests
         Assert.Equal([.. AppMemories.Reads, .. AppMemories.Writes], listing["op"]!["enum"]!.AsArray().Select(o => (string)o!));
         Assert.Contains("review", AppMemories.Reads);
         Assert.Equal(["core", "project", "none"], listing["capsule"]!["enum"]!.AsArray().Select(o => (string)o!));
-        Assert.Equal([.. CapsuleSlots.CoreSlots, .. CapsuleSlots.ProjectSlots], listing["slot"]!["enum"]!.AsArray().Select(o => (string)o!));
+        Assert.Equal([.. CapsuleSlots.All(CapsuleSlots.Core), .. CapsuleSlots.All(CapsuleSlots.Project)], listing["slot"]!["enum"]!.AsArray().Select(o => (string)o!));
         Assert.Equal(MemoryStore.ReleaseAllMax, (int)listing["memories"]!["maxItems"]!);
     }
 

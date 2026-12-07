@@ -15,6 +15,7 @@ import {
   saved,
   section,
 } from "./sandbox";
+import { chooseSeveral, openMore } from "../memoryReach";
 
 inSandbox();
 
@@ -34,6 +35,7 @@ journey("the trash and undo", () => {
         await within(region).findByRole("button", { name: named }),
       );
       await within(region).findByText(words);
+      await openMore();
       await user.click(within(region).getByRole("button", { name: /Forget…/ }));
       await user.click(
         within(
@@ -82,6 +84,7 @@ journey("the trash and undo", () => {
           ),
         );
       const { user, region } = await memoriesView();
+      chooseSeveral();
       const filters = within(region).getByRole("group", {
         name: "Filter these memories",
       });

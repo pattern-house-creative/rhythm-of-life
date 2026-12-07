@@ -36,10 +36,8 @@ public sealed class DatabaseFixture : IAsyncLifetime
     public string Name { get; } = "rhythm_test_" + Guid.NewGuid().ToString("N")[..12];
     public async Task InitializeAsync()
     {
-        if (Environment.GetEnvironmentVariable("RHYTHM_TEST_DB") is not { Length: > 0 } server) return;
-        await using (var admin = NpgsqlDataSource.Create(server))
-        await using (var create = admin.CreateCommand($"CREATE DATABASE {Name}")) await create.ExecuteNonQueryAsync();
-        Source = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(server) { Database = Name }.ConnectionString);
+        if (Environment.GetEnvironmentVariable("RHYTHM_TEST_DB") is not { Length: > 0 }) return;
+        Source = await MemoryRows.NewDatabase(Name);
         var config = TestSettings.Use();
         Db = new Database(Source, new AdapterRegistry([new DemoAdapter()]).Policies(config));
         await Db.Migrate();
@@ -48,11 +46,7 @@ public sealed class DatabaseFixture : IAsyncLifetime
     public async Task DisposeAsync()
     {
         if (Source is null) return;
-        await Source.DisposeAsync();
-        NpgsqlConnection.ClearAllPools();
-        await using var admin = NpgsqlDataSource.Create(Environment.GetEnvironmentVariable("RHYTHM_TEST_DB")!);
-        await using var drop = admin.CreateCommand($"DROP DATABASE IF EXISTS {Name} WITH (FORCE)");
-        await drop.ExecuteNonQueryAsync();
+        await MemoryRows.DropDatabase(Source, Name);
     }
 }
 

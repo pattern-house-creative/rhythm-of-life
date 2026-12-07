@@ -5,6 +5,7 @@
       "kind": "projects",
       "asOf": "2026-11-30T00:09:01.679Z",
       "status": "ok",
+      "viewer": null,
       "projects": [
         {
           "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
@@ -26,6 +27,103 @@
               "spare",
               "lite"
             ]
+          },
+          "charter": {
+            "memory": "8a47c9b1-0896-41fd-8088-a57c91b0a9e2",
+            "graphId": "memory:memory:8a47c9b1-0896-41fd-8088-a57c91b0a9e2",
+            "revision": 4,
+            "words": "DEMO charter: a garden we can keep up with.\nShip: one bed at a time.",
+            "others": 0,
+            "versions": [
+              {
+                "revision": 4,
+                "current": true,
+                "event": "updated",
+                "what": "changed its words",
+                "at": "2026-12-04T01:58:07Z",
+                "by": {
+                  "login": "fixture-alex-9f41ba",
+                  "role": "harness",
+                  "person": "Alex",
+                  "client": "DEMO client",
+                  "channel": "mcp"
+                },
+                "words": "DEMO charter: a garden we can keep up with.\nShip: one bed at a time.",
+                "kept": true
+              },
+              {
+                "revision": 3,
+                "current": false,
+                "event": "capsule_changed",
+                "what": "changed which memory is the charter",
+                "at": "2026-12-04T01:58:07Z",
+                "by": {
+                  "login": "terminal-alex",
+                  "role": "harness",
+                  "person": "Alex",
+                  "client": null,
+                  "channel": "cli"
+                },
+                "words": "DEMO charter: a garden we can keep up with.\nShip: small beds first.",
+                "kept": true
+              },
+              {
+                "revision": 2,
+                "current": false,
+                "event": "status_changed",
+                "what": "changed whether it is confirmed",
+                "at": "2026-12-04T01:58:07Z",
+                "by": {
+                  "login": "fixture-alex-9f41ba",
+                  "role": "harness",
+                  "person": "Alex",
+                  "client": "DEMO client",
+                  "channel": "mcp"
+                },
+                "words": "DEMO charter: a garden we can keep up with.\nShip: small beds first.",
+                "kept": true
+              },
+              {
+                "revision": 1,
+                "current": false,
+                "event": "created",
+                "what": "wrote it",
+                "at": "2026-12-04T01:58:07Z",
+                "by": {
+                  "login": "fixture-alex-9f41ba",
+                  "role": "harness",
+                  "person": "Alex",
+                  "client": "DEMO client",
+                  "channel": "mcp"
+                },
+                "words": "DEMO charter: a garden we can keep up with.\nShip: small beds first.",
+                "kept": true
+              }
+            ],
+            "suggestion": {
+              "id": "6c5bd08c-aae0-4e20-8b08-65d0c355918e",
+              "kind": "words",
+              "project": {
+                "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+                "slug": "agent-demo",
+                "name": "agent-demo"
+              },
+              "memory": "8a47c9b1-0896-41fd-8088-a57c91b0a9e2",
+              "graphId": "memory:memory:8a47c9b1-0896-41fd-8088-a57c91b0a9e2",
+              "revision": 4,
+              "before": "DEMO charter: a garden we can keep up with.\nShip: one bed at a time.",
+              "words": "DEMO charter: a garden we can keep up with.\nShip: one bed at a time, beans first.",
+              "at": "2026-12-04T01:58:07Z",
+              "by": {
+                "login": "fixture-sam-9f41ba",
+                "role": "harness",
+                "person": "Sam",
+                "client": "DEMO other client",
+                "channel": null
+              },
+              "current": true,
+              "mayApply": true
+            }
           }
         }
       ],
@@ -34,6 +132,13 @@
         "reason": null,
         "write": "setDispatch",
         "today": "2026-11-30"
+      },
+      "grillRecord": {
+        "counted": 0,
+        "right": 0,
+        "tooHarsh": 0,
+        "tooSoft": 0,
+        "line": "No look-back answered yet: the grill's record starts with the first go you look back on."
       },
       "grill": {
         "ok": true,
@@ -1414,6 +1519,951 @@
       },
       "limit": 200,
       "reason": "This feed names a project you don\u0027t read: project-ideas."
+    },
+    "pipelineActive": {
+      "kind": "memories",
+      "status": "ok",
+      "asOf": "2026-11-30T00:09:01.722Z",
+      "where": {
+        "status": {
+          "not": [
+            "deprecated"
+          ]
+        },
+        "work": true,
+        "state": [
+          "active"
+        ]
+      },
+      "limit": 20,
+      "count": 4,
+      "memories": [
+        {
+          "id": "48435492-0224-4bfb-8545-8d3c09e9ef81",
+          "graphId": "memory:memory:48435492-0224-4bfb-8545-8d3c09e9ef81",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:01.073Z",
+          "updatedAt": "2026-11-30T00:09:01.089Z",
+          "due": null,
+          "preview": "DEMO: Fix the typos.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 2,
+              "ends": [],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 2
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "590ed3be-613e-43db-bd22-7bdfaa464b48",
+          "graphId": "memory:memory:590ed3be-613e-43db-bd22-7bdfaa464b48",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:01.044Z",
+          "updatedAt": "2026-11-30T00:09:01.059Z",
+          "due": null,
+          "preview": "DEMO: Cache pages offline.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": null,
+            "claim": {
+              "label": "Outside/3f9a12c0 - Claude Code",
+              "claimedAt": "2026-11-30T00:09:01.000Z",
+              "expiresAt": "2026-11-30T02:09:01.000Z"
+            },
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 2,
+              "ends": [
+                "claim"
+              ],
+              "warning": "A session is working on this ticket (Outside/3f9a12c0 - Claude Code): changing it ends its claim.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "A session outside T3 is working this ticket (Outside/3f9a12c0 - Claude Code): Rhythm can\u0027t reach it, so the note waits on the ticket.",
+              "revision": 2
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "db5eb5ae-8efc-4b51-93a6-0b91e39a1299",
+          "graphId": "memory:memory:db5eb5ae-8efc-4b51-93a6-0b91e39a1299",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [
+            "lead-scope:two"
+          ],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:00.098Z",
+          "updatedAt": "2026-11-30T00:09:00.800Z",
+          "due": null,
+          "preview": "DEMO: Lay the two.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": {
+              "kind": "agent",
+              "name": "phone-tester"
+            },
+            "claim": {
+              "label": "T3 dispatch/5ff1721a-a77d-4ae3-a742-dd22aae92872/phone-tester - alpha",
+              "claimedAt": "2026-11-30T00:09:00.000Z",
+              "expiresAt": "2026-11-30T02:09:00.000Z"
+            },
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "working",
+              "hold": null,
+              "reason": null,
+              "grant": "5ff1721a-a77d-4ae3-a742-dd22aae92872",
+              "grantActive": true,
+              "lead": "thread-demo-launched-2",
+              "leadId": "ab822f41-3384-4546-8010-05f48e2d3b6f",
+              "worker": null,
+              "next": "person",
+              "since": "2026-11-30T00:09:00Z",
+              "waitingUntil": null,
+              "branch": "t3/demo-db5eb5ae8efc",
+              "outcome": {
+                "kind": "person",
+                "owner": "alex",
+                "action": "Open the page on a phone.",
+                "reason": "No phone here.",
+                "resumes": "The lead verifies."
+              },
+              "outcomeId": "4c7ec4ce-0599-4dc6-b73a-c92c6209828c",
+              "answer": null
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 3,
+              "ends": [
+                "lead",
+                "check"
+              ],
+              "warning": "A lead is working on this ticket: changing it ends that work and tells the lead. It waits for your check under Needs you: changing it closes that check.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Its lead is told to read it again at its next wake.",
+              "revision": 3
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "9e4d16ee-8185-4b7d-989f-dd8293f61e51",
+          "graphId": "memory:memory:9e4d16ee-8185-4b7d-989f-dd8293f61e51",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:08:59.420Z",
+          "updatedAt": "2026-11-30T00:09:00.751Z",
+          "due": null,
+          "preview": "DEMO: Mend the garden gate.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "active",
+            "priority": null,
+            "assignee": {
+              "kind": "agent",
+              "name": "phone-tester"
+            },
+            "claim": {
+              "label": "T3 dispatch/9d9bd1a3-515b-4696-ae86-ae61cd1b6f43/phone-tester - alpha",
+              "claimedAt": "2026-11-30T00:09:00.000Z",
+              "expiresAt": "2026-11-30T02:09:00.000Z"
+            },
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "working",
+              "hold": null,
+              "reason": null,
+              "grant": "9d9bd1a3-515b-4696-ae86-ae61cd1b6f43",
+              "grantActive": true,
+              "lead": "thread-demo-launched-1",
+              "leadId": "14c93bc9-a42c-498f-b760-ca17eae12b51",
+              "worker": null,
+              "next": "person",
+              "since": "2026-11-30T00:08:59Z",
+              "waitingUntil": null,
+              "branch": "t3/demo-9e4d16ee8185",
+              "outcome": {
+                "kind": "person",
+                "owner": "household",
+                "action": "Open the page on a phone.",
+                "reason": "No phone here.",
+                "resumes": "The lead verifies."
+              },
+              "outcomeId": "56a4d2ec-8539-4b3c-97d5-47841e85c68c",
+              "answer": null
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 3,
+              "ends": [
+                "lead",
+                "check"
+              ],
+              "warning": "A lead is working on this ticket: changing it ends that work and tells the lead. It waits for your check under Needs you: changing it closes that check.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Its lead is told to read it again at its next wake.",
+              "revision": 3
+            },
+            "grill": null,
+            "filed": null
+          }
+        }
+      ],
+      "truncated": false
+    },
+    "pipelineReview": {
+      "kind": "memories",
+      "status": "ok",
+      "asOf": "2026-11-30T00:09:01.722Z",
+      "where": {
+        "status": {
+          "not": [
+            "deprecated"
+          ]
+        },
+        "work": true,
+        "state": [
+          "review"
+        ]
+      },
+      "limit": 20,
+      "count": 3,
+      "memories": [
+        {
+          "id": "4fdd442e-bfd5-4413-b910-2c2f31efb931",
+          "graphId": "memory:memory:4fdd442e-bfd5-4413-b910-2c2f31efb931",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:01.358Z",
+          "updatedAt": "2026-11-30T00:09:01.388Z",
+          "due": null,
+          "preview": "DEMO: Mend the hinge.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "review",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": {
+              "ok": false,
+              "reason": "This ticket\u0027s status moves by evidence: its lead\u0027s check or your Mark completed under Needs you closes it.",
+              "revision": 3
+            },
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 3,
+              "ends": [],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 3
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "5862dfac-77fc-43af-ac1f-13e62b181a60",
+          "graphId": "memory:memory:5862dfac-77fc-43af-ac1f-13e62b181a60",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:01.266Z",
+          "updatedAt": "2026-11-30T00:09:01.346Z",
+          "due": null,
+          "preview": "Milestone: the shed (DEMO)",
+          "truncated": false,
+          "work": {
+            "type": "feature",
+            "state": "review",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": true,
+            "blockedBy": [
+              {
+                "id": "57d4121b-3fd2-4244-a1ad-d3b234b71d0d",
+                "graphId": "memory:memory:57d4121b-3fd2-4244-a1ad-d3b234b71d0d",
+                "type": "task",
+                "state": "ready",
+                "priority": null
+              }
+            ],
+            "dependencies": {
+              "total": 2,
+              "done": 1,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": {
+              "ok": false,
+              "reason": "1 of 2 pieces done. Close is offered once every piece is Done or Cancelled.",
+              "revision": 2
+            },
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 2,
+              "ends": [],
+              "warning": null,
+              "pieces": "1 of its 2 pieces is still open."
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 2
+            },
+            "grill": null,
+            "filed": null
+          }
+        },
+        {
+          "id": "628c77cf-ec63-41e1-880a-778c458645ec",
+          "graphId": "memory:memory:628c77cf-ec63-41e1-880a-778c458645ec",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:01.157Z",
+          "updatedAt": "2026-11-30T00:09:01.255Z",
+          "due": null,
+          "preview": "Milestone: the fence repair (DEMO)",
+          "truncated": false,
+          "work": {
+            "type": "feature",
+            "state": "review",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 2,
+              "done": 1,
+              "cancelled": 1
+            },
+            "dispatch": null,
+            "close": {
+              "ok": true,
+              "reason": null,
+              "revision": 2
+            },
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 2,
+              "ends": [],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 2
+            },
+            "grill": null,
+            "filed": null
+          }
+        }
+      ],
+      "truncated": false
+    },
+    "pipelineReady": {
+      "kind": "memories",
+      "status": "ok",
+      "asOf": "2026-11-30T00:09:01.722Z",
+      "where": {
+        "status": {
+          "not": [
+            "deprecated"
+          ]
+        },
+        "work": true,
+        "state": [
+          "ready"
+        ]
+      },
+      "limit": 20,
+      "count": 6,
+      "memories": [
+        {
+          "id": "5b024a51-b42a-424b-9463-9e3557ab24d1",
+          "graphId": "memory:memory:5b024a51-b42a-424b-9463-9e3557ab24d1",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [
+            "agent-filed"
+          ],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:01.601Z",
+          "updatedAt": "2026-11-30T00:09:01.601Z",
+          "due": null,
+          "preview": "DEMO: The tap drips after it is shut, seen at 06:30.",
+          "truncated": false,
+          "work": {
+            "type": "bug",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "waiting",
+              "hold": null,
+              "reason": "Approved on its own: it waits for this project\u0027s lead, and no lead is launched for it",
+              "grant": "cd7f2d23-5d3a-4662-8450-40d74837289e",
+              "grantActive": true,
+              "lead": null,
+              "leadId": null,
+              "worker": null,
+              "next": "lead",
+              "since": "2026-11-30T00:09:01Z",
+              "waitingUntil": null,
+              "branch": null,
+              "outcome": null,
+              "outcomeId": null,
+              "answer": null,
+              "filed": "auto"
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 2,
+              "ends": [
+                "approval"
+              ],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Approved and waiting for a lead: the lead reads the note with the ticket.",
+              "revision": 2
+            },
+            "grill": {
+              "ok": false,
+              "reason": "This ticket is approved for dispatch: Undo its Good to go to grill it first.",
+              "session": null
+            },
+            "filed": {
+              "by": "lead",
+              "approved": true,
+              "auto": true,
+              "waiting": false,
+              "projectWaiting": 2,
+              "at": "2026-11-30T00:09:01Z"
+            }
+          }
+        },
+        {
+          "id": "57d4121b-3fd2-4244-a1ad-d3b234b71d0d",
+          "graphId": "memory:memory:57d4121b-3fd2-4244-a1ad-d3b234b71d0d",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:01.323Z",
+          "updatedAt": "2026-11-30T00:09:01.323Z",
+          "due": null,
+          "preview": "DEMO: Roof the shed.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 1
+            },
+            "grill": {
+              "ok": true,
+              "reason": null,
+              "session": null
+            },
+            "filed": null
+          }
+        },
+        {
+          "id": "3f09ba8a-aa52-4166-9d14-9f8490311cbd",
+          "graphId": "memory:memory:3f09ba8a-aa52-4166-9d14-9f8490311cbd",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:00.922Z",
+          "updatedAt": "2026-11-30T00:09:00.922Z",
+          "due": null,
+          "preview": "DEMO: Oil the hinges.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "waiting",
+              "hold": null,
+              "reason": null,
+              "grant": "86d5ebe7-6a43-4c1a-9c72-084cad85defc",
+              "grantActive": true,
+              "lead": null,
+              "leadId": null,
+              "worker": null,
+              "next": "orchestrator",
+              "since": "2026-11-30T00:09:01Z",
+              "waitingUntil": null,
+              "branch": null,
+              "outcome": null,
+              "outcomeId": null,
+              "answer": null
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [
+                "approval"
+              ],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Approved and waiting for a lead: the lead reads the note with the ticket.",
+              "revision": 1
+            },
+            "grill": {
+              "ok": false,
+              "reason": "This ticket is approved for dispatch: Undo its Good to go to grill it first.",
+              "session": null
+            },
+            "filed": null
+          }
+        },
+        {
+          "id": "ffbe68e6-2888-4a42-b659-86dd2171c291",
+          "graphId": "memory:memory:ffbe68e6-2888-4a42-b659-86dd2171c291",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:00.902Z",
+          "updatedAt": "2026-11-30T00:09:00.902Z",
+          "due": null,
+          "preview": "Milestone: the spring tidy (DEMO)",
+          "truncated": false,
+          "work": {
+            "type": "feature",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": true,
+            "blockedBy": [
+              {
+                "id": "99a02e02-8c8d-4066-8563-6f8ae516af77",
+                "graphId": "memory:memory:99a02e02-8c8d-4066-8563-6f8ae516af77",
+                "type": "task",
+                "state": "backlog",
+                "priority": null
+              }
+            ],
+            "dependencies": {
+              "total": 1,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [],
+              "warning": null,
+              "pieces": "Its one piece is still open."
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 1
+            },
+            "grill": {
+              "ok": true,
+              "reason": null,
+              "session": null
+            },
+            "filed": null
+          }
+        },
+        {
+          "id": "a20664e8-1b08-4e54-8439-922d6b24b32e",
+          "graphId": "memory:memory:a20664e8-1b08-4e54-8439-922d6b24b32e",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:00.848Z",
+          "updatedAt": "2026-11-30T00:09:00.848Z",
+          "due": null,
+          "preview": "DEMO: Add a sitemap.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": null,
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [],
+              "warning": null,
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "No agent works this ticket: nobody is told, and the note waits on it.",
+              "revision": 1
+            },
+            "grill": {
+              "ok": false,
+              "reason": "A grill session is running on this ticket: its questions show under Needs you on Agent Team.",
+              "session": {
+                "state": "running",
+                "request": "d04f5347-fae2-4669-a2c9-9311e4117d01",
+                "thread": "thread-demo-launched-3",
+                "link": "https://app.t3.codes/threads/env-demo-0001/thread-demo-launched-3"
+              }
+            },
+            "filed": null
+          }
+        },
+        {
+          "id": "201f9f8f-c941-42e1-a4c2-f1ba79df8384",
+          "graphId": "memory:memory:201f9f8f-c941-42e1-a4c2-f1ba79df8384",
+          "scope": "shared",
+          "owner": "household",
+          "project": {
+            "id": "9114c7bf-59dd-466d-838c-d4ffca9520d7",
+            "slug": "agent-demo",
+            "name": "agent-demo",
+            "graphId": "memory:project:9114c7bf-59dd-466d-838c-d4ffca9520d7"
+          },
+          "tags": [],
+          "kind": null,
+          "status": "draft",
+          "state": "current",
+          "createdAt": "2026-11-30T00:09:00.566Z",
+          "updatedAt": "2026-11-30T00:09:00.566Z",
+          "due": null,
+          "preview": "DEMO: Paint the -three fence.",
+          "truncated": false,
+          "work": {
+            "type": "task",
+            "state": "ready",
+            "priority": null,
+            "assignee": null,
+            "claim": null,
+            "blocked": false,
+            "blockedBy": [],
+            "dependencies": {
+              "total": 0,
+              "done": 0,
+              "cancelled": 0
+            },
+            "dispatch": {
+              "state": "handed",
+              "hold": null,
+              "reason": null,
+              "grant": "06ba52cf-98c1-46b0-b329-7291b47077de",
+              "grantActive": true,
+              "lead": "thread-demo-hand-three",
+              "leadId": "8024ba51-ad83-43cf-bf73-af106a3da8f6",
+              "worker": null,
+              "next": "lead",
+              "since": "2026-11-30T00:09:00Z",
+              "waitingUntil": null,
+              "branch": null,
+              "outcome": null,
+              "outcomeId": null,
+              "answer": null
+            },
+            "close": null,
+            "status": {
+              "ok": true,
+              "reason": null,
+              "revision": 1,
+              "ends": [
+                "lead"
+              ],
+              "warning": "A lead is working on this ticket: changing it ends that work and tells the lead.",
+              "pieces": null
+            },
+            "note": {
+              "ok": true,
+              "reason": null,
+              "tells": "Its lead is told to read it again at its next wake.",
+              "revision": 1
+            },
+            "grill": {
+              "ok": false,
+              "reason": "Dispatch handed this ticket to a lead: Grill is for a ticket no agent works.",
+              "session": null
+            },
+            "filed": null
+          }
+        }
+      ],
+      "truncated": false
     }
   }
 }

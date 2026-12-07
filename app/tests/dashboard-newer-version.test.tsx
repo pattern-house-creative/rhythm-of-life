@@ -189,3 +189,32 @@ it("lets an arrangement being saved finish first, says why it wasn't made, then 
     await screen.findByTitle("Training map, version 2 dashboard"),
   ).toBeInTheDocument();
 });
+
+// A phone keeps its open dashboards drawn behind the one in sight ("One place per thing on a phone"): one at rest reads
+// nothing, however long, and once shown it reads at once what was due.
+it("reads nothing while it rests, and once when it shows again", async () => {
+  vi.useFakeTimers();
+  const { session, save } = engine(boards.get(glance.id)!);
+  const { result, rerender } = renderHook(({ resting }) => useDashboardVersion(glance.id, session, false, resting), {
+    initialProps: { resting: false },
+  });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const reads = session.dashboardData.mock.calls.length;
+  rerender({ resting: true });
+  save();
+  await act(() => vi.advanceTimersByTimeAsync(refreshMs * 5));
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(session.dashboardData).toHaveBeenCalledTimes(reads);
+  expect(session.dashboards).not.toHaveBeenCalled();
+  rerender({ resting: false });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(session.dashboardData.mock.calls.length).toBeGreaterThan(reads);
+  expect(result.current.dashboard?.version).toBe(2);
+  // Away and back before a read was due asks for nothing.
+  const after = session.dashboardData.mock.calls.length;
+  rerender({ resting: true });
+  rerender({ resting: false });
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(session.dashboardData).toHaveBeenCalledTimes(after);
+});

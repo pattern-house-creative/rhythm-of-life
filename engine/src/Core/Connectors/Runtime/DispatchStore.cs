@@ -41,7 +41,11 @@ public sealed record DispatchSession(string Thread, string Status, string? Provi
 
 // A notice not told yet, with the thread its role resolves to now (a lead's, or the T3's orchestrator).
 public sealed record DispatchNotice(long Id, string Event, Guid? Ticket, int? Revision, string Role, Guid? Lead, string? Thread, string? LeadState,
-    string? Summary, JsonObject? Detail, DateTimeOffset At);
+    string? Summary, JsonObject? Detail, DateTimeOffset At)
+{
+    internal string? DeliveryAccount { get; init; }
+    internal IReadOnlyList<Guid> NamedRelatedTickets { get; init; } = [];
+}
 
 public sealed partial class DispatchStore(NpgsqlDataSource source)
 {
@@ -540,14 +544,14 @@ public sealed partial class DispatchStore(NpgsqlDataSource source)
             : 0);
     }
 
-    // The escalations held by a lead that is closed now, or whose thread is gone, archived or settled (a conflict sent to
-    // it, or 098's escalation) are never lost: with a successor (the project lead that replaced it) they go to it, untold;
+    // The escalations held by a lead that is closed now, or whose thread is gone, archived, or settled while it holds no
+    // unfinished ticket (a conflict sent to it, or 098's escalation) are never lost: with a successor (the project lead that replaced it) they go to it, untold;
     // else to the orchestrator, untold, as the unavailable-project-lead case (a conflict becomes lead_unavailable, naming
     // that lead and why), addressed by the lead that raised it. Told or not, while not settled. lead: that one lead, else
     // every such lead of the T3 (the pass). Returns each one moved: its escalation's decision id (null for 098's escalation,
     // which has none).
     internal static async Task<IReadOnlyList<Guid?>> ForwardEscalations(NpgsqlConnection db, Guid connection, Guid? lead, Guid? successor, CancellationToken ct) =>
-        await Returned(db, """
+        await Returned(db, $$"""
             UPDATE dispatch_log n SET told_at=NULL,
               to_role=CASE WHEN @s::uuid IS NULL THEN 'orchestrator' ELSE 'lead' END,
               event=CASE WHEN @s::uuid IS NULL AND n.event='conflict' THEN 'lead_unavailable' ELSE n.event END,
@@ -556,7 +560,8 @@ public sealed partial class DispatchStore(NpgsqlDataSource source)
                 THEN jsonb_build_object('projectLead',n.lead::text,'why','its project lead '||n.lead::text||' is unavailable: '||x.why,'forwardedFrom',n.lead::text)
                 ELSE jsonb_build_object('projectLead',@s::text,'forwardedFrom',n.lead::text) END
             FROM (SELECT l.id,CASE WHEN l.state='closed' THEN 'it is closed' WHEN t.gone_at IS NOT NULL THEN 'its thread is gone from T3'
-                    WHEN t.archived THEN 'its thread is archived' WHEN t.settled THEN 'its thread is settled' END AS why
+                    WHEN t.archived THEN 'its thread is archived'
+                    WHEN t.settled AND NOT {{HoldsWork("l.id")}} THEN 'its thread is settled and it holds no unfinished ticket' END AS why
                   FROM dispatch_leads l LEFT JOIN agent_threads t ON t.connection_id=l.connection_id AND t.thread_id=l.thread
                   WHERE l.connection_id=@c AND (@l::uuid IS NULL OR l.id=@l::uuid)) x
             WHERE n.kind='notice' AND n.closed_at IS NULL AND n.to_role='lead' AND n.connection_id=@c
@@ -566,8 +571,8 @@ public sealed partial class DispatchStore(NpgsqlDataSource source)
             RETURNING CASE WHEN n.key LIKE 'escalation:%' THEN substring(n.key from 12)::uuid END
             """, ct, ("c", connection), ("l", (object?)lead ?? DBNull.Value), ("s", (object?)successor ?? DBNull.Value));
 
-    // Once a pass: escalations held by a lead that closed or whose thread is gone, archived or settled go on to the
-    // orchestrator; an escalation every lead it names (who raised it, and the other lead) is closed is closed by itself,
+    // Once a pass: escalations held by a lead that closed or whose thread is gone, archived, or settled while it holds no
+    // unfinished ticket go on to the orchestrator; an escalation every lead it names (who raised it, and the other lead) is closed is closed by itself,
     // since nobody is left to settle it.
     public async Task MoveEscalations(Guid connection, CancellationToken ct)
     {
@@ -604,6 +609,18 @@ public sealed partial class DispatchStore(NpgsqlDataSource source)
           AND NOT EXISTS(SELECT 1 FROM memory_work_claims c WHERE c.memory_id=a.ticket AND c.expires_at>now())
         """;
     internal const string StartableWork = ReadyWork + " AND NOT EXISTS(SELECT 1 FROM memory_work_waiting(a.ticket))";
+
+    // Whether a lead holds an unfinished ticket: an approval in force handed to it whose ticket is not Done or Cancelled (the
+    // test that keeps a lead open, Dispatcher.CloseFinished). While it does, its T3 thread being settled keeps it from
+    // nothing: a message still reaches a settled thread (docs/dev/dispatch.md, Leads; migration 123's view reads the same).
+    // lead: the SQL naming the lead's id.
+    internal static string HoldsWork(string lead) => $"""
+        EXISTS(SELECT 1 FROM work_approvals ha JOIN memory_work hw ON hw.memory_id=ha.ticket
+          WHERE ha.lead={lead} AND ha.withdrawn_at IS NULL AND hw.state NOT IN ('done','cancelled'))
+        """;
+
+    internal static async Task<bool> Holds(NpgsqlConnection db, Guid lead, CancellationToken ct) =>
+        (bool?)(await Rows(db, $"SELECT {HoldsWork("@l")} AS holds", ct, ("l", lead)))[0]?["holds"] == true;
 
     // Whether a lead holds a ticket its launch can start.
     internal static async Task<bool> CanStart(NpgsqlConnection db, Guid lead, CancellationToken ct) =>
@@ -684,9 +701,9 @@ public sealed partial class DispatchStore(NpgsqlDataSource source)
         return await r.ReadAsync(ct) ? ReadLead(r) : null;
     }
 
-    // Whether a project lead can take a conflict now, and if not why: closed or held, its thread gone, archived or settled,
-    // or not observed in the last five minutes. One launching, waiting for usage or holding a question for the owner is
-    // available: its notice waits for it.
+    // Whether a project lead can take a conflict now, and if not why: closed or held, its thread gone, archived, or settled
+    // while it holds no unfinished ticket, or not observed in the last five minutes. One launching, waiting for usage or
+    // holding a question for the owner is available: its notice waits for it.
     public async Task<(bool Available, string? Why)> Available(DispatchLead lead, DateTimeOffset now, CancellationToken ct)
     {
         await using var db = await source.OpenConnectionAsync(ct);
@@ -696,7 +713,7 @@ public sealed partial class DispatchStore(NpgsqlDataSource source)
             : null;
         var why = DispatchRouting.Unavailable(lead.State, lead.Thread is null ? null : new DispatchRouting.ThreadSeen(
             t is null, (bool?)t?["gone"] == true, (bool?)t?["archived"] == true, (bool?)t?["settled"] == true, (DateTimeOffset?)t?["observed_at"]), now,
-            lead.State != DispatchLead.Launching || await CanStart(db, lead.Id, ct));
+            lead.State != DispatchLead.Launching || await CanStart(db, lead.Id, ct), await Holds(db, lead.Id, ct));
         return (why is null, why);
     }
 

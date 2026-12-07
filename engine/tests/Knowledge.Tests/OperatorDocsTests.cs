@@ -243,6 +243,8 @@ public sealed partial class OperatorDocsTests : IDisposable
         Says("people", $"{(int)Schema["properties"]!["people"]!["maxItems"]!} in `people`");
         Says("calendars", $"{Knowledge.Adapters.Calendar.CalendarAdapter.LinkPurposes.Length} private links");
         Says("a plugin's call", $"a body of at most {IngestEndpoint.MaxBody / 1024} KiB");
+        Says("a dashboard page", $"{DashboardDraft.MaxHtml.ToString("N0", CultureInfo.InvariantCulture)} characters");
+        Says("an AI client's call", $"a body of at most {HarnessDoor.MaxBody / 1024} KiB, or {HarnessDoor.PageBody.ToString("N0", CultureInfo.InvariantCulture)} bytes");
         // The map's two bounds together, as RelationshipHostConfiguration checks them.
         Says("the map", "(at most 4900 together)");
         var map = Relationships.RelationshipHostConfiguration.From(TestSettings.Use(), Guid.NewGuid(), scratch);

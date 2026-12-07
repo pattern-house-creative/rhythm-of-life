@@ -276,7 +276,7 @@ public static partial class MemoryCommands
     // The map as the engine last saved it, for the terminal's dismissal steps: rhythm.yaml's map settings and adapters, read
     // only (no source is asked and nothing is rebuilt), under the engine's own graph login, which the engine makes when it
     // first starts; null before then.
-    static async Task<RelationshipHost?> TerminalMap(NpgsqlDataSource source, RhythmConfig config, CancellationToken ct)
+    internal static async Task<RelationshipHost?> TerminalMap(NpgsqlDataSource source, RhythmConfig config, CancellationToken ct)
     {
         await using var cmd = source.CreateCommand("SELECT id FROM principals WHERE name=@n AND role='system' AND enabled");
         cmd.Parameters.AddWithValue("n", Principals.GraphName);

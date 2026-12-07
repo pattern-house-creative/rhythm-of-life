@@ -1,7 +1,7 @@
 namespace Knowledge;
 
 // The memory section of rhythm.yaml and the defaults native memories take (docs/dev/memory.md section 6; SB-P1-09,
-// D-021 and D-048). Eight settings so far. memory.scopes: off, the default and what every existing install
+// D-021 and D-048). Nine settings so far. memory.scopes: off, the default and what every existing install
 // has (a rhythm.yaml without the key), or on. memory.capsules (SB-P3-08): off, the same default, or on, which lists the
 // get_prompt_capsule tool and the capsule resources to AI clients (CapsulesOn). memory.tools (SB-P3-09): off, the same
 // default, or on, which lists the memory tools to AI clients and answers them (ToolsOn, Mcp/MemoryTools.cs), and lists
@@ -14,8 +14,9 @@ namespace Knowledge;
 // memory.capsuleWrites: off, the same default, or on, which with memory.tools and memory.capsules on as well lists the
 // set_capsule tool, through which an AI client puts a memory into a capsule slot or takes it out (CapsuleWritesOn).
 // memory.work: off, the same default, or on, which with memory.tools on as well lists create_work, list_work and
-// update_work, a project's backlog kept as memories with work properties (WorkOn). Any other value, or any other key
-// under memory, fails at start naming it.
+// update_work, a project's backlog kept as memories with work properties (WorkOn). memory.grill (docs/dev/grill.md): off,
+// the same default, or on, which with memory.tools on as well lists the grill tool and offers the operator rhythm grill
+// (GrillOn). Any other value, or any other key under memory, fails at start naming it.
 //
 // On is accepted since phase 1's exit (section 6.4, D-131): every read path filters by scope and the
 // authorisation tests pass with scopes on (SB-P1-10; its write-side cases go with phase 3's write functions, D-130).
@@ -38,7 +39,7 @@ public sealed record MemorySettings(bool Scopes)
     public const string NewStatus = "draft";
 
     public static readonly MemorySettings Off = new(false);
-    static readonly string[] Keys = ["scopes", "capsules", "tools", "share", "secondBrainImport", "capture", "capsuleWrites", "work"];
+    static readonly string[] Keys = ["scopes", "capsules", "tools", "share", "secondBrainImport", "capture", "capsuleWrites", "work", "grill"];
 
     public static MemorySettings From(RhythmConfig config)
     {
@@ -61,6 +62,8 @@ public sealed record MemorySettings(bool Scopes)
             throw new ConfigException("memory.capsuleWrites is off or on (docs/configuration.md)");
         if (section.TryGetValue("work", out var work) && work is not (null or "off" or "on"))
             throw new ConfigException("memory.work is off or on (docs/configuration.md)");
+        if (section.TryGetValue("grill", out var grill) && grill is not (null or "off" or "on"))
+            throw new ConfigException("memory.grill is off or on (docs/configuration.md)");
         var scopes = section.TryGetValue("scopes", out var value) ? value : null;
         return scopes switch
         {
@@ -70,6 +73,13 @@ public sealed record MemorySettings(bool Scopes)
             _ => throw new ConfigException("memory.scopes is off or on (docs/configuration.md)"),
         };
     }
+
+    // memory.scopes on, read without the checks From makes (they ran when the settings loaded): what makes the levels'
+    // steps (docs/dev/family-accounts.md section 7): make_private and share_with_household for AI clients, and the app's
+    // Make private, Share with Household and the moves to Private it is told of. Off, absent (every rhythm.yaml written
+    // before it) or an empty section, none of them is made, listed or taken, and every answer is as before.
+    public static bool ScopesOn(RhythmConfig config) =>
+        config.Memory is IDictionary<object, object?> section && section.TryGetValue("scopes", out var value) && value is "on";
 
     // memory.capsules: on lists get_prompt_capsule and the capsule resources (rhythm://capsules/...) to AI clients and
     // answers them; off, absent (every rhythm.yaml written before it) or an empty section, neither is listed nor answered,
@@ -109,6 +119,16 @@ public sealed record MemorySettings(bool Scopes)
     // as before. Its value is checked by From at start.
     public static bool WorkOn(RhythmConfig config) =>
         ToolsOn(config) && config.Memory is IDictionary<object, object?> section && section.TryGetValue("work", out var value) && value is "on";
+
+    // memory.grill (docs/dev/grill.md, migration 130): on, with memory.tools on too (a grill saves through them), makes and
+    // lists the grill tool (HarnessTools.GrillTool), which hands an AI client the grill's instructions as the install keeps
+    // them, and offers the operator rhythm grill, which shows and changes those words; off, absent (every rhythm.yaml
+    // written before it), empty, or with memory.tools off, the tool is not made at all, a call naming it is an unknown
+    // tool, the command answers as one the engine does not know, and every other answer is as before. A project's charter
+    // slot is not behind it: a person fills that in the app or at the terminal either way. Its value is checked by From at
+    // start.
+    public static bool GrillOn(RhythmConfig config) =>
+        ToolsOn(config) && config.Memory is IDictionary<object, object?> section && section.TryGetValue("grill", out var value) && value is "on";
 
     // memory.capture (SB-P7-01): on, with memory.tools on too (what it saves waits in the review queue those serve), opens
     // the engine's /capture route to capture tokens (Mcp/CaptureEndpoint.cs) and offers the operator rhythm capture; off,

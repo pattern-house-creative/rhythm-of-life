@@ -19,6 +19,8 @@ public static partial class CatalogReader
         // The read predicates mirror NativeMemories, NativeProjects and DocumentRows. A source's live
         // index or reference never substitutes for a current adapter star. Measurement providers are
         // represented by their grouped data stars, pages by their parent, and native copies by the memory.
+        // A person's dashboard the Household reads only through its Household share (migration 127) is not a star
+        // here: the Household finds it among the dashboards, and the map never leads from it to its owner's sources.
         var current = catalog.Replaced ? " OR memory_replaced_by(m.id) IS NOT NULL" : "";
         var by = catalog.Replaced ? "CASE WHEN m.valid_until<=now() THEN memory_replaced_by(m.id) END" : "NULL::uuid";
         var predicate = search
@@ -46,6 +48,7 @@ public static partial class CatalogReader
               FROM dashboards d CROSS JOIN LATERAL (
                 SELECT version,title,description,note FROM dashboard_versions WHERE dashboard_id=d.id ORDER BY version DESC LIMIT 1
               ) v WHERE dashboard_version_readable(@principal,d.id,v.version,@shown)
+                AND NOT dashboard_household_reads(@principal,d.id,v.version)
               UNION ALL
               SELECT r.subject_id,@catalog,r.provider,r.subject_id||':'||r.external_id,'document',r.scope,
                 left(r.title,1000),'Saved document',r.source_updated_at,NULL,NULL,NULL,NULL

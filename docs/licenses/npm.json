@@ -5888,6 +5888,17 @@
       "integrity": "sha512-t8wonIOdQyOjtPd2VktlBu6QjTVTks6v8bSi7kd0r2Vll8TK1JYDZtRRdbmCHOAMphkZgrzK+L+vXK4pyZ8t4A=="
     },
     {
+      "path": "node_modules/uqr",
+      "name": "uqr",
+      "version": "0.1.3",
+      "license": "MIT",
+      "direct": true,
+      "dev": true,
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/uqr/-/uqr-0.1.3.tgz",
+      "integrity": "sha512-0rjE8iEJe4YmT9TOhwsZtqCMRLc5DXZUI2UEYUUg63ikBkqqE5EYWaI0etFe/5KUcmcYwLih2RND1kq+hrUJXA=="
+    },
+    {
       "path": "node_modules/use-sync-external-store",
       "name": "use-sync-external-store",
       "version": "1.7.0",

@@ -36,7 +36,7 @@ const verbChanges: Record<string, string> = {
   "team:handoff": "continue or close a hand-off",
   "team:pool": "change the model pool's order, efforts, reserve and the orchestrator's pin",
   "team:limit": "mark a model out of usage or clear it",
-  "team:rules": "change a project's ship rule and lead pin",
+  "team:rules": "change a project's ship rule, lead pin and worker pin",
   "team:close": "close a ticket in Review that is yours to close, with one line on what it delivered",
 };
 

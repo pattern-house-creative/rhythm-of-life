@@ -65,6 +65,8 @@ public static partial class AppMemories
                 ? new JsonObject { ["work"] = id, ["request"] = Text("request"), ["retry"] = true }
                 : new JsonObject { ["work"] = id, ["request"] = Text("request") },
         };
+        // The public release call picked inline (migration 149), passed on as the card's own write takes it.
+        if (op is "ticket_status" or "ticket_close" && args.TryGetProperty("call", out _)) change["call"] = Text("call");
         var verb = op == "ticket_delete" ? "status" : op["ticket_".Length..];
         try
         {

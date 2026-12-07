@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { buttons, load } from "./starter-dom.mjs";
+import { compose, own, packCore, parts, SLOTS, starterFile, VIEWS } from "./starter-page.mjs";
 
 const fixture = (name) => JSON.parse(readFileSync(new URL(`../engine/tests/fixtures/${name}`, import.meta.url), "utf8"));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -23,12 +24,14 @@ function teamFeeds() {
   return feeds;
 }
 
-async function agents(options = {}) {
-  const page = load("agents", options);
+// The Sky (agents) and the Tower, each its own page built from the shared core, on the same feeds.
+async function agents(options = {}, view = "agents") {
+  const page = load(view, options);
   const feeds = teamFeeds();
   await page.data(feeds, options);
   return { page, feeds, team: feeds.team };
 }
+const tower = (options = {}) => agents(options, "tower");
 
 const tab = (page, id) => page.$(id).click();
 const click = (root, label, i = 0) => {
@@ -100,12 +103,12 @@ test("the sun: the orchestrator's own session, never a moon of a project; tappin
   assert.ok(!moons.some((l) => l.includes(orchestrator.title)), moons.join("; "));
   // A view chosen, then drawn (a delivery with the words drawn draws nothing, so a tab press draws it).
   page.window.__rhythmTeam.view = { level: 1, p: project, a: null };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   assert.match(page.words(page.$("#detail")), /./);
   assert.doesNotMatch(page.words(page.$("#detail")), new RegExp(orchestrator.title));
   // The sun says its state and opens its view, with the controls any session has.
   page.window.__rhythmTeam.view = { level: 0, p: null, a: null };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   const sun = page.$(".sun");
   assert.equal(sun.getAttribute("role"), "button");
   assert.match(sun.getAttribute("aria-label"), /^Orchestrator, running$/);
@@ -113,12 +116,12 @@ test("the sun: the orchestrator's own session, never a moon of a project; tappin
   assert.ok(sun.querySelector(".sunstate"), "a ring in its colour of state");
   sun.dispatch("click");
   const detail = page.$("#detail");
-  assert.match(page.words(detail), /^Orchestrator · running/);
+  assert.match(page.words(detail), /^Sol · Orchestrator · running/);
   assert.match(page.words(detail), new RegExp(orchestrator.title));
   for (const label of ["Send", "Open in T3 ↗"]) assert.ok(buttons(detail, label).length, label);
   assert.ok(buttons(detail, "Interrupt").length);
   assert.ok([...detail.querySelectorAll("select")].some((s) => s.getAttribute("aria-label") === "Switch model"));
-  assert.match(page.words(page.$("#crumbs")), /^Everything\s*›\s*Orchestrator\s*›\s*Orchestrator: DEMO /);
+  assert.match(page.words(page.$("#crumbs")), /^Everything\s*›\s*Orchestrator\s*›\s*Sol: DEMO /);
   const input = detail.querySelector("input");
   input.value = "DEMO plan the week";
   input.dispatch("input");
@@ -220,6 +223,36 @@ test("Models: Save the pool sends the pool as pool set reads it, its first two t
     pool: { targets, reserveInstances: saved.reserveInstances || [], orchestrator: saved.orchestrator || null } } }]);
 });
 
+test("Models saves ordered accounts separately from the orchestrator model and searches the connected catalog",async () => {
+  const feeds = teamFeeds(), page = load("agents"), m = feeds.team.models;
+  m.routing = {defaultPool:"Default", pools:{Default:[]},orchestrator:{source:"default",mode:"auto"}};
+  await page.data(feeds);
+  tab(page,"#tabModels");
+  const byLabel = label => [...page.$("#models").querySelectorAll("select")].find(s => s.getAttribute("aria-label") === label);
+  const account = m.offer.find(a => a.usable && a.models.length);
+  const add = byLabel("Add account");
+  add.value = account.instance;
+  add.onchange();
+  click(page.$("#models"),"Save pools");
+  await page.settle();
+  const cfg = page.writes[0].change.pool;
+  assert.equal(cfg.pools.Default[0].instance,account.instance);
+  assert.deepEqual(cfg.orchestrator,{source:"default",mode:"auto"});
+  const query = [...page.$("#models").querySelectorAll("input")].find(i => i.getAttribute("aria-label") === "Search connected models");
+  query.value = "more";
+  click(page.$("#models"),"Find model");
+  await page.settle();
+  assert.deepEqual(page.writes.at(-1),{name:"pool",change:{connection:m.connection,search:"more"}});
+});
+
+test("Models shows the observation time beside each usage reset", async () => {
+  const { page, feeds } = await agents();
+  feeds.team.models.limits[0].observedText = "2026-01-05 09:15 UTC";
+  await page.data(feeds);
+  tab(page, "#tabModels");
+  assert.match(page.words(page.$("#models")), /observed 2026-01-05 09:15 UTC/);
+});
+
 test("refused here: the pool, the ship switch and the pin are drawn without their controls, with the reason and the command", async () => {
   const reason = "Changing these from a page is off for this T3. On the engine's host: rhythm dispatch configure --page-settings on";
   const feeds = teamFeeds();
@@ -236,7 +269,7 @@ test("refused here: the pool, the ship switch and the pin are drawn without thei
   // A project's view: the values, the reason and the command, and no switch or pin select.
   const project = feeds.team.projects.find((p) => p.rules);
   page.window.__rhythmTeam.view = { level: 1, p: project.slug, a: null };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   const detail = page.$("#detail");
   assert.equal(detail.querySelectorAll("[role=\"switch\"]").length, 0);
   assert.ok(![...detail.querySelectorAll("select")].some((s) => s.getAttribute("aria-label") === "Its leads run on"));
@@ -319,6 +352,11 @@ test("a project's view: the ship switch and the lead pin send rules", async () =
   pin.dispatch("change");
   await page.settle();
   assert.deepEqual(page.writes[1], { name: "rules", change: { project: project.slug, lead: `model:${project.rules.targets[1]}` } });
+  const worker = [...page.$("#detail").querySelectorAll("select")].find((x) => x.getAttribute("aria-label") === "Its workers run on");
+  worker.value = `model-require:${project.rules.targets[1]}`;
+  worker.dispatch("change");
+  await page.settle();
+  assert.deepEqual(page.writes[2], { name: "rules", change: { project: project.slug, worker: worker.value } });
 });
 
 test("an agent's view: Switch model draws each target by its label, marked reserve or out, and sends the target", async () => {
@@ -326,7 +364,7 @@ test("an agent's view: Switch model draws each target by its label, marked reser
   const session = feeds.sessions.sessions.find((x) => x.dispatch?.role === "lead" && !x.dispatch?.projectLead && x.controls?.model?.ok);
   assert.ok(session, "a lead that answers to the project lead, its model switchable");
   page.window.__rhythmTeam.view = { level: 2, p: session.project.collection, a: session.thread };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   const select = [...page.$("#detail").querySelectorAll("select")].find((x) => x.getAttribute("aria-label") === "Switch model");
   const drawn = [...select.options].map((o) => o.textContent);
   for (const m of feeds.sessions.models) assert.ok(drawn.some((d) => d.startsWith(m.label)), m.label);
@@ -346,7 +384,7 @@ test("an agent's view: Switch model draws each target by its label, marked reser
 test("Outside T3: each branch with its tickets, the one whose claim ran out in red, and no controls", async () => {
   const { page, team } = await agents();
   page.window.__rhythmTeam.view = { level: 1, p: "outside", a: null };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   const words = page.words(page.$("#detail"));
   for (const l of team.outsideLanes) assert.ok(words.includes(l.branch), l.branch);
   assert.match(words, /its claim ran out at .+ with the ticket Active/);
@@ -367,14 +405,14 @@ test("a branch a session in T3 works says so and names it; one no T3 session wor
   assert.match(page.words(page.$("#detail")), /a session in T3 works it/);
   // The branch's own view names the session in place of the words for a session outside T3.
   page.window.__rhythmTeam.view = { level: 2, p: "outside", a: `lane:${worked.project}:${worked.branch}` };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   let words = page.words(page.$("#detail"));
   assert.match(words, /A session in T3 works this branch: .+\. Its controls are on its own view\./);
   assert.doesNotMatch(words, /can't reach a session outside T3/);
   assert.ok([...page.$("#detail").querySelectorAll("button")].some((b) => b.textContent.startsWith("Show ")));
   // The other branch: no session in T3 lists its tickets, so it has no controls, in those words.
   page.window.__rhythmTeam.view = { level: 2, p: "outside", a: `lane:${other.project}:${other.branch}` };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   words = page.words(page.$("#detail"));
   assert.match(words, /None\. Rhythm can't reach a session outside T3\./);
   assert.doesNotMatch(words, /A session in T3 works this branch/);
@@ -438,25 +476,23 @@ const view = (page) => {
     selects: [...d.querySelectorAll("select")].map((x) => `${x.getAttribute("aria-label")}${x.disabled ? " (unused)" : ""}`), inputs: d.querySelectorAll("input").length };
 };
 
-test("the Tower tab: the fifth tab, right after Sky; the page still opens on Sky, and the tower sits over the same levels", async () => {
-  const { page } = await agents();
-  assert.deepEqual(page.$$('[role="tab"]').map((b) => b.id), ["tabSky", "tabTower", "tabNeeds", "tabPick", "tabModels"]);
-  assert.deepEqual([page.$("#tabSky").getAttribute("aria-selected"), page.$("#tabTower").getAttribute("aria-selected")], ["true", "false"]);
-  assert.deepEqual([page.$(".team-sky").hidden, page.$("#twRoot").hidden], [false, true]);
-  assert.equal(floors(page).children.length, 0, "nothing of the tower is drawn while its tab is not shown");
-  assert.equal(page.$("#twKey").children.length, 0, "nor its key");
-  tab(page, "#tabTower");
-  assert.deepEqual([page.$("#tabSky").getAttribute("aria-selected"), page.$("#tabTower").getAttribute("aria-selected")], ["false", "true"]);
-  assert.deepEqual([page.$("#paneSky").hidden, page.$(".team-sky").hidden, page.$("#twRoot").hidden], [false, true, false]);
-  assert.equal(page.$("#paneSky").getAttribute("aria-labelledby"), "tabTower");
-  // Under it, the sky's own levels and timeline, the breadcrumb above.
-  assert.match(page.words(page.$("#detail")), /^Projects.*Done this week: 0 tickets\.$/);
-  assert.equal(page.$("#tl").querySelectorAll("li").length, 4);
-  assert.equal(page.$("#crumbs").hidden, false);
+test("each view is a page of its own: its picture's tab first, then Needs you, Pick up and Models; it opens on its picture, the levels under it", async () => {
+  for (const [view, name, own, other] of [["agents", "Sky", ".team-sky", "#twRoot"], ["tower", "Tower", "#twRoot", ".team-sky"]]) {
+    const { page } = await agents({}, view);
+    assert.deepEqual(page.$$('[role="tab"]').map((b) => b.id), ["tabPic", "tabNeeds", "tabPick", "tabModels"], view);
+    assert.deepEqual([page.$("#tabPic").textContent, page.$("#tabPic").getAttribute("aria-selected"), page.$("#panePic").hidden], [name, "true", false], view);
+    assert.ok(page.$(own), `${view}: its own picture`);
+    assert.equal(page.$(other), null, `${view}: no other view's picture`);
+    // Under it, the core's own levels and timeline, the breadcrumb above.
+    assert.match(page.words(page.$("#detail")), /^Projects.*Done this week: 0 tickets\.$/);
+    assert.equal(page.$("#tl").querySelectorAll("li").length, 4);
+    assert.equal(page.$("#crumbs").hidden, false);
+    tab(page, "#tabNeeds");
+    assert.deepEqual([page.$("#panePic").hidden, page.$("#paneNeeds").hidden, page.$("#crumbs").hidden], [true, false, true], view);
+  }
+  const { page } = await tower();
   assert.ok(robots(page).length > 0);
-  assert.ok(page.$("#twKey").children.length > 0, "its key, drawn when the tab is first shown");
-  tab(page, "#tabSky");
-  assert.deepEqual([page.$(".team-sky").hidden, page.$("#twRoot").hidden, page.$("#paneSky").getAttribute("aria-labelledby")], [false, true, "tabSky"]);
+  assert.ok(page.$("#twKey").children.length > 0, "its key, drawn when the tower is first shown");
 });
 
 test("the tower's robots are the sky's sessions, state for state and lead for lead, on every feed set", async () => {
@@ -473,17 +509,17 @@ test("the tower's robots are the sky's sessions, state for state and lead for le
   const [first, , third] = sets.states.sessions.sessions.filter((x) => x.dispatch?.role === "lead");
   first.status = "failed"; first.pendingRequests = 0; third.status = "stopped";
   for (const [name, feeds] of Object.entries(sets)) {
-    const page = load("agents");
-    await page.data(feeds);
-    tab(page, "#tabTower");
-    const sky = moonsSay(page), tower = robotsSay(page);
+    const page = load("agents"), towerPage = load("tower");
+    await page.data(structuredClone(feeds));
+    await towerPage.data(structuredClone(feeds));
+    const sky = moonsSay(page), tower = robotsSay(towerPage);
     assert.ok(name === "unread" || sky.some((x) => /^(Project lead|Lead) \|/.test(x)), `${name}: the sky has leads`);
     assert.deepEqual(tower, sky, name);
     // The sun and the orchestrator's robot: the same state, or neither.
-    const sun = page.$(".sun").getAttribute("aria-label").replace(/^Orchestrator, /, ""), sol = robots(page).filter((b) => b.dataset.role === "Orchestrator");
+    const sun = page.$(".sun").getAttribute("aria-label").replace(/^Orchestrator, /, ""), sol = robots(towerPage).filter((b) => b.dataset.role === "Orchestrator");
     assert.deepEqual(sol.map((b) => WORDS[b.dataset.state]), Object.values(WORDS).includes(sun) ? [sun] : [], name);
     // A lead stands on its stage; everyone else at a bench or on a floor.
-    for (const b of robots(page)) if (b.dataset.role !== "Orchestrator" && b.dataset.state !== "stuck")
+    for (const b of robots(towerPage)) if (b.dataset.role !== "Orchestrator" && b.dataset.state !== "stuck")
       assert.equal(b.dataset.y === "60", /lead$/i.test(b.dataset.role), `${name}: ${robotSays(b)}`);
   }
 });
@@ -503,16 +539,16 @@ test("a session in T3 that claims a ticket under its own title is one agent: its
   assert.equal(moons.length, 1, moons.join("; "));
   assert.match(moons[0], /^Session \| .+ \| (running|needs you|stuck|idle|usage limit|waiting on worker)$/);
   // One robot on the tower, keyed by the session's thread and drawn in full, saying what its moon says.
-  tab(page, "#tabTower");
-  const own = robots(page).filter((b) => robotSays(b).split(" | ")[1] === title);
+  const { page: towerPage } = await tower();
+  const own = robots(towerPage).filter((b) => robotSays(b).split(" | ")[1] === title);
   assert.deepEqual(own.map((b) => b.dataset.key), [session.thread]);
   assert.equal(own[0].classList.contains("tw-outline"), false);
   assert.deepEqual(own.map(robotSays), moons);
 });
 
 test("the orchestrator is on top, in its own room, and never on a floor", async () => {
-  const { page, feeds } = await agents();
-  tab(page, "#tabTower");
+  const { page, feeds } = await tower();
+  tab(page, "#tabPic");
   const orchestrator = feeds.sessions.sessions.find((x) => x.dispatch?.role === "orchestrator");
   const [top, ...rest] = floors(page).children;
   assert.equal(top.querySelector("[data-sign]").dataset.sign, "@orchestrator");
@@ -526,25 +562,23 @@ test("the orchestrator is on top, in its own room, and never on a floor", async 
   assert.deepEqual(signs(page).map((x) => x.dataset.sign), ["@orchestrator", ...feeds.team.projects.map((p) => p.slug), "agent-handoffs", "outside"]);
 });
 
-test("Controls on a robot's card reaches that agent's view with the controls the Sky tab gives it, edits on or off", async () => {
+test("Controls on a robot's card reaches that agent's view with the controls the Sky gives it, edits on or off", async () => {
   for (const edits of [true, false]) {
-    const { page: probe } = await agents({ edits });
-    tab(probe, "#tabTower");
+    const { page: probe } = await tower({ edits });
     const all = robots(probe).map((b) => ({ key: b.dataset.key, says: b.dataset.role === "Orchestrator" ? null : robotSays(b) }));
     assert.ok(all.length >= 5);
     for (const { key, says } of all) {
       const who = says || "the orchestrator";
-      // On the Sky tab: its moon (or the sun) opens its view.
+      // On the Sky: its moon (or the sun) opens its view.
       const { page: sky } = await agents({ edits });
       (says ? sky.$$(".moon").find((g) => moonSays(g) === says) : sky.$(".sun")).dispatch("click");
       const wanted = view(sky);
-      // On the Tower tab: the robot's card, then Controls, a minute later on the page's clock (its durations have moved on).
+      // On the Tower: the robot's card, then Controls, a minute later on the page's clock (its durations have moved on).
       const real = Date.now;
       Date.now = () => real() + 61000;
       let page;
       try {
-        ({ page } = await agents({ edits }));
-        tab(page, "#tabTower");
+        ({ page } = await tower({ edits }));
         tapRobot(page, robots(page).find((b) => b.dataset.key === key));
         assert.equal(acts(page)[0], "Controls", who);
         click(page.$("#twCard"), "Controls");
@@ -553,7 +587,7 @@ test("Controls on a robot's card reaches that agent's view with the controls the
       }
       assert.equal(page.$("#twCard").hidden, true, "the card closes");
       assert.deepEqual(team(page).view, team(sky).view, who);
-      assert.equal(team(page).tab, "tower", "the person stays on the Tower tab");
+      assert.equal(team(page).tab, "tower", "the person stays on the Tower's picture");
       assert.deepEqual(view(page), wanted, who);
       assert.equal(page.document.scrolledTo, page.$("#detail"), "its view is brought into sight");
       // The level chosen is marked on the tower: its robot wears a ring.
@@ -569,29 +603,28 @@ test("Controls on a robot's card reaches that agent's view with the controls the
   }
 });
 
-test("a floor's sign chooses its level and brings its view into sight; the level is the same on Sky and Tower, both ways", async () => {
-  const { page, feeds } = await agents();
+test("a floor's sign chooses its level and brings its view into sight; the Sky draws the same level; a level chosen below is marked on the tower", async () => {
+  const { page, feeds } = await tower();
   const project = feeds.team.projects[0];
-  tab(page, "#tabTower");
   signs(page).find((x) => x.dataset.sign === project.slug).click();
   assert.deepEqual(team(page).view, { level: 1, p: project.slug, a: null });
   assert.equal(team(page).tab, "tower");
   assert.equal(page.document.scrolledTo, page.$("#detail"));
   assert.match(page.words(page.$("#detail")), /Dispatch pipeline/);
   assert.equal(signs(page).find((x) => x.dataset.sign === project.slug).getAttribute("aria-current"), "true");
-  const there = view(page), crumbs = page.words(page.$("#crumbs"));
-  // On the Sky tab: the same level, its planet marked chosen.
-  tab(page, "#tabSky");
-  assert.deepEqual(view(page), there);
-  assert.equal(page.words(page.$("#crumbs")), crumbs);
-  assert.ok(page.$$(".pnode").find((g) => g.getAttribute("aria-label").startsWith(project.name)).classList.contains("sel"));
-  // An agent chosen on the Sky tab is the one ringed on the Tower tab.
-  page.$$(".moon").find((g) => g.getAttribute("aria-label").startsWith("Lead: ")).dispatch("click");
+  // The Sky: its planet chooses the same level, drawn the same, its planet marked chosen.
+  const { page: sky } = await agents();
+  sky.$$(".pnode").find((g) => g.getAttribute("aria-label").startsWith(project.name)).dispatch("click");
+  assert.deepEqual(view(sky), view(page));
+  assert.equal(sky.words(sky.$("#crumbs")), page.words(page.$("#crumbs")));
+  assert.ok(sky.$$(".pnode").find((g) => g.getAttribute("aria-label").startsWith(project.name)).classList.contains("sel"));
+  // A lead chosen in the list under the tower is the one ringed on it.
+  [...page.$("#detail").querySelectorAll("button")].find((b) => / · Lead · /.test(b.textContent)).click();
   const chosen = team(page).view.a;
-  tab(page, "#tabTower");
+  assert.ok(chosen);
   assert.deepEqual(robots(page).filter((b) => b.getAttribute("aria-current") === "true").map((b) => b.dataset.key), [chosen]);
   assert.match(page.words(page.$("#detail")), /Interrupt/);
-  // The breadcrumb goes back up and stays on the Tower tab; Outside T3 and the orchestrator have signs of their own.
+  // The breadcrumb goes back up and stays on the tower; Outside T3 and the orchestrator have signs of their own.
   click(page.$("#crumbs"), "Everything");
   assert.deepEqual([team(page).view.level, team(page).tab], [0, "tower"]);
   signs(page).find((x) => x.dataset.sign === "outside").click();
@@ -601,8 +634,7 @@ test("a floor's sign chooses its level and brings its view into sight; the level
 });
 
 test("Answer it, on the card of a robot that needs you only, opens Needs you for its project; Open in T3 and Open the ticket open them", async () => {
-  const { page, feeds } = await agents();
-  tab(page, "#tabTower");
+  const { page, feeds } = await tower();
   const waiting = robots(page).filter((b) => b.dataset.state === "wait").map((b) => b.dataset.key);
   assert.ok(waiting.length, "the fixture's project lead asks a question");
   for (const b of robots(page).filter((x) => x.dataset.state !== "wait")) {
@@ -614,10 +646,10 @@ test("Answer it, on the card of a robot that needs you only, opens Needs you for
   click(page.$("#twCard"), "Answer it");
   const project = feeds.team.projects[0];
   assert.deepEqual([team(page).tab, team(page).needProject], ["needs", project.slug]);
-  assert.deepEqual([page.$("#paneNeeds").hidden, page.$("#paneSky").hidden], [false, true]);
+  assert.deepEqual([page.$("#paneNeeds").hidden, page.$("#panePic").hidden], [false, true]);
   assert.equal(page.words(page.$("#needFilter")), `Only ${project.name} · Show all`);
   // Open in T3 opens the session's link; a branch outside T3 has no controls of its own, and Open the ticket opens its ticket.
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   const lead = feeds.sessions.sessions.find((x) => x.thread === waiting[0]);
   tapRobot(page, robots(page).find((b) => b.dataset.key === lead.thread));
   click(page.$("#twCard"), "Open in T3 ↗");
@@ -626,12 +658,12 @@ test("Answer it, on the card of a robot that needs you only, opens Needs you for
   tapRobot(page, robots(page).find((b) => b.dataset.key === `lane:${lane.project}:${lane.branch}`));
   assert.deepEqual(acts(page), ["Controls", "Open the ticket"]);
   click(page.$("#twCard"), "Open the ticket");
-  assert.deepEqual(page.opened.at(-1), ["star", lane.tickets[0].graphId]);
+  assert.deepEqual(page.opened.at(-1), ["star", lane.tickets[0].graphId, { beside: feeds.team.board.graphId }]);
 });
 
 test("a card is no dialog over the page: a tap elsewhere closes it, and so does Escape; robots work from the keyboard", async () => {
-  const { page } = await agents();
-  tab(page, "#tabTower");
+  const { page } = await tower();
+  tab(page, "#tabPic");
   const b = robots(page)[1];
   assert.deepEqual([b.getAttribute("role"), b.getAttribute("tabindex")], ["button", "0"]);
   tapRobot(page, b);
@@ -652,8 +684,8 @@ test("a card is no dialog over the page: a tap elsewhere closes it, and so does 
 });
 
 test("the milestones as constellations; with that feed unreadable the tower is drawn without them and says so quietly", async () => {
-  const { page, feeds } = await agents();
-  tab(page, "#tabTower");
+  const { page, feeds } = await tower();
+  tab(page, "#tabPic");
   const milestone = feeds.milestones.memories[0], total = milestone.work.dependencies.total;
   assert.ok(total > 0);
   const name = milestone.preview.split("\n")[0].replace(/^Milestone:\s*/, "");
@@ -666,9 +698,9 @@ test("the milestones as constellations; with that feed unreadable the tower is d
     ["img", `1 milestone: ${name} ${milestone.work.dependencies.done} of ${total}; 0 stars this week`]);
   const off = teamFeeds();
   off.milestones = { kind: "memories", status: "unavailable", reason: "DEMO the feed is off.", asOf: off.milestones.asOf };
-  const without = load("agents");
+  const without = load("tower");
   await without.data(off);
-  tab(without, "#tabTower");
+  tab(without, "#tabPic");
   assert.deepEqual(robotsSay(without), robotsSay(page));
   assert.equal(without.$("#twSky").querySelectorAll(".tw-hole").length + without.$("#twSky").querySelectorAll(".tw-dstar").length, 0);
   assert.deepEqual([...without.$("#twNotes").children].map((n) => [n.className, n.textContent]),
@@ -682,16 +714,16 @@ test("events: none on the first delivery, the same words again or a redraw; a ti
   const worker = base.sessions.sessions.find((x) => x.thread === "thread-demo-child");
   worker.work = [{ id: "99999999-9999-4999-8999-999999999991", graphId: "memory:99999999-9999-4999-8999-999999999991", state: "active", claim: null, source: "launch" }];
   const copy = () => structuredClone(base);
-  const page = load("agents", { motion: true });
+  const page = load("tower", { motion: true });
   const played = () => [...team(page).tower.played];
   await page.data(copy());
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   assert.deepEqual(played(), [], "the first delivery");
   await page.data(copy());
   assert.deepEqual(played(), [], "the same words again");
   // Redraws with no delivery: tab presses, a level chosen, a robot's card, a write's answer.
   tab(page, "#tabNeeds");
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   signs(page)[1].click();
   tapRobot(page, robots(page)[1]);
   click(page.$("#pause"), "⏸ Pause dispatch");
@@ -715,7 +747,7 @@ test("events: none on the first delivery, the same words again or a redraw; a ti
   // A change while another tab is shown plays nothing, then or when the tab is seen again.
   tab(page, "#tabNeeds");
   await page.data(structuredClone(gone));
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   assert.deepEqual(played(), ["star", "leave", "arrive"]);
   // Across an unreadable feed nothing plays: T3 not read is no session leaving.
   const unread = structuredClone(done);
@@ -724,28 +756,26 @@ test("events: none on the first delivery, the same words again or a redraw; a ti
   await page.data(structuredClone(done));
   assert.deepEqual(played(), ["star", "leave", "arrive"]);
   // With less motion asked for, nothing plays at all.
-  const still = load("agents");
+  const still = load("tower");
   await still.data(copy());
-  tab(still, "#tabTower");
+  tab(still, "#tabPic");
   await still.data(structuredClone(done));
   assert.deepEqual([...team(still).tower.played], []);
 });
 
 test("the tower rests while unseen: nothing scheduled on another tab, in a hidden document or in the card, and still with less motion", async () => {
-  const page = load("agents", { motion: true });
+  const page = load("tower", { motion: true });
   await page.data(teamFeeds());
   const busy = () => team(page).tower.busy();
-  assert.equal(busy(), 0, "on the Sky tab");
-  tab(page, "#tabTower");
   assert.ok(busy() > 0, "its frame runs while it is shown");
   tapRobot(page, robots(page)[1]);
   assert.ok(busy() > 1, "a robot says hi");
-  for (const other of ["#tabSky", "#tabNeeds", "#tabPick", "#tabModels"]) {
+  for (const other of ["#tabNeeds", "#tabPick", "#tabModels"]) {
     tab(page, other);
     assert.equal(busy(), 0, other);
     await page.data(teamFeeds());
     assert.equal(busy(), 0, `${other}, a delivery`);
-    tab(page, "#tabTower");
+    tab(page, "#tabPic");
   }
   // A hidden document, then seen again.
   const visibility = (hidden) => { page.document.hidden = hidden; for (const fn of page.document.listeners.visibilitychange) fn(); };
@@ -756,43 +786,49 @@ test("the tower rests while unseen: nothing scheduled on another tab, in a hidde
   visibility(false);
   assert.ok(busy() > 0, "seen again");
   // Less motion asked for: the tower holds still.
-  const still = load("agents");
+  const still = load("tower");
   await still.data(teamFeeds());
-  tab(still, "#tabTower");
   assert.equal(team(still).tower.busy(), 0);
-  // The card on Home: the tiny sky, and no tower at all.
-  const card = load("agents", { card: true, motion: true });
+  // The card on Home: its small tower, and no tower at all.
+  const card = load("tower", { card: true, motion: true });
   await card.data(teamFeeds(), { mode: "card" });
   assert.equal(team(card).tower.busy(), 0);
   assert.equal(card.$("#twRoot"), null);
 });
 
-test("the tab bar from the keyboard: ArrowLeft, ArrowRight, Home and End move between the five tabs, only the one shown in the tab order", async () => {
-  const { page } = await agents();
-  const ids = ["tabSky", "tabTower", "tabNeeds", "tabPick", "tabModels"];
-  const key = (k) => page.document.activeElement.dispatch("keydown", { key: k });
-  page.$("#tabSky").focus();
-  for (const [k, want] of [["ArrowRight", "tabTower"], ["ArrowRight", "tabNeeds"], ["End", "tabModels"], ["ArrowRight", "tabSky"], ["ArrowLeft", "tabModels"], ["Home", "tabSky"]]) {
-    key(k);
-    assert.equal(page.document.activeElement.id, want, k);
-    assert.deepEqual(ids.map((id) => page.$("#" + id).getAttribute("aria-selected")), ids.map((id) => String(id === want)), k);
-    assert.deepEqual(ids.map((id) => page.$("#" + id).tabIndex), ids.map((id) => (id === want ? 0 : -1)), k);
+test("the tab bar from the keyboard: ArrowLeft, ArrowRight, Home and End move between the four tabs, only the one shown in the tab order", async () => {
+  for (const view of ["agents", "tower"]) {
+    const { page } = await agents({}, view);
+    const ids = ["tabPic", "tabNeeds", "tabPick", "tabModels"];
+    const key = (k) => page.document.activeElement.dispatch("keydown", { key: k });
+    page.$("#tabPic").focus();
+    for (const [k, want] of [["ArrowRight", "tabNeeds"], ["ArrowRight", "tabPick"], ["End", "tabModels"], ["ArrowRight", "tabPic"], ["ArrowLeft", "tabModels"], ["Home", "tabPic"]]) {
+      key(k);
+      assert.equal(page.document.activeElement.id, want, `${view}: ${k}`);
+      assert.deepEqual(ids.map((id) => page.$("#" + id).getAttribute("aria-selected")), ids.map((id) => String(id === want)), k);
+      assert.deepEqual(ids.map((id) => page.$("#" + id).tabIndex), ids.map((id) => (id === want ? 0 : -1)), k);
+    }
+    key("a");
+    assert.equal(page.document.activeElement.id, "tabPic", "another key does nothing");
   }
-  key("a");
-  assert.equal(page.document.activeElement.id, "tabSky", "another key does nothing");
 });
 
-test("the five tabs and their counts fit a phone down to 360 pixels: narrower under 420 and 380, as before above 420", () => {
+test("the four tabs and their counts, and a View row of four views, fit a phone down to 360 pixels", () => {
   // The stand-in lays nothing out, so this holds the rules; the widths were measured in Chromium at 360, 375 and 390.
-  const { styles } = load("agents");
-  assert.match(styles, /\.team \.team-seg button \{[^}]*padding: 3px 12px;/, "above 420 pixels as before");
-  assert.match(styles, /@media \(max-width: 420px\) \{ \.team \.team-seg\[role="tablist"\] button \{ padding: 3px 6px; gap: 4px; \} \}/);
-  assert.match(styles, /@media \(max-width: 380px\) \{ \.team \.team-seg\[role="tablist"\] \{ gap: 0; padding: 2px; \} \.team \.team-seg\[role="tablist"\] button \{ padding: 3px 5px; gap: 3px; \} \}/);
+  for (const view of ["agents", "tower"]) {
+    const { styles } = load(view);
+    assert.match(styles, /\.team \.team-seg button \{[^}]*padding: 3px 12px;/, "above 420 pixels as before");
+    assert.match(styles, /@media \(max-width: 420px\) \{ \.team \.team-seg\[role="tablist"\] button \{ padding: 3px 6px; gap: 4px; \} \}/);
+    assert.match(styles, /@media \(max-width: 380px\) \{ \.team \.team-seg\[role="tablist"\] \{ gap: 0; padding: 2px; \} \.team \.team-seg\[role="tablist"\] button \{ padding: 3px 5px; gap: 3px; \} \}/);
+    // The View row wraps rather than scrolls, and is tighter on a phone.
+    assert.match(styles, /\.team-views \{ display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap;/);
+    assert.match(styles, /@media \(max-width: 420px\) \{ \.team \.team-views button, \.team-views \.cur \{ padding: 2px 9px; \} \.team-views \{ gap: 4px; \} \}/);
+  }
 });
 
 test("the tower is drawn again only when something changed: a level, a tab or the same words keep its robots, the clock's words move on in place, new floors draw it afresh", async () => {
-  const { page, feeds } = await agents();
-  tab(page, "#tabTower");
+  const { page, feeds } = await tower();
+  tab(page, "#tabPic");
   const first = robots(page), same = (why) => assert.ok(robots(page).length === first.length && robots(page).every((b, i) => b === first[i]), why);
   // A level chosen: only its mark moves.
   signs(page)[1].click();
@@ -807,7 +843,7 @@ test("the tower is drawn again only when something changed: a level, a tab or th
   assert.deepEqual([signs(page).filter((x) => x.hasAttribute("aria-current")).length, floors(page).querySelectorAll(".tw-sel").length], [0, 0]);
   // Another tab and back, and the same words again.
   tab(page, "#tabNeeds");
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   await page.data(structuredClone(feeds));
   same("a tab, and the same words");
   // Two minutes later on the clock, the same feeds: the robots stay; the words that tell the time move on.
@@ -838,15 +874,17 @@ test("a delivery with the words drawn builds nothing, Tower or Sky, and moves on
     for (const x of f.sessions.sessions) { x.observedAt = at; for (const r of x.runs || []) r.observedAt = at; }
     return f;
   };
-  const page = load("agents", { motion: true });
+  const page = load("tower", { motion: true }), skyPage = load("agents", { motion: true });
   await page.data(structuredClone(base));
-  tab(page, "#tabTower");
-  const built = () => team(page).tower.built, sky = () => page.$("#map").children[0], asOf = page.$("#twAsOf");
+  await skyPage.data(structuredClone(base));
+  const built = () => team(page).tower.built, sky = () => skyPage.$("#map").children[0], asOf = page.$("#twAsOf");
   const was = { built: built(), sky: sky(), robots: robots(page) };
   assert.ok(base.sessions.sessions.some((x) => x.observedAt) && base.sessions.connections.length > 0, "the fixture has times of observation");
   for (let i = 1; i <= 3; i++) {
     asOf.textContent = "";
-    await page.data(again(base, new Date(Date.now() + i * 15000).toISOString()));
+    const same = again(base, new Date(Date.now() + i * 15000).toISOString());
+    await page.data(structuredClone(same));
+    await skyPage.data(same);
     assert.match(asOf.textContent, /^as of /, "its time of reading");
   }
   assert.equal(built(), was.built, "no model built for the tower");
@@ -857,7 +895,8 @@ test("a delivery with the words drawn builds nothing, Tower or Sky, and moves on
   const done = again(base, new Date().toISOString());
   done.team.doneThisWeek += 1;
   done.sessions.sessions.find((x) => x.thread === worker.thread).work[0].state = "done";
-  await page.data(done);
+  await page.data(structuredClone(done));
+  await skyPage.data(structuredClone(done));
   assert.equal(built(), was.built + 1);
   assert.notEqual(sky(), was.sky);
   assert.deepEqual([...team(page).tower.played], ["star"]);
@@ -877,8 +916,8 @@ test("a delivery with the words drawn builds nothing, Tower or Sky, and moves on
 });
 
 test("the focus survives a refresh, on a card's action, a robot or a sign; Escape still closes the card; Controls gives its view the focus", async () => {
-  const { page, feeds } = await agents();
-  tab(page, "#tabTower");
+  const { page, feeds } = await tower();
+  tab(page, "#tabPic");
   const k = robots(page)[1].dataset.key;
   robots(page)[1].dispatch("keydown", { key: "Enter" });
   assert.equal(page.document.activeElement.dataset.act, "controls");
@@ -906,10 +945,10 @@ test("the focus survives a refresh, on a card's action, a robot or a sign; Escap
 });
 
 test("the first change after the Tower tab is first shown plays", async () => {
-  const page = load("agents", { motion: true });
+  const page = load("tower", { motion: true });
   const base = teamFeeds();
   await page.data(structuredClone(base));
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   const done = structuredClone(base);
   done.team.doneThisWeek += 1;
   await page.data(done);
@@ -917,10 +956,10 @@ test("the first change after the Tower tab is first shown plays", async () => {
 });
 
 test("no tower work on another tab once it was seen: no model, and only the page's one comparison of words a delivery; shown again it draws what it missed and plays none of it", async () => {
-  const page = load("agents", { motion: true });
+  const page = load("tower", { motion: true });
   const base = teamFeeds();
   await page.data(structuredClone(base));
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   tab(page, "#tabNeeds");
   const missed = structuredClone(base);
   missed.team.doneThisWeek += 3;
@@ -934,7 +973,7 @@ test("no tower work on another tab once it was seen: no model, and only the page
   assert.equal(signed, 3);
   assert.equal(team(page).tower.built, built);
   assert.equal(team(page).tower.busy(), 0);
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   assert.match(page.words(page.$("#twSky")), /★ 3 stars this week/);
   assert.deepEqual([...team(page).tower.played], []);
 });
@@ -961,9 +1000,9 @@ const keysIn = (el) => [...el.querySelectorAll("[data-key]")].map((b) => b.datas
 test("a lead's office: each worker sits in its lead's office, on the floor below too, and two leads of one project each have their own", async () => {
   const feeds = crews();
   for (const width of [900, 320]) {
-    const page = load("agents", { width });
+    const page = load("tower", { width });
     await page.data(structuredClone(feeds));
-    tab(page, "#tabTower");
+    tab(page, "#tabPic");
     const cols = width < 560 ? 3 : 4, project = signs(page).find((x) => x.dataset.sign === "agent-demo").parentElement;
     // The three leads of agent-demo: three offices on its floors, the project lead's first.
     const offices = [...project.querySelectorAll(".tw-crew")];
@@ -989,9 +1028,9 @@ test("a lead's office: each worker sits in its lead's office, on the floor below
 
 test("rows: three benches beside the office under 560 pixels of floor, four from 560, and the floors drawn again when the width crosses it", async () => {
   const widths = async (width) => {
-    const page = load("agents", { width });
+    const page = load("tower", { width });
     await page.data(crews());
-    tab(page, "#tabTower");
+    tab(page, "#tabPic");
     const crew = crewOf(page, "thread-demo-launched-1");
     return { page, office: crew.querySelector(".tw-office").querySelector("svg").getAttribute("viewBox"), rows: [...crew.querySelector(".tw-crewrows").querySelectorAll(".tw-room")].map((r) => r.getAttribute("viewBox")) };
   };
@@ -1002,34 +1041,39 @@ test("rows: three benches beside the office under 560 pixels of floor, four from
   const { page } = wide, before = robots(page).map((b) => b.dataset.key).sort();
   page.document.width = 400;
   tab(page, "#tabNeeds");
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   assert.equal(crewOf(page, "thread-demo-launched-1").querySelector(".tw-office").querySelector("svg").getAttribute("viewBox"), "0 0 74 72");
   assert.deepEqual(robots(page).map((b) => b.dataset.key).sort(), before);
 });
 
-test("the \"?\": the Sky's and the Tower's open and close one key, on both tabs; the Tower's is a 44-pixel target", async () => {
-  const { page } = await agents();
-  const state = () => [page.$("#key").hidden, page.$("#twKey").hidden, page.$("#keyButton").getAttribute("aria-expanded"), page.$("#twKeyButton").getAttribute("aria-expanded")];
-  assert.deepEqual(state(), [true, true, "false", "false"]);
-  page.$("#keyButton").click();
-  assert.deepEqual(state(), [false, false, "true", "true"], "opened on Sky");
-  tab(page, "#tabTower");
-  assert.deepEqual(state(), [false, false, "true", "true"], "still open on Tower");
-  assert.ok(page.$("#twKey").children.length > 9, "the poses and the office, drawn when the tab is first shown");
+test("the \"?\": each view opens and closes its own key; the Tower's is a 44-pixel target", async () => {
+  const { page: sky } = await agents();
+  const skyState = () => [sky.$("#key").hidden, sky.$("#keyButton").getAttribute("aria-expanded")];
+  assert.deepEqual(skyState(), [true, "false"]);
+  sky.$("#keyButton").click();
+  assert.deepEqual(skyState(), [false, "true"], "opened on the Sky");
+  tab(sky, "#tabNeeds");
+  tab(sky, "#tabPic");
+  assert.deepEqual(skyState(), [false, "true"], "still open, back on its picture");
+  sky.$("#keyButton").click();
+  assert.deepEqual(skyState(), [true, "false"], "closed");
+  const { page } = await tower();
+  const state = () => [page.$("#twKey").hidden, page.$("#twKeyButton").getAttribute("aria-expanded")];
+  assert.deepEqual(state(), [true, "false"]);
+  page.$("#twKeyButton").click();
+  assert.deepEqual(state(), [false, "true"], "opened on the Tower");
+  assert.ok(page.$("#twKey").children.length > 9, "the poses and the office, drawn when the tower is first shown");
   assert.match(page.words(page.$("#twKey")), /an office and its banner: a lead and its crew/);
+  assert.match(page.words(page.$("#twKey")), /Tap a robot for its card\. Drag one to pick it up/);
   page.$("#twKeyButton").click();
-  assert.deepEqual(state(), [true, true, "false", "false"], "closed on Tower");
-  tab(page, "#tabSky");
-  assert.deepEqual(state(), [true, true, "false", "false"], "still closed on Sky");
-  page.$("#twKeyButton").click();
-  assert.deepEqual(state(), [false, false, "true", "true"], "the Tower's opens the Sky's too");
+  assert.deepEqual(state(), [true, "false"], "closed on the Tower");
   assert.match(page.styles, /\.team \.tw-root \.tw-keyb button \{ width: 44px; height: 44px;/);
 });
 
 test("tap targets: every robot and empty stage at least 44 CSS pixels each way down to a screen 320 pixels wide", async () => {
-  const page = load("agents", { width: 320 });
+  const page = load("tower", { width: 320 });
   await page.data(crews());
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   // At 320 pixels the scene runs edge to edge: less its 6 pixels a side and the tower's 10, the floors are 288 pixels for
   // a narrow row's 350 units (an office's 74 and its rows' 276 share that scale).
   assert.match(page.styles, /@media \(max-width: 560px\) \{ \.tw-scene \{ width: 100vw; margin-left: calc\(50% - 50vw\); border-radius: 0; padding: 10px 6px 12px; \} \}/);
@@ -1044,21 +1088,19 @@ test("tap targets: every robot and empty stage at least 44 CSS pixels each way d
   }
 });
 
-test("Needs you: a session asking in T3 says Show its view, which opens its view under the picture shown last", async () => {
-  const feeds = teamFeeds();
-  // A session T3 holds a request of that Rhythm cannot list here.
-  const asking = feeds.sessions.sessions.find((x) => x.thread === "thread-demo-manual");
-  asking.pendingRequests = 1;
-  const page = load("agents");
-  await page.data(feeds);
-  tab(page, "#tabNeeds");
-  assert.equal(buttons(page.$("#paneNeeds"), "Show on the sky").length, 0);
-  click(page.$("#paneNeeds"), "Show its view");
-  assert.deepEqual([team(page).tab, team(page).view.a], ["sky", asking.thread]);
-  tab(page, "#tabTower");
-  tab(page, "#tabNeeds");
-  click(page.$("#paneNeeds"), "Show its view");
-  assert.deepEqual([team(page).tab, team(page).view.a], ["tower", asking.thread]);
+test("Needs you: a session asking in T3 says Show its view, which opens its view under the view's own picture", async () => {
+  for (const [view, key] of [["agents", "sky"], ["tower", "tower"]]) {
+    const feeds = teamFeeds();
+    // A session T3 holds a request of that Rhythm cannot list here.
+    const asking = feeds.sessions.sessions.find((x) => x.thread === "thread-demo-manual");
+    asking.pendingRequests = 1;
+    const page = load(view);
+    await page.data(feeds);
+    tab(page, "#tabNeeds");
+    assert.equal(buttons(page.$("#paneNeeds"), "Show on the sky").length, 0);
+    click(page.$("#paneNeeds"), "Show its view");
+    assert.deepEqual([team(page).tab, team(page).view.a, page.$("#panePic").hidden], [key, asking.thread, false], view);
+  }
 });
 
 test("a finished ticket plays to its end: the frame loop carries its star up the lift into its milestone, then rests with no canvas", async () => {
@@ -1068,9 +1110,9 @@ test("a finished ticket plays to its end: the frame loop carries its star up the
   const m = base.milestones.memories[0];
   m.work.dependencies = { total: 3, done: 1, cancelled: 0 };
   m.work.blockedBy = [{ id: piece, graphId: `memory:${piece}`, type: "task", state: "active", priority: null }, ...m.work.blockedBy];
-  const page = load("agents", { motion: true });
+  const page = load("tower", { motion: true });
   await page.data(structuredClone(base));
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   const holes = () => page.$("#twSky").querySelectorAll(".tw-hole").length, canvas = page.$("#twFront"), ctx = canvas.getContext("2d");
   assert.equal(holes(), 2);
   await page.tick(500);
@@ -1113,13 +1155,13 @@ test("the Sky's orbit rests while its picture is hidden, and shown again draws t
     let n = paints();
     await page.tick(500);
     assert.ok(paints() > n + 3, "its orbit runs while the Sky is shown");
-    for (const other of ["#tabTower", "#tabNeeds", "#tabPick", "#tabModels"]) {
+    for (const other of ["#tabNeeds", "#tabPick", "#tabModels"]) {
       tab(page, other);
       n = paints();
       await page.tick(2000);
       assert.equal(paints(), n, `${other}: no frame of the orbit`);
     }
-    tab(page, "#tabSky");
+    tab(page, "#tabPic");
     assert.deepEqual(places(), before, "the same places at the same time");
     n = paints();
     await page.tick(500);
@@ -1154,7 +1196,7 @@ test("an agent's view: a ticket an agent filed says so, and whether it was appro
   // A view chosen, then drawn (a delivery with the words drawn draws nothing, so a tab press draws it).
   const view = async (thread) => {
     page.window.__rhythmTeam.view = { level: 2, p: base.project.collection, a: thread };
-    tab(page, "#tabSky");
+    tab(page, "#tabPic");
     return page.words(page.$("#detail"));
   };
   assert.match(await view("demo-filed-auto"), /Filed\s*By an agent · approved on its own/);
@@ -1183,10 +1225,28 @@ function another(feeds, thread, patch = {}, controls = {}) {
 }
 async function viewOf(page, x) {
   page.window.__rhythmTeam.view = { level: 2, p: x.project.collection, a: x.thread };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   return page.$("#detail");
 }
 const without = (change) => ({ ...change, request: undefined });
+
+test("supervision shows a recorded assessment and undoes only the selected managed archive", async () => {
+  const feeds = teamFeeds();
+  const k = feeds.team.dispatch;
+  k.supervision = { enabled: true, reviewed: AGO(4), finding: "healthy", pending: true };
+  k.hygiene = [{ thread: "fixture-retired", reason: "Settled and unused for seven days.", state: "confirmed", undo: true }];
+  const page = load("agents");
+  await page.data(feeds);
+  page.$(".sun").dispatch("click");
+  click(page.$("#crumbs"), "Orchestrator");
+  const detail = page.$("#detail");
+  assert.match(page.words(detail), /Last reviewed.*healthy/);
+  assert.match(page.words(detail), /Settled and unused for seven days/);
+  click(detail, "Undo archive");
+  await page.settle();
+  assert.equal(page.writes[0].name, "archive");
+  assert.deepEqual(without(page.writes[0].change), { connection: k.connection, thread: "fixture-retired", request: undefined, undo: true });
+});
 
 test("an agent's view: Archive is one tap for a session that holds nothing, and its toast's Undo unarchives it", async () => {
   const feeds = teamFeeds();
@@ -1204,7 +1264,7 @@ test("an agent's view: Archive is one tap for a session that holds nothing, and 
   assert.equal(name, "archive");
   assert.match(change.request, UUID);
   assert.deepEqual(without(change), { connection: x.connection, thread: x.thread, request: undefined });
-  assert.match(page.words(page.$("#toast")), /^Archived: Session · DEMO demo-done/);
+  assert.match(page.words(page.$("#toast")), /^Archived: \S+ · Session · DEMO demo-done/);
   click(page.$("#toast"), "Undo");
   await page.settle();
   const undo = page.writes[1];
@@ -1301,7 +1361,7 @@ test("Archive all finished: the Everything level counts the finished sessions it
   const page = load("agents");
   await page.data(feeds);
   page.window.__rhythmTeam.view = { level: 0, p: null, a: null };
-  tab(page, "#tabSky");
+  tab(page, "#tabPic");
   click(page.$("#detail"), "Archive all finished (2)");
   assert.equal(page.writes.length, 0);
   assert.match(page.words(page.$("#detail")), /Archive these 2 finished sessions\? They leave Agent Team and T3's list; T3 keeps each in its archive\./);
@@ -1321,7 +1381,7 @@ test("a session whose last run failed on a usage limit is drawn at the limit on 
   const later = new Date(Date.now() + 90 * 60000).toISOString();
   const limited = another(feeds, "demo-limited", { status: "failed", limit: { until: later, untilText: "15:20 UTC", from: "notice" } });
   const broken = another(feeds, "demo-broken", { status: "failed" });
-  const page = load("agents");
+  const page = load("tower");
   await page.data(feeds);
   // The sky: its view in the limit's words, and when usage is back.
   const detail = await viewOf(page, limited);
@@ -1329,7 +1389,7 @@ test("a session whose last run failed on a usage limit is drawn at the limit on 
   assert.match(page.words(detail), /Usage limit\s*its account or model is out of usage: back 15:20 UTC/);
   assert.match(page.words(await viewOf(page, broken)), /· stuck/);
   // The tower: plugged in, never on its back; the other one stuck.
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   await page.tick(50);
   const robot = (thread) => robots(page).find((r) => r.dataset.key === thread);
   assert.equal(robot(limited.thread).dataset.state, "limit");
@@ -1342,14 +1402,14 @@ test("a working robot shows how long its current turn has run, never its thread'
   const feeds = teamFeeds();
   const x = another(feeds, "demo-long-thread", { status: "running", createdAt: AGO(82 * 60 + 31), runStartedAt: AGO(4) });
   const resting = another(feeds, "demo-resting");
-  const page = load("agents");
+  const page = load("tower");
   await page.data(feeds);
   const detail = await viewOf(page, x);
   assert.match(page.words(detail), /This turn\s*working 4 min/);
   assert.match(page.words(detail), /Started\s*\S+/);
   assert.doesNotMatch(page.words(detail), /82h/);
   assert.match(page.words(await viewOf(page, resting)), /This turn\s*between turns/);
-  tab(page, "#tabTower");
+  tab(page, "#tabPic");
   await page.tick(50);
   const robot = robots(page).find((r) => r.dataset.key === x.thread);
   assert.match(robot.getAttribute("aria-label"), /, running, working 4 min$/);
@@ -1427,9 +1487,38 @@ test("Yours to close: a ticket in Review that is yours to close shows under its 
   assert.ok(page.words(block).startsWith("agent-demo: DEMO: Tidy the shed."), page.words(block));
   assert.match(block.querySelector("small").textContent, /^waiting \d+(?: min|h \d{2}m| days?) · It waits in Review for you to close\.$/);
   assert.ok(shed.work.close.since, "the feed gives when it entered Review");
-  // Open the ticket opens its star.
+  // Open the ticket opens its star, with the Projects board that shows it (version 22), for the app to open that board
+  // at it.
   click(block, "Open the ticket");
-  assert.deepEqual(page.opened.at(-1), ["star", shed.graphId]);
+  assert.deepEqual(page.opened.at(-1), ["star", shed.graphId, { beside: feeds.team.board.graphId }]);
+});
+
+test("Open the ticket and Ticket send the ticket with the Projects board that shows it; with no board named, the ticket alone", async () => {
+  const { feeds, shed } = shedFeeds();
+  const board = feeds.team.board.graphId;
+  const page = load("agents");
+  await page.data(feeds);
+  tab(page, "#tabNeeds");
+  // Every Open the ticket and Ticket under Needs you: each the ticket's star, with the board.
+  const links = buttons(page.$("#needs"), "Open the ticket").concat(buttons(page.$("#needs"), "Ticket"));
+  assert.ok(links.length >= 2, `several ticket links (${links.length})`);
+  for (const link of links) {
+    link.click();
+    const [kind, star, second] = page.opened.at(-1);
+    assert.equal(kind, "star");
+    assert.match(star, /^memory:memory:/);
+    assert.deepEqual(second, { beside: board });
+  }
+  assert.equal(page.writes.length, 0, "nothing is written");
+  // A feed that names no board: the ticket's star alone, as version 21 sent it.
+  const none = structuredClone(feeds);
+  delete none.team.board;
+  const plain = load("agents");
+  await plain.data(none);
+  tab(plain, "#tabNeeds");
+  const [block] = closeBlocks(plain);
+  click(block, "Open the ticket");
+  assert.deepEqual(plain.opened.at(-1), ["star", shed.graphId]);
 });
 
 test("Yours to close: the counts include it (Needs you, the summary, the card, the project's need you and its row), and Needs you for its project lists it", async () => {
@@ -1443,7 +1532,7 @@ test("Yours to close: the counts include it (Needs you, the summary, the card, t
   // The project's own view: its "N need you" link, and Needs you opened from it.
   for (const p of [page, without]) {
     team(p).view = { level: 1, p: "agent-demo", a: null };
-    tab(p, "#tabSky");
+    tab(p, "#tabPic");
   }
   const said = (p) => Number((p.words(p.$("#detail")).match(/(\d+) needs? you/) || [0, 0])[1]);
   assert.equal(said(page), said(without) + 1);
@@ -1459,7 +1548,7 @@ test("Yours to close: the counts include it (Needs you, the summary, the card, t
   // Everything, with nothing else of the project waiting on you: its row and its planet say it needs you for this ticket
   // alone, and without it they don't.
   const quiet = (f) => {
-    Object.assign(f.team, { decisions: [], ready: [], questions: [] });
+    Object.assign(f.team, { decisions: [], ready: [], questions: [], cards: [], charters: { suggestions: [], notices: [] } });
     for (const x of f.sessions.sessions) x.pendingRequests = 0;
     return f;
   };
@@ -1614,4 +1703,1153 @@ test("Close: refused, the reason shows and the line comes back; with edits off C
   await off.data(shedFeeds().feeds, { edits: false });
   tab(off, "#tabNeeds");
   assert.equal(buttons(closeBlocks(off)[0], "Close")[0].disabled, true);
+});
+
+// ---- Learn (version 26, migration 137): closing a goal asks whether it moved you toward the vision ----
+
+// A goal whose project has a charter (work.goal.learn.charter) asks at Close "Did this move you toward the vision?": Yes,
+// Partly, No or Too soon to tell, and an optional line. Close it waits for one of the four; Undo keeps it; the close write
+// carries it. A Done goal whose question waits (the team feed's learn) shows under Needs you with the same answers, and one
+// press sends {work, learn, line} after five seconds with Undo. A goal with no charter, and any other ticket, closes as
+// before.
+const LEARN_Q = "Did this move you toward the vision?";
+const LEARN_ANSWERS = ["Yes", "Partly", "No", "Too soon to tell"];
+const LEARNED = "DEMO the gate still drags.";
+const learnState = (fields = {}) => ({ charter: true, waits: false, answer: null, line: null, at: null, asks: 0, askAt: null, suggestion: null, unsuggested: null, ...fields });
+const asGoal = (m, learn) => {
+  m.work.goal = { doneLines: 2, report: [], lines: [{ line: 1, text: "DEMO the shed is swept.", state: "met" }, { line: 2, text: "DEMO the tools hang up.", state: "met" }], learn };
+  return m;
+};
+const picks = (root) => [...root.querySelectorAll("button[data-pick]")];
+const pressedPicks = (root) => picks(root).filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent);
+const WAITING_GOAL = "0c1d2e3f-4a5b-4c6d-8e7f-8091a2b3c4d5", FENCE_GOAL = "Milestone: the fence repair (DEMO)";
+const waitingLearn = (feeds, learn = learnState({ waits: true })) => {
+  feeds.team.learn = [{ work: WAITING_GOAL, graphId: `memory:memory:${WAITING_GOAL}`, title: FENCE_GOAL, project: "agent-demo", learn }];
+  return feeds;
+};
+const learnBlocks = (page) => page.$$(".team-decision").filter((b) => page.words(b).includes(LEARN_Q) && buttons(b, "Close it").length === 0);
+
+test("Yours to close: a goal whose project has a charter asks the Learn question; Close it waits for an answer, Undo keeps it, and the close write carries it", async () => {
+  const { feeds, shed } = shedFeeds();
+  asGoal(shed, learnState());
+  const page = load("agents");
+  await page.data(feeds);
+  tab(page, "#tabNeeds");
+  assert.match(page.words(closeBlocks(page)[0]), /waiting .* · It waits in Review for you to close\./);
+  click(closeBlocks(page)[0], "Close");
+  let block = closeBlocks(page)[0];
+  assert.ok(page.words(block).includes(LEARN_Q));
+  assert.deepEqual(picks(block).map((b) => b.textContent), LEARN_ANSWERS);
+  assert.deepEqual(pressedPicks(block), [], "none picked yet");
+  assert.ok(page.words(block).includes("A no or a partly becomes a suggested change of the project's charter, here under Needs you: it goes in only when you tap Apply."));
+  const input = block.querySelector("input");
+  input.value = "DEMO the shed is tidy.";
+  input.dispatch("input");
+  assert.equal(buttons(block, "Close it")[0].disabled, true, "Close it waits for an answer");
+  buttons(block, "Partly")[0].focus();
+  click(block, "Partly");
+  block = closeBlocks(page)[0];
+  assert.deepEqual(pressedPicks(block), ["Partly"]);
+  assert.equal(page.document.activeElement?.dataset?.pick, `${shed.id}:partly`, "the answer pressed keeps the focus");
+  assert.equal(buttons(block, "Close it")[0].disabled, false);
+  const line = block.querySelector(`input[data-learn="${shed.id}"]`);
+  assert.equal(line.maxLength, 280);
+  line.value = LEARNED;
+  line.dispatch("input");
+  // What is being written stays across a refresh.
+  await page.data(structuredClone(feeds));
+  tab(page, "#tabNeeds");
+  assert.equal(closeBlocks(page)[0].querySelector(`input[data-learn="${shed.id}"]`).value, LEARNED);
+  click(closeBlocks(page)[0], "Close it");
+  assert.match(page.words(closeBlocks(page)[0]), /Closing: “DEMO the shed is tidy\.” · Partly · Undo in the toast/);
+  // Undo: nothing is sent, and the answer, its line and the summary come back.
+  click(page.$("#toast"), "Undo");
+  await page.tick(6000);
+  assert.equal(page.writes.length, 0);
+  block = closeBlocks(page)[0];
+  assert.deepEqual(pressedPicks(block), ["Partly"]);
+  assert.equal(block.querySelector("input").value, "DEMO the shed is tidy.");
+  assert.equal(block.querySelector(`input[data-learn="${shed.id}"]`).value, LEARNED);
+  click(block, "Close it");
+  await page.tick(5000);
+  assert.deepEqual(page.writes, [{ name: "close", change: { work: shed.id, revision: shed.work.close.revision, summary: "DEMO the shed is tidy.", learn: "partly", line: LEARNED } }]);
+  assert.equal(closeBlocks(page).length, 0);
+});
+
+test("Yours to close: a goal whose project has no charter, and any other ticket, closes as before with no question; no line, no line sent", async () => {
+  const { feeds, shed } = shedFeeds();
+  asGoal(shed, null);
+  const page = load("agents");
+  await page.data(feeds);
+  tab(page, "#tabNeeds");
+  click(closeBlocks(page)[0], "Close");
+  assert.ok(!page.words(closeBlocks(page)[0]).includes(LEARN_Q));
+  assert.equal(picks(closeBlocks(page)[0]).length, 0);
+  const input = closeBlocks(page)[0].querySelector("input");
+  input.value = "DEMO swept.";
+  input.dispatch("input");
+  click(closeBlocks(page)[0], "Close it");
+  await page.tick(5000);
+  assert.deepEqual(page.writes, [{ name: "close", change: { work: shed.id, revision: shed.work.close.revision, summary: "DEMO swept." } }]);
+  // A goal with a charter, its answer picked and no line: the write has no line.
+  const again = shedFeeds();
+  asGoal(again.shed, learnState());
+  const other = load("agents");
+  await other.data(again.feeds);
+  tab(other, "#tabNeeds");
+  click(closeBlocks(other)[0], "Close");
+  const box = closeBlocks(other)[0].querySelector("input");
+  box.value = "DEMO swept.";
+  box.dispatch("input");
+  click(closeBlocks(other)[0], "Too soon to tell");
+  click(closeBlocks(other)[0], "Close it");
+  await other.tick(5000);
+  assert.deepEqual(other.writes, [{ name: "close", change: { work: again.shed.id, revision: again.shed.work.close.revision, summary: "DEMO swept.", learn: "later" } }]);
+});
+
+test("Needs you: a Done goal whose Learn question waits shows with the four answers; one press sends {work, learn, line} after five seconds with Undo; the counts include it", async () => {
+  const base = load("agents");
+  await base.data(teamFeeds());
+  const before = { needs: needCount(base), chip: chipNeeds(base) };
+  const feeds = waitingLearn(teamFeeds());
+  const page = load("agents");
+  await page.data(feeds);
+  tab(page, "#tabNeeds");
+  assert.deepEqual({ needs: needCount(page), chip: chipNeeds(page) }, { needs: before.needs + 1, chip: before.chip + 1 });
+  let [block] = learnBlocks(page);
+  assert.ok(block, "the Learn question's block");
+  assert.ok(page.words(block).startsWith(`agent-demo: ${FENCE_GOAL}`), page.words(block));
+  assert.ok(page.words(block).includes("You closed this goal without answering its Learn question."));
+  assert.deepEqual(picks(block).map((b) => b.textContent), LEARN_ANSWERS);
+  assert.ok(picks(block).every((b) => !b.hasAttribute("aria-pressed")), "a press sends: nothing is marked picked");
+  // Yes, taken back with Undo: nothing is sent and it still asks.
+  click(block, "Yes");
+  assert.match(page.words(page.$("#toast")), /^Recording “Yes”\s?Undo$/);
+  click(page.$("#toast"), "Undo");
+  await page.tick(6000);
+  assert.equal(page.writes.length, 0);
+  [block] = learnBlocks(page);
+  // The line, then No: after five seconds the close write with the line; the block leaves and the counts with it.
+  const line = block.querySelector(`input[data-learn="${WAITING_GOAL}"]`);
+  line.value = LEARNED;
+  line.dispatch("input");
+  click(learnBlocks(page)[0], "No");
+  assert.ok(page.words(learnBlocks(page)[0]).includes("Recording “No” · Undo in the toast"));
+  assert.ok(buttons(learnBlocks(page)[0], "Yes")[0].disabled, "nothing more to press while it records");
+  await page.tick(4900);
+  assert.equal(page.writes.length, 0, "nothing before the five seconds");
+  await page.tick(100);
+  assert.deepEqual(page.writes, [{ name: "close", change: { work: WAITING_GOAL, learn: "no", line: LEARNED } }]);
+  assert.equal(learnBlocks(page).length, 0);
+  assert.equal(needCount(page), before.needs);
+  // The next delivery, read before the answer, still lists it: still out. The one after has it answered: still out.
+  await page.data(structuredClone(feeds));
+  assert.equal(learnBlocks(page).length, 0);
+  const answered = structuredClone(feeds);
+  answered.team.learn = [];
+  await page.data(answered);
+  assert.equal(learnBlocks(page).length, 0);
+  assert.equal(page.writes.length, 1);
+});
+
+test("Needs you: a too soon to tell whose day has come says so; a refused answer shows its reason and asks again; with edits off the answers are drawn but not used", async () => {
+  const refusal = "Only the owner answers whether a goal moved them toward the vision, on the app: an AI client may not answer it for them";
+  const page = load("agents", { reply: (name) => (name === "close" ? { ok: false, reason: refusal } : null) });
+  await page.data(waitingLearn(teamFeeds(), learnState({ waits: true, answer: "later", asks: 1, at: "2026-09-01T10:00:00Z", askAt: "2026-11-30T08:00:00Z" })));
+  tab(page, "#tabNeeds");
+  assert.ok(page.words(learnBlocks(page)[0]).includes("Its day has come: you said it was too soon to tell."));
+  click(learnBlocks(page)[0], "Too soon to tell");
+  await page.tick(5000);
+  assert.equal(page.words(page.$("#toast")), refusal);
+  assert.equal(learnBlocks(page).length, 1, "asked again");
+  assert.equal(buttons(learnBlocks(page)[0], "Yes")[0].disabled, false);
+  const off = load("agents");
+  await off.data(waitingLearn(teamFeeds()), { edits: false });
+  tab(off, "#tabNeeds");
+  for (const label of LEARN_ANSWERS) assert.equal(buttons(learnBlocks(off)[0], label)[0].disabled, true, label);
+  assert.equal(learnBlocks(off)[0].querySelector("input").disabled, true);
+});
+
+test("A waiting Learn question counts for its project: its need you, Needs you for it, and its row when nothing else waits", async () => {
+  const page = load("agents"), without = load("agents");
+  await page.data(waitingLearn(teamFeeds()));
+  await without.data(teamFeeds());
+  for (const p of [page, without]) {
+    team(p).view = { level: 1, p: "agent-demo", a: null };
+    tab(p, "#tabPic");
+  }
+  const said = (p) => Number((p.words(p.$("#detail")).match(/(\d+) needs? you/) || [0, 0])[1]);
+  assert.equal(said(page), said(without) + 1);
+  const n = said(page);
+  click(page.$("#detail"), n + (n === 1 ? " needs you" : " need you"));
+  assert.equal(team(page).needProject, "agent-demo");
+  assert.equal(learnBlocks(page).length, 1);
+  team(page).needProject = "another-demo";
+  tab(page, "#tabNeeds");
+  assert.equal(learnBlocks(page).length, 0);
+  // With nothing else of the project waiting on you, its row says it needs you for this question alone.
+  const quiet = (f) => {
+    Object.assign(f.team, { decisions: [], ready: [], questions: [], cards: [], charters: { suggestions: [], notices: [] } });
+    for (const x of f.sessions.sessions) x.pendingRequests = 0;
+    f.work.memories = f.work.memories.filter((m) => !m.work.close?.ok);
+    return f;
+  };
+  const alone = load("agents"), neither = load("agents");
+  await alone.data(quiet(waitingLearn(teamFeeds())));
+  await neither.data(quiet(teamFeeds()));
+  const row = (p) => [...p.$("#detail").querySelectorAll(".team-row")].find((r) => p.words(r).startsWith("agent-demo"));
+  assert.match(alone.words(row(alone)), /needs you$/);
+  assert.doesNotMatch(neither.words(row(neither)), /needs you$/);
+  assert.equal(needCount(alone), 1);
+});
+
+// A key card an agent opened in its thread (T3's request_secret; the fixture's second lead holds one): Needs you lists it
+// after the questions with its label, who asks and Open in T3, and nothing on the page answers it; the counts, the
+// project's "need you" and the lead's line include it.
+test("a key card: listed after the questions with its label and Open in T3, never answered here; the counts and the lead's line include it", async () => {
+  const { page, team: t } = await agents();
+  tab(page, "#tabNeeds");
+  const c = t.cards[0];
+  const blocks = page.$$(".team-decision");
+  const box = blocks.find((b) => page.words(b).includes("A key card waits in T3"));
+  assert.ok(box, "the key card's block");
+  assert.ok(page.words(box).startsWith(`${c.project}: ${c.label}`), page.words(box));
+  assert.match(page.words(box), /· Lead · waiting /);
+  assert.match(page.words(box), /a key goes into T3's card and nowhere else/);
+  assert.ok(blocks.indexOf(box) > blocks.findIndex((b) => b.querySelectorAll(".team-part").length === 3), "after the question");
+  assert.equal(box.querySelectorAll("textarea").length + box.querySelectorAll(".team-option").length + buttons(box, "Confirm").length, 0, "no answer from here");
+  click(box, "Open in T3 ↗");
+  assert.deepEqual(page.opened.at(-1), ["link", c.link]);
+  assert.equal(page.writes.length, 0);
+  // Without the card: one fewer under Needs you, on the summary and on the project's line; the lead neither waits nor says so.
+  const feeds = teamFeeds();
+  feeds.team.cards = [];
+  for (const p of feeds.team.leadership) for (const l of p.leads) if (l.thread === c.thread) Object.assign(l, { asksOwner: false, asksOwnerSince: null });
+  const without = load("agents");
+  await without.data(feeds);
+  tab(without, "#tabNeeds");
+  assert.equal(needCount(page), needCount(without) + 1);
+  assert.equal(chipNeeds(page), chipNeeds(without) + 1);
+  for (const p of [page, without]) {
+    team(p).view = { level: 1, p: c.project, a: null };
+    tab(p, "#tabPic");
+  }
+  const said = (p) => Number((p.words(p.$("#detail")).match(/(\d+) needs? you/) || [0, 0])[1]);
+  assert.equal(said(page), said(without) + 1);
+  assert.match(page.words(page.$("#detail")), /waiting for a key from you for /);
+  assert.doesNotMatch(without.words(without.$("#detail")), /waiting for a key from you/);
+  // A reader that gets no label (an AI client's feed) sees the card without it.
+  const unnamed = teamFeeds();
+  unnamed.team.cards[0].label = null;
+  const plain = load("agents");
+  await plain.data(unnamed);
+  tab(plain, "#tabNeeds");
+  assert.ok(plain.$$(".team-decision").some((b) => plain.words(b).startsWith(`${c.project}: A key card waits in T3`)));
+});
+
+// ---- one shared core, two views ----
+
+// The team feed's views as the fixture holds them (the engine's TeamViews order): the Sky, then the Tower.
+const viewsOf = (feeds) => feeds.team.views;
+const row = (page) => [...page.$("#views").children].map((n) => `${n.textContent}${n.getAttribute("aria-current") === "page" ? " (this)" : ""}${n.localName === "button" ? " [tap]" : ""}`);
+
+test("the assembler: the core is in each view's page once, the same, each slot holding that view's own part", () => {
+  assert.equal(packCore("hello\n  // @source design note\n  // continuation\n  work();\n  // keep"), "hello\n\n  work();\n  // keep");
+  const core = packCore(starterFile("team-core.html")).replace("/* account role controls */", () => starterFile("account-roles.js"));
+  const pieces = core.split("\n").reduce((acc, line) => {
+    if (Object.values(SLOTS).includes(line.trim())) acc.push([]); else acc.at(-1).push(line);
+    return acc;
+  }, [[]]).map((lines) => lines.join("\n"));
+  assert.equal(pieces.length, 4, "three slots: style, picture, script");
+  const pages = Object.fromEntries(VIEWS.map((v) => [v, own(v)]));
+  for (const [view, html] of Object.entries(pages)) {
+    let at = 0;
+    for (const piece of pieces.filter(Boolean)) {
+      assert.equal(html.split(piece).length - 1, 1, `${view}: a part of the core once`);
+      assert.ok(html.indexOf(piece) >= at, `${view}: the core's parts in order`);
+      at = html.indexOf(piece) + piece.length;
+    }
+    for (const slot of Object.values(SLOTS)) assert.ok(!html.includes(slot), `${view}: no slot left`);
+    const { style, picture, script } = parts(starterFile(`${view}.html`));
+    for (const part of [style, picture, script]) assert.equal(html.split(part).length - 1, 1, `${view}: its own part once`);
+  }
+  // Nothing of one view is on the other's page: the Sky's map and the Tower's root each on its own.
+  assert.deepEqual([pages.agents.includes('id="map"'), pages.agents.includes('id="twRoot"')], [true, false]);
+  assert.deepEqual([pages.tower.includes('id="map"'), pages.tower.includes('id="twRoot"')], [false, true]);
+  // A view is one style, its picture, then one script, and nothing else; the core holds each slot once.
+  assert.throws(() => parts("<p>before</p><style></style><script></script>"));
+  assert.throws(() => parts("<style></style><style></style><script></script>"));
+  assert.throws(() => compose(core + "\n/* view script */\n", starterFile("tower.html")));
+  assert.equal(compose("a\n  /* view style */\nb\n<!-- view picture -->\nc\n    /* view script */", "<style>\nS\n</style>\nP\n<script>\nJ\n</script>\n"), "a\nS\nb\nP\nc\nJ");
+});
+
+test("the View row: the installed views, this one marked; a tap opens the other's dashboard in place; none to switch to, no row", async () => {
+  for (const [view, mine, other] of [["agents", "Sky", "Tower"], ["tower", "Tower", "Sky"]]) {
+    const { page, feeds } = await agents({}, view);
+    const views = viewsOf(feeds), self = views.find((v) => v.label === mine), to = views.find((v) => v.label === other);
+    assert.deepEqual(row(page), ["View:", "Sky" + (mine === "Sky" ? " (this)" : " [tap]"), "Tower" + (mine === "Tower" ? " (this)" : " [tap]")], view);
+    assert.equal(page.$("#views").hidden, false);
+    // Marked by this page's own dashboard when the app names it (a delivery whose words changed, so it is drawn).
+    const named = structuredClone(feeds);
+    named.team.doneThisWeek += 1;
+    await page.data(named, { dashboard: { id: self.id, version: 2, title: self.title } });
+    assert.deepEqual(row(page).filter((x) => x.endsWith("(this)")), [`${mine} (this)`]);
+    // A copy saved by hand, its own id not listed: shown as this view, every listed one a tap away.
+    const copy = structuredClone(named);
+    copy.team.doneThisWeek += 1;
+    await page.data(copy, { dashboard: { id: "abababab-0000-4000-8000-0000000000ff", version: 1, title: "DEMO my copy" } });
+    assert.deepEqual(row(page), ["View:", `${mine} (this)`, "Sky [tap]", "Tower [tap]"], `${view}: a copy`);
+    click(page.$("#views"), other);
+    assert.deepEqual(page.opened.at(-1), ["star", to.graphId], `${view}: opens ${other} through the app's openStar`);
+    assert.equal(page.writes.length, 0, "a view is opened, nothing is written");
+    // Only this view installed: nothing to switch to, so no row.
+    const alone = structuredClone(feeds);
+    alone.team.views = [self];
+    await page.data(alone, { dashboard: { id: self.id, version: 2, title: self.title } });
+    assert.equal(page.$("#views").hidden, true, `${view}: alone`);
+    // None listed (a page saved by hand, or an older engine): no row either.
+    const none = structuredClone(feeds);
+    delete none.team.views;
+    await page.data(none, { dashboard: { id: self.id, version: 2, title: self.title } });
+    assert.equal(page.$("#views").hidden, true, `${view}: none listed`);
+  }
+});
+
+test("the View row takes a later view by its install alone, in the feed's order, and four fit a phone's line", async () => {
+  const { page, feeds } = await tower();
+  const more = structuredClone(feeds);
+  // A view this core has never heard of: the row shows it from the feed, with no change here.
+  more.team.views.push({ view: "planets", label: "Planets", id: "abababab-0000-4000-8000-000000000003", graphId: "rhythm:dashboard:abababab-0000-4000-8000-000000000003", title: "Agents · Planets" },
+    { view: "world", label: "World", id: "abababab-0000-4000-8000-000000000004", graphId: "rhythm:dashboard:abababab-0000-4000-8000-000000000004", title: "Agents · World" });
+  await page.data(more);
+  assert.deepEqual(row(page), ["View:", "Sky [tap]", "Tower (this)", "Planets [tap]", "World [tap]"]);
+  click(page.$("#views"), "Planets");
+  assert.deepEqual(page.opened.at(-1), ["star", "rhythm:dashboard:abababab-0000-4000-8000-000000000003"]);
+  // Short names in one row that wraps rather than scrolls (measured in Chromium at 360 pixels: one line).
+  assert.match(page.styles, /\.team-views \{ display: flex; align-items: center; gap: 4px 6px; flex-wrap: wrap;/);
+});
+
+test("parity: Needs you, Pick up, Models and every level under the picture are the same on the Sky and the Tower", async () => {
+  const { page: sky, feeds } = await agents();
+  const { page: tw } = await tower();
+  for (const pane of ["#paneNeeds", "#panePick", "#paneModels"])
+    assert.equal(timeless(tw.words(tw.$(pane))), timeless(sky.words(sky.$(pane))), pane);
+  assert.equal(tw.words(tw.$("#summary")), sky.words(sky.$("#summary")));
+  assert.deepEqual([...tw.$("#pause").querySelectorAll("button")].map((b) => b.textContent), [...sky.$("#pause").querySelectorAll("button")].map((b) => b.textContent));
+  // Every level: Everything, each project, Personal, Outside T3, the orchestrator, and each agent.
+  const levels = [{ level: 0, p: null, a: null }, ...[...feeds.team.projects.map((p) => p.slug), "agent-handoffs", "outside", "@orchestrator"].map((p) => ({ level: 1, p, a: null }))];
+  for (const x of feeds.sessions.sessions) levels.push({ level: 2, p: null, a: x.thread });
+  for (const v of levels) {
+    for (const page of [sky, tw]) {
+      const a = v.a && page.window.__rhythmTeam;
+      page.window.__rhythmTeam.view = { ...v, p: v.p ?? null };
+      if (a) {
+        // An agent's level hangs from its place: the core finds it from the sessions it drew.
+        const s = feeds.sessions.sessions.find((x) => x.thread === v.a);
+        page.window.__rhythmTeam.view.p = s.dispatch?.role === "orchestrator" ? "@orchestrator" : s.project?.collection === "agent-handoffs" ? "agent-handoffs" : s.project?.collection;
+      }
+      tab(page, "#tabPic");
+    }
+    assert.deepEqual(view(tw), view(sky), JSON.stringify(v));
+    assert.equal(tw.words(tw.$("#crumbs")), sky.words(sky.$("#crumbs")), JSON.stringify(v));
+    assert.equal(timeless(tw.words(tw.$("#tl"))), timeless(sky.words(sky.$("#tl"))), JSON.stringify(v));
+  }
+});
+
+test("a session has the same name on every view: the kit's, in the list, on its view, and on its robot", async () => {
+  const { page: sky, feeds } = await agents();
+  const { page: tw } = await tower();
+  // The orchestrator is Sol; every robot's label leads with its name.
+  const named = new Map(robots(tw).map((b) => [b.dataset.key, b.getAttribute("aria-label").split(",")[0]]));
+  assert.ok(named.size >= 5);
+  assert.equal(named.get(feeds.sessions.sessions.find((x) => x.dispatch?.role === "orchestrator").thread), "Sol");
+  assert.equal(new Set(named.values()).size, named.size, "no two robots share a name");
+  for (const [key, name] of named) {
+    if (key.startsWith("lane:") || key.startsWith("outside:")) continue;
+    // Each agent's own view, on either page, is headed by the same name.
+    for (const page of [sky, tw]) {
+      const s = feeds.sessions.sessions.find((x) => x.thread === key);
+      page.window.__rhythmTeam.view = { level: 2, p: s.dispatch?.role === "orchestrator" ? "@orchestrator" : s.project?.collection === "agent-handoffs" ? "agent-handoffs" : s.project?.collection, a: key };
+      tab(page, "#tabPic");
+      assert.ok(page.words(page.$("#detail")).startsWith(`${name} · `), `${name}: ${page.words(page.$("#detail")).slice(0, 60)}`);
+      assert.ok(page.words(page.$("#crumbs")).includes(`${name}:`), `${name}: its crumb`);
+    }
+  }
+  // In the lists: a project's rows name each of its agents as the tower does.
+  const project = feeds.team.projects[0].slug;
+  for (const page of [sky, tw]) { page.window.__rhythmTeam.view = { level: 1, p: project, a: null }; tab(page, "#tabPic"); }
+  const rows = (page) => [...page.$("#detail").querySelectorAll("button.team-go")].map((b) => b.textContent);
+  assert.deepEqual(rows(tw), rows(sky));
+  const inProject = feeds.sessions.sessions.filter((x) => x.project?.collection === project && x.dispatch?.role !== "orchestrator").map((x) => named.get(x.thread)).filter(Boolean);
+  assert.ok(inProject.length >= 3);
+  for (const name of inProject) assert.ok(rows(sky).some((t) => t.startsWith(`${name} · `)), `${name} in the project's rows`);
+});
+
+test("the robot kit is the core's: the Tower draws every robot with it, and Sol is the kit's jetpack robot", async () => {
+  // The kit's code and paint are in the core, so on every view's page; the Tower's own script draws none of its own.
+  const core = starterFile("team-core.html"), towerOwn = starterFile("tower.html");
+  for (const piece of ["const kit = (() => {", "function robot(o) {", "function sol(o = {}) {", "function names(as, ps, sun) {", 'id="twHeadA"', 'id="twBodyB"', 'id="twFlame"'])
+    assert.ok(core.includes(piece) && !towerOwn.includes(piece), piece);
+  for (const view of VIEWS) assert.ok(own(view).includes("const kit = (() => {"), view);
+  const { page } = await tower();
+  // Sol hovers on its flame, as the kit draws it.
+  const sol = robots(page).find((b) => b.dataset.role === "Orchestrator");
+  assert.ok(sol.innerHTML.includes('class="tw-flame"') && sol.innerHTML.includes("url(#twSun)"));
+});
+
+test("a view's settings: a switch a view adds is drawn under its picture's timeline and read with settingOf; with none, nothing is drawn", async () => {
+  const { page } = await tower();
+  assert.equal(page.$("#viewSettings").hidden, true, "the Tower adds none today");
+  const patched = load("tower", { patch: (html) => html.replace("    const VIEW = {\n      key: \"tower\",",
+    "    setting(\"demo\", \"DEMO a switch\", true, \"DEMO what it does\");\n    window.__setting = () => settingOf(\"demo\");\n    const VIEW = {\n      key: \"tower\",") });
+  await patched.data(teamFeeds());
+  assert.equal(patched.$("#viewSettings").hidden, false);
+  assert.match(patched.words(patched.$("#viewSettings")), /^Tower settings\s*DEMO a switch\s*DEMO what it does\s*On/);
+  assert.equal(patched.window.__setting(), true);
+  const sw = patched.$("#viewSettings").querySelector(".team-switch");
+  assert.equal(sw.getAttribute("aria-checked"), "true");
+  sw.click();
+  assert.equal(patched.window.__setting(), false);
+  assert.equal(patched.$("#viewSettings").querySelector(".team-switch").getAttribute("aria-checked"), "false");
+  assert.equal(patched.writes.length, 0, "a setting writes nothing");
+});
+
+test("the Tower's card: the counts over a small tower, its floors' windows in their colours of state and Sol by the roof; no controls", async () => {
+  const page = load("tower", { card: true });
+  await page.data(teamFeeds(), { mode: "card" });
+  assert.match(page.words(page.document.body), /^\d+ running · \d+ need you · \d+ to pick up · 1 out of usage$/);
+  const card = page.$(".team-card");
+  assert.match(card.getAttribute("aria-label"), /^Agent Team: \d+ running, \d+ need you/);
+  assert.equal(card.querySelectorAll("button").length + card.querySelectorAll("select").length + card.querySelectorAll("input").length, 0);
+  assert.ok(card.innerHTML.includes("url(#twSun)"), "Sol, the kit's jetpack robot");
+  assert.ok(page.$("#kitPaint"), "the kit's paint stays for the card");
+  // The Sky's card is the tiny sky as before.
+  const sky = load("agents", { card: true });
+  await sky.data(teamFeeds(), { mode: "card" });
+  assert.ok(sky.$(".team-card").innerHTML.includes("url(#cardSun)"));
+});
+
+// ---- tilt: the app hands the Tower the phone's tilt (rhythm.onTilt); each robot slides along its own floor and walks back ----
+
+// Where the Tower keeps each robot now ({x, home, to}), by key; a robot's room (its floor's SVG) and that room's width.
+const placed = (page) => team(page).tower.at();
+const roomOf = (b) => b.closest("svg");
+const widthOf = (svg) => Number(svg.getAttribute("viewBox").split(" ")[2]);
+const lying = (b) => b.classList.contains("tw-spin");
+// Drawn stuck: on its back, or an outline whose claim ran out (Outside T3).
+const fixed = (b) => lying(b) || b.classList.contains("tw-bad");
+// A session failing now: stuck.
+const fail = (s) => Object.assign(s, { status: "failed", updatedAt: new Date().toISOString() });
+const onStage = (b) => b.dataset.y !== "64";
+// The Tower on the fixture's feeds (changed by `patch` first), shown, with the app reading tilt on this device.
+async function tilting(patch, options = {}) {
+  const feeds = teamFeeds();
+  patch?.(feeds);
+  const page = load("tower", { motion: true, ...options });
+  await page.data(feeds);
+  await page.tilt({ available: true, on: true });
+  return { page, feeds };
+}
+// Every robot that may move stands in its place, at rest.
+function home(page, why) {
+  for (const [key, p] of Object.entries(placed(page))) assert.deepEqual([key, p.x, p.to], [key, p.home, null], why);
+  assert.equal(robots(page).filter((b) => b.classList.contains("tw-walking")).length, 0, why);
+}
+
+test("tilt: the Tower asks once, when first shown; the Sky, the card and an app without tilt never do; its switch shows only where the app reads tilt", async () => {
+  const page = load("tower", { motion: true });
+  assert.equal(page.asked(), 0, "not before it is drawn");
+  await page.data(teamFeeds());
+  assert.equal(page.asked(), 1);
+  assert.equal(page.$("#viewSettings").hidden, true, "nothing to switch until the app answers");
+  tab(page, "#tabNeeds");
+  tab(page, "#tabPic");
+  await page.data(teamFeeds());
+  assert.equal(page.asked(), 1, "once");
+  // An iPhone or a computer: the app reads no tilt there, and the Tower is as it was.
+  await page.tilt({ available: false, on: true });
+  assert.equal(page.$("#viewSettings").hidden, true);
+  await page.tilt({ available: true, on: true });
+  assert.equal(page.$("#viewSettings").hidden, false);
+  assert.match(page.words(page.$("#viewSettings")), /^Tower settings\s*Tilt the phone\s*Turn the phone and the robots slide to its low side\.\s*On\s*The app keeps this switch on this device, for this dashboard\.$/);
+  assert.equal(page.$("#viewSettings").querySelector(".team-switch").getAttribute("aria-checked"), "true");
+  const sky = load("agents", { motion: true });
+  await sky.data(teamFeeds());
+  assert.equal(sky.asked(), 0, "the Sky asks for none");
+  const card = load("tower", { card: true, motion: true });
+  await card.data(teamFeeds(), { mode: "card" });
+  assert.equal(card.asked(), 0, "the card asks for none");
+  const older = load("tower", { motion: true, tilt: false });
+  await older.data(teamFeeds());
+  assert.equal(older.$("#viewSettings").hidden, true, "an app without tilt: as before");
+});
+
+test("tilt: each robot slides along its own floor to the low side and piles against its low wall, a stuck one stays as it lies; level again they walk back; never drawn again, nothing sent", async () => {
+  const { page } = await tilting((f) => fail(f.sessions.sessions.find((x) => x.thread === "thread-demo-twin-b")));
+  const drawn = robots(page), built = team(page).tower.built, start = placed(page);
+  const fallen = drawn.filter(lying);
+  assert.equal(fallen.length, 1, "one robot on its back: stuck");
+  const rooms = new Map();
+  for (const b of drawn) rooms.set(roomOf(b), [...(rooms.get(roomOf(b)) || []), b]);
+  // A lean under the threshold is no tilt.
+  await page.tilt({ available: true, on: true, x: 0.2, y: 0.98 });
+  await page.tick(2000);
+  home(page, "a small lean");
+  for (const [side, x] of [[1, 0.7], [-1, -0.7]]) {
+    await page.tilt({ available: true, on: true, x, y: 0.7 });
+    await page.tick(200);
+    assert.ok(Object.values(placed(page)).some((p) => p.to !== null), "on their way");
+    await page.tick(5000);
+    const now = placed(page);
+    let moved = 0;
+    for (const [svg, bs] of rooms) {
+      const W = widthOf(svg), free = bs.filter((b) => !fixed(b)).sort((p, q) => (now[q.dataset.key].home - now[p.dataset.key].home) * side);
+      free.forEach((b, i) => {
+        const p = now[b.dataset.key];
+        assert.equal(p.to, null, "at rest");
+        assert.ok(p.x >= 4 && p.x <= W - 4, "inside its own room");
+        assert.ok(side * (p.x - p.home) >= 0, "never uphill");
+        if (Math.abs(p.x - p.home) > 1) moved++;
+        // Piled against the low wall, in the order they stood, side by side.
+        if (i === 0 && !onStage(b) && !bs.some(fixed)) assert.ok(side > 0 ? p.x >= W - 26 : p.x <= 26, `against the low wall: ${p.x} of ${W}`);
+        if (i > 0 && !onStage(b)) {
+          const gap = side * (now[free[i - 1].dataset.key].x - p.x);
+          assert.ok(gap >= 20, `side by side, never on top of each other: ${gap}`);
+        }
+      });
+    }
+    assert.ok(moved >= 4, `the robots slid (${moved})`);
+    for (const b of drawn.filter(fixed)) assert.equal(now[b.dataset.key].x, start[b.dataset.key].x, "a stuck robot stays where it is");
+    for (const b of fallen) {
+      assert.deepEqual([b.dataset.state, b.dataset.pose, b.classList.contains("tw-spin")], ["stuck", "down", true], "on its back, as it was");
+    }
+    // A lean between the two thresholds keeps them where they are.
+    await page.tilt({ available: true, on: true, x: side * 0.25, y: 0.97 });
+    await page.tick(1000);
+    assert.deepEqual(placed(page), now, "a smaller lean keeps them piled");
+    // Level again (held upright, or lying flat): they walk back to their places.
+    await page.tilt({ available: true, on: true, x: 0, y: side > 0 ? 1 : 0 });
+    await page.tick(300);
+    assert.ok(robots(page).some((b) => b.classList.contains("tw-walking")), "they walk back on their wheels");
+    await page.tick(8000);
+    home(page, "level again");
+  }
+  assert.deepEqual(robots(page), drawn, "the same robots: the floors are never drawn again for tilt");
+  assert.equal(team(page).tower.built, built);
+  assert.deepEqual([page.writes, page.opened, page.switched], [[], [], []], "tilting sends nothing");
+});
+
+test("tilt: a real change shows at once while the phone is turned, the others already in their piles; one that arrives rolls in first", async () => {
+  const { page, feeds } = await tilting();
+  await page.tilt({ available: true, on: true, x: 0.8, y: 0.6 });
+  await page.tick(5000);
+  const worker = "thread-demo-child", failed = structuredClone(feeds);
+  fail(failed.sessions.sessions.find((x) => x.thread === worker));
+  await page.data(failed);
+  const now = placed(page), el = robots(page).find((b) => b.dataset.key === worker);
+  assert.deepEqual([el.dataset.state, el.classList.contains("tw-spin")], ["stuck", true], "stuck at once");
+  assert.equal(now[worker].x, now[worker].home, "on its back in its place, under its alarm");
+  assert.ok(Object.values(now).every((p) => p.to === null), "no robot needs a frame to get there");
+  assert.ok(Object.entries(now).filter(([k, p]) => k !== worker && p.x > p.home + 1).length >= 3, "the others already piled");
+  // A session that comes while the phone is turned rolls in to its place, then slides to the low side.
+  const more = structuredClone(failed), twin = more.sessions.sessions.find((x) => x.thread === "thread-demo-twin-b");
+  more.sessions.sessions.push({ ...structuredClone(twin), thread: "thread-demo-new", title: "DEMO a new one", status: "running", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  await page.data(more);
+  assert.deepEqual(team(page).tower.played.slice(-1), ["arrive"]);
+  await page.tick(9000);
+  const arrived = placed(page)["thread-demo-new"];
+  assert.ok(arrived && arrived.to === null && arrived.x > arrived.home + 1, "arrived, then slid");
+});
+
+test("tilt: with the switch off, or less motion, nothing moves; the switch on the page tells the app, which keeps it", async () => {
+  const { page } = await tilting();
+  await page.tilt({ available: true, on: true, x: 0.7, y: 0.7 });
+  await page.tick(5000);
+  assert.ok(Object.values(placed(page)).some((p) => p.x > p.home + 1));
+  click(page.$("#viewSettings"), "On");
+  assert.deepEqual(page.switched, [false], "the app is told");
+  assert.equal(page.$("#viewSettings").querySelector(".team-switch").getAttribute("aria-checked"), "false");
+  await page.tick(8000);
+  home(page, "switched off: they walk back");
+  // The app answers with the switch off: any reading is level.
+  await page.tilt({ available: true, on: false });
+  await page.tilt({ available: true, on: false, x: 0.9, y: 0.4 });
+  await page.tick(3000);
+  home(page, "off");
+  click(page.$("#viewSettings"), "Off");
+  assert.deepEqual(page.switched, [false, true]);
+  assert.equal(page.writes.length, 0, "a write is never made for it");
+  // Less motion asked for: they stay in their places, and the switch says why.
+  const { page: still } = await tilting(undefined, { motion: false });
+  await still.tilt({ available: true, on: true, x: 0.9, y: 0.4 });
+  await still.tick(3000);
+  home(still, "less motion");
+  assert.match(still.words(still.$("#viewSettings")), /Off while your device asks for less motion\./);
+});
+
+test("tilt: nothing moves while the Tower is unseen (another tab, a hidden document); seen again, they go on to where the tilt puts them", async () => {
+  const { page } = await tilting();
+  await page.tilt({ available: true, on: true, x: 0.7, y: 0.7 });
+  await page.tick(48);
+  tab(page, "#tabNeeds");
+  const mid = placed(page);
+  assert.equal(team(page).tower.busy(), 0, "another tab: no frame");
+  await page.tilt({ available: true, on: true, x: -0.7, y: 0.7 });
+  await page.tick(3000);
+  assert.deepEqual(placed(page), mid, "nothing moved on another tab");
+  tab(page, "#tabPic");
+  await page.tick(6000);
+  const left = placed(page);
+  assert.ok(Object.values(left).every((p) => p.to === null && p.x <= p.home) && Object.values(left).some((p) => p.x < p.home - 1), "to the low side of now");
+  const visibility = (hidden) => { page.document.hidden = hidden; for (const fn of page.document.listeners.visibilitychange) fn(); };
+  visibility(true);
+  await page.tilt({ available: true, on: true, x: 0, y: 1 });
+  await page.tick(3000);
+  assert.equal(team(page).tower.busy(), 0, "hidden: no frame");
+  assert.deepEqual(placed(page), left, "nothing moved while hidden");
+  visibility(false);
+  await page.tick(9000);
+  home(page, "seen again, level");
+});
+
+test("tilt: when the app says it can't read the phone now (a tilt message with no x), no robot stays against a wall on the old reading; they walk back, and the next reading moves them again", async () => {
+  const { page } = await tilting();
+  await page.tilt({ available: true, on: true, x: -0.8, y: 0.6 });
+  await page.tick(5000);
+  assert.ok(Object.values(placed(page)).some((p) => p.x < p.home - 1), "piled against the left walls");
+  await page.tilt({ available: true, on: true });
+  await page.tick(300);
+  assert.ok(robots(page).some((b) => b.classList.contains("tw-walking")), "they walk back on their wheels");
+  await page.tick(8000);
+  home(page, "no reading: level");
+  assert.equal(team(page).tower.tilt().x, 0);
+  await page.tilt({ available: true, on: true, x: -0.8, y: 0.6 });
+  await page.tick(5000);
+  assert.ok(Object.values(placed(page)).some((p) => p.x < p.home - 1), "the next reading slides them again");
+  assert.deepEqual([page.writes, page.opened, page.switched], [[], [], []], "nothing sent");
+});
+
+// ---- picked up: a finger or the mouse moves a robot about the Tower; let go, it goes home. Play only ----
+
+// Boxes for the Tower, as a browser would lay it out at half size: the tower 20 to 420 across, its rooms one under another.
+// Then a finger (pointer 1) pressed on a robot, moved by so many pixels from there, and lifted.
+const HALF = 0.5;
+function finger(page) {
+  const rooms = () => [...floors(page).querySelectorAll("svg")].filter((x) => x.querySelector("[data-key]"));
+  page.document.boxOf = (el) => {
+    if (el.id === "twTower") return { x: 20, y: 100, width: 400, height: 4000 };
+    const i = el.localName === "svg" ? rooms().indexOf(el) : -1;
+    return i < 0 ? null : { x: 60, y: 200 + i * 90, width: widthOf(el) * HALF, height: Number(el.getAttribute("viewBox").split(" ")[3]) * HALF };
+  };
+  const at = { x: 0, y: 0, el: null };
+  const send = (type, extra = {}) => page.document.dispatch(type, { target: at.el, pointerId: 1, isPrimary: true, pointerType: "touch", button: 0, buttons: type === "pointerup" ? 0 : 1, clientX: at.x, clientY: at.y, ...extra });
+  return {
+    send,
+    async press(b, extra) {
+      const room = roomOf(b).getBoundingClientRect(), p = placed(page)[b.dataset.key];
+      Object.assign(at, { el: b, x: room.x + (p ? p.x : 30) * HALF, y: room.y + 40 * HALF });
+      send("pointerdown", extra);
+      await page.settle();
+    },
+    async move(dx, dy, extra) {
+      at.x += dx; at.y += dy;
+      send("pointermove", extra);
+      await page.tick(200);
+    },
+    // Lifted, and the click a browser may send after it.
+    async lift(click = true) {
+      send("pointerup");
+      if (click) at.el.dispatch("click");
+      await page.settle();
+    },
+  };
+}
+// Robots at their benches, on the floor and not stuck.
+const benches = (page) => robots(page).filter((b) => b.dataset.role !== "Orchestrator" && !onStage(b) && !fixed(b));
+const byKey = (page, key) => robots(page).find((b) => b.dataset.key === key);
+const inHand = (page) => robots(page).filter((b) => b.classList.contains("tw-held")).map((b) => b.dataset.key);
+const near = (a, b, why) => assert.ok(Math.abs(a - b) < 0.01, `${why}: ${a}, not ${b}`);
+const raised = (page) => page.$$(".tw-up").length;
+// The picture's own motion held still while one is held (on a phone, by the style).
+const hushed = (page) => page.$("#twRoot").classList.contains("tw-hold");
+// Home and on its own floor, nothing in the hand, and no room left over the others.
+function down(page, why) {
+  home(page, why);
+  for (const [key, p] of Object.entries(placed(page))) assert.deepEqual([key, p.y], [key, 0], why);
+  assert.deepEqual([inHand(page), raised(page), hushed(page)], [[], 0, false], why);
+  for (const b of robots(page)) assert.ok(!/scale/.test(b.style.transform || ""), why);
+}
+const nothingSent = (page) => assert.deepEqual([page.writes, page.opened, page.switched, page.kept], [[], [], [], []], "play sends nothing and keeps nothing");
+
+test("drag: each robot of the Tower is picked up by a press that moves over five pixels, follows the finger, and let go goes to its floor, then along it to its station; the floors are never drawn again, nothing is sent", async () => {
+  const { page } = await tilting((f) => fail(f.sessions.sessions.find((x) => x.thread === "thread-demo-twin-b")));
+  const drawn = robots(page), built = team(page).tower.built, f = finger(page), places = page.places.length;
+  assert.ok(drawn.length >= 6 && drawn.some(lying) && drawn.some(onStage), "workers, leads, the orchestrator and a stuck one");
+  for (const b of drawn) {
+    const key = b.dataset.key, pose = [b.dataset.state, b.dataset.pose, b.getAttribute("aria-label"), lying(b)];
+    await f.press(b);
+    await f.move(3, 4);
+    assert.deepEqual([inHand(page), placed(page)[key].x], [[], placed(page)[key].home], `${key}: five pixels are no drag`);
+    await f.move(27, 46);
+    const p = placed(page)[key];
+    assert.deepEqual([inHand(page), raised(page), page.document.captured], [[key], 1, [floors(page), 1]], "in the hand, its room over the others, its pointer the Tower's");
+    near(p.x - p.home, 30 / HALF, "as far across as the finger, from where it was pressed");
+    near(p.y, 50 / HALF, "as far down");
+    assert.match(b.style.transform, /^translate\([\d.]+px,[\d.]+px\) scale\(1\.100\)$/, "lifted a little");
+    assert.equal(hushed(page), true);
+    await f.lift();
+    assert.equal(hushed(page), false, "let go, the others go on at once");
+    assert.equal(page.$("#twCard").hidden, true, "a drag is no tap");
+    await page.tick(32);
+    const q = placed(page)[key];
+    assert.ok(q.y < p.y && q.y > 0 && q.x === p.x, "first down or up to its floor");
+    await page.tick(700);
+    assert.equal(placed(page)[key].y, 0, "on its floor");
+    assert.equal(b.classList.contains("tw-walking"), !fixed(b) && placed(page)[key].to !== null, "then along it on its wheels, a stuck one as it lies");
+    await page.tick(5000);
+    down(page, "home");
+    assert.deepEqual([b.dataset.state, b.dataset.pose, b.getAttribute("aria-label"), lying(b)], pose, "as it was");
+  }
+  assert.deepEqual([robots(page), team(page).tower.built, page.places.length], [drawn, built, places]);
+  nothingSent(page);
+});
+
+test("drag: a press that does not move is the tap of always, also right after a drag; a robot picked up closes the open card; an empty bench and the floor are never picked up", async () => {
+  const { page } = await tilting();
+  const f = finger(page), [first, second] = benches(page);
+  await f.press(first);
+  await f.move(4, 2);
+  await f.lift();
+  assert.equal(page.$("#twCard").hidden, false, "a tap that trembles is a tap");
+  await f.press(second);
+  await f.move(40, 60);
+  assert.deepEqual([page.$("#twCard").hidden, inHand(page)], [true, [second.dataset.key]], "the card makes way");
+  await f.lift();
+  assert.equal(page.$("#twCard").hidden, true);
+  await f.press(second);
+  await f.lift();
+  assert.equal(page.$("#twCard").hidden, false, "the next press is a tap at once");
+  await page.tick(5000);
+  down(page, "opening its card puts it home");
+  page.document.dispatch("keydown", { key: "Escape" });
+  for (const b of [floors(page), ...page.$$(".tw-empty").slice(0, 1), page.$("[data-sign]")]) {
+    page.document.dispatch("pointerdown", { target: b, pointerId: 1, button: 0, buttons: 1, clientX: 100, clientY: 300 });
+    page.document.dispatch("pointermove", { target: b, pointerId: 1, buttons: 1, clientX: 160, clientY: 400 });
+    await page.tick(100);
+    down(page, "nothing in the hand");
+  }
+  // The mouse's other buttons pick nothing up.
+  await f.press(first, { pointerType: "mouse", button: 2, buttons: 2 });
+  await f.move(40, 60, { pointerType: "mouse", buttons: 2 });
+  down(page, "the other button");
+  // Only a robot stops the page from scrolling under a finger.
+  assert.deepEqual([...page.styles.matchAll(/([^{}]*)\{[^{}]*touch-action[^{}]*\}/g)].map((m) => m[1].replace(/\/\*[\s\S]*?\*\//g, "").trim()).filter((x) => /tw-|g\[/.test(x)), [".tw-root g[data-key]"]);
+  nothingSent(page);
+});
+
+test("drag: it stays inside the tower, wherever the finger goes; held still, and home again, it makes no frame", async () => {
+  const { page } = await tilting();
+  const f = finger(page), b = benches(page)[0], key = b.dataset.key;
+  // At rest only the timer for the next shooting star, which comes after six seconds at the soonest.
+  await page.tick(500);
+  assert.equal(team(page).tower.busy(), 1);
+  await f.press(b);
+  await f.move(20, 30);
+  assert.equal(team(page).tower.busy(), 1, "held still");
+  f.send("pointermove");
+  assert.equal(team(page).tower.busy(), 2, "a move asks for one frame");
+  await page.tick(50);
+  await f.lift();
+  assert.equal(team(page).tower.busy(), 2, "on its way home");
+  await page.tick(3000);
+  assert.equal(team(page).tower.busy(), 1, "home");
+  await f.press(b);
+  const where = () => { const r = roomOf(b).getBoundingClientRect(), p = placed(page)[key]; return [r.x + p.x * HALF, r.y + (Number(b.dataset.y) + p.y) * HALF]; };
+  for (const [dx, dy] of [[-3000, 0], [6000, 0], [0, -9000], [0, 20000]]) {
+    await f.move(dx, dy);
+    const [x, y] = where();
+    assert.ok(x >= 20 + 10 && x <= 420 - 10 && y >= 100 + 25 && y <= 4100, `inside: ${x}, ${y}`);
+  }
+  await f.lift();
+  await page.tick(15000);
+  down(page, "home from the far corner of a tower of forty floors");
+});
+
+test("drag: a second finger, a pointer lost or cancelled, another tab, a hidden page, a card opened or a button let go unheard each put it down; its finger then moves nothing", async () => {
+  const visibility = (page, hidden) => { page.document.hidden = hidden; for (const fn of page.document.listeners.visibilitychange) fn(); };
+  const ways = {
+    "a second finger": (page, f) => f.send("pointerdown", { target: floors(page), pointerId: 2, isPrimary: false }),
+    "a second finger on a robot": (page, f) => f.send("pointerdown", { target: robots(page)[0], pointerId: 2, isPrimary: false }),
+    cancelled: (page, f) => f.send("pointercancel"),
+    "its pointer lost": (page, f) => f.send("lostpointercapture", { target: floors(page) }),
+    "another tab": (page) => { tab(page, "#tabNeeds"); assert.equal(team(page).tower.busy(), 0, "no frame on another tab"); tab(page, "#tabPic"); },
+    hidden: (page) => { visibility(page, true); assert.equal(team(page).tower.busy(), 0, "no frame while hidden"); down(page, "hidden: home at once"); visibility(page, false); },
+    "a card opened from the keyboard": (page) => { robots(page)[0].dispatch("keydown", { key: "Enter" }); },
+    "the mouse's button let go outside": (page, f) => f.send("pointermove", { pointerType: "mouse", buttons: 0 }),
+  };
+  for (const [why, way] of Object.entries(ways)) {
+    const { page } = await tilting();
+    const f = finger(page), b = benches(page)[1], key = b.dataset.key;
+    await f.press(b);
+    await f.move(40, 120);
+    assert.deepEqual(inHand(page), [key], why);
+    way(page, f);
+    await page.settle();
+    const { x } = placed(page)[key];
+    await f.move(30, 30);
+    assert.ok(placed(page)[key].x <= x + 0.01, `${why}: the finger left on the glass moves nothing`);
+    await page.tick(6000);
+    down(page, why);
+    nothingSent(page);
+    // And it can be picked up again.
+    await f.press(byKey(page, key));
+    await f.move(40, 60);
+    assert.deepEqual(inHand(page), [key], `${why}: picked up again`);
+  }
+});
+
+test("drag: data under the hand keeps the robot there, and true: it turns stuck with its alarm, others come; let go it lies in its place; one whose session left is gone from the hand", async () => {
+  const { page, feeds } = await tilting();
+  const f = finger(page), key = "thread-demo-child", before = byKey(page, key);
+  await f.press(before);
+  await f.move(30, 80);
+  const held = placed(page)[key];
+  // Words that differ only: the robot's element stays.
+  const words = structuredClone(feeds);
+  words.sessions.sessions.find((x) => x.thread === key).title = "DEMO its new title";
+  await page.data(words);
+  await page.tick(50);
+  assert.deepEqual([inHand(page), placed(page)[key].x, placed(page)[key].y], [[key], held.x, held.y], "new words");
+  const failed = structuredClone(words);
+  fail(failed.sessions.sessions.find((x) => x.thread === key));
+  await page.data(failed);
+  const b = byKey(page, key), now = placed(page)[key];
+  assert.notEqual(b, before, "its floor was drawn again");
+  assert.deepEqual([b.dataset.state, lying(b), inHand(page), raised(page), hushed(page)], ["stuck", true, [key], 1, true], "the same robot in the hand, stuck as its session is");
+  // A phone holds the picture's own motion still meanwhile, never an alarm.
+  assert.ok(page.styles.includes("@media (pointer: coarse) { .tw-hold :not(.tw-alarm) { animation-play-state: paused !important; } }"));
+  near(now.x, held.x, "where the finger has it");
+  near(now.y, held.y, "where the finger has it");
+  assert.match(b.getAttribute("aria-label"), /stuck/i);
+  // It still follows, and goes home on its back, never walking.
+  await f.move(10, -20);
+  near(placed(page)[key].x, held.x + 10 / HALF, "it follows on");
+  const more = structuredClone(failed), twin = more.sessions.sessions.find((x) => x.thread === "thread-demo-twin-b");
+  more.sessions.sessions.push({ ...structuredClone(twin), thread: "thread-demo-new", title: "DEMO a new one", status: "running", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  await page.data(more);
+  assert.deepEqual([inHand(page), team(page).tower.played.slice(-1)], [[key], ["arrive"]], "one arrives meanwhile");
+  await f.lift();
+  await page.tick(9000);
+  down(page, "home");
+  assert.equal(lying(byKey(page, key)), true, "under its alarm");
+  // Its session goes while it is held: it leaves by its own door, and the finger holds nothing.
+  await f.press(byKey(page, "thread-demo-new"));
+  await f.move(30, 80);
+  assert.deepEqual(inHand(page), ["thread-demo-new"]);
+  await page.data(failed);
+  assert.deepEqual([inHand(page), team(page).tower.played.slice(-1)], [[], ["leave"]]);
+  await f.move(30, 30);
+  await f.lift();
+  await page.tick(9000);
+  down(page, "the others at home");
+  nothingSent(page);
+});
+
+test("drag: one in a move of its own (rolling in) can't be picked up until it has arrived", async () => {
+  const { page, feeds } = await tilting();
+  const f = finger(page), more = structuredClone(feeds), twin = more.sessions.sessions.find((x) => x.thread === "thread-demo-twin-b");
+  more.sessions.sessions.push({ ...structuredClone(twin), thread: "thread-demo-new", title: "DEMO a new one", status: "running", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  await page.data(more);
+  await page.tick(100);
+  await f.press(byKey(page, "thread-demo-new"));
+  await f.move(30, 60);
+  assert.deepEqual(inHand(page), []);
+  await f.lift(false);
+  await page.tick(9000);
+  down(page, "arrived");
+  await f.press(byKey(page, "thread-demo-new"));
+  await f.move(30, 60);
+  assert.deepEqual(inHand(page), ["thread-demo-new"]);
+});
+
+test("drag and tilt: the tilt leaves the one in the hand alone and goes on for the others, its place in the pile kept; let go it goes where the tilt puts it, or home once level", async () => {
+  // Where the tilt puts each of them, nobody's hand on one.
+  const plain = (await tilting()).page;
+  await plain.tilt({ available: true, on: true, x: 0.8, y: 0.6 });
+  await plain.tick(6000);
+  const right = placed(plain);
+  const { page } = await tilting();
+  const f = finger(page), key = "thread-demo-child";
+  await f.press(byKey(page, key));
+  await f.move(-20, 90);
+  const held = placed(page)[key];
+  await page.tilt({ available: true, on: true, x: 0.8, y: 0.6 });
+  await page.tick(6000);
+  for (const [k, p] of Object.entries(placed(page))) assert.deepEqual([k, p.x, p.y], [k, k === key ? held.x : right[k].x, k === key ? held.y : 0], "only the held one stays in the hand");
+  await page.tilt({ available: true, on: true, x: -0.8, y: 0.6 });
+  await page.tick(6000);
+  assert.deepEqual([placed(page)[key].x, inHand(page)], [held.x, [key]], "turned the other way too");
+  await page.tilt({ available: true, on: true, x: 0.8, y: 0.6 });
+  await page.tick(6000);
+  await f.lift();
+  await page.tick(6000);
+  for (const [k, p] of Object.entries(placed(page))) assert.deepEqual([k, p.x, p.y, p.to], [k, right[k].x, 0, null], "let go: in the pile as if it had never left");
+  assert.deepEqual([inHand(page), raised(page)], [[], 0]);
+  // Out of the pile, and level before it is let go: the others walk back, then it goes home.
+  await f.press(byKey(page, key));
+  await f.move(-30, 60);
+  await page.tilt({ available: true, on: true, x: 0, y: 1 });
+  await page.tick(8000);
+  assert.deepEqual(Object.entries(placed(page)).filter(([, p]) => p.x !== p.home || p.y).map(([k]) => k), [key]);
+  await f.lift();
+  await page.tick(8000);
+  down(page, "level");
+  nothingSent(page);
+});
+
+test("drag: with less motion it follows the finger with no lift and is home at once when let go; Home's card has no robot to pick up", async () => {
+  const { page } = await tilting(undefined, { motion: false });
+  const f = finger(page), b = benches(page)[0], key = b.dataset.key;
+  await f.press(b);
+  await f.move(30, 60);
+  const p = placed(page)[key];
+  assert.deepEqual([inHand(page), /scale/.test(b.style.transform)], [[key], false]);
+  near(p.x - p.home, 30 / HALF, "it follows");
+  near(p.y, 60 / HALF, "it follows");
+  f.send("pointerup");
+  down(page, "home at once, with no frame between");
+  assert.equal(team(page).tower.busy(), 0);
+  assert.match(page.styles, /@media \(prefers-reduced-motion: no-preference\) \{ \.tw-held > ellipse/, "its shadow falls away only where motion is welcome");
+  const card = load("tower", { card: true, motion: true });
+  await card.data(teamFeeds(), { mode: "card" });
+  assert.equal(card.$$("[data-key]").length, 0);
+});
+
+test("a resize is sized in the frame after it, one at a time, never inside the ResizeObserver (so the browser raises no loop notice)", async () => {
+  const page = load("tower", { width: 390, motion: true });
+  await page.data(teamFeeds());
+  await page.tick(100);
+  const before = page.document.documentElement.outerHTML, pending = page.pending();
+  page.document.width = 900;
+  assert.equal(page.resized(), 1, "one observer, on the scene");
+  page.resized();
+  page.resized();
+  assert.equal(page.document.documentElement.outerHTML, before, "nothing sized inside the observer");
+  assert.equal(page.pending(), pending + 1, "one frame asked for, however often the observer runs before it");
+  await page.tick(16);
+  assert.notEqual(page.document.documentElement.outerHTML, before, "sized for the wider scene in that frame");
+  // Resting (another tab), a resize sizes nothing, and shown again it is sized as it is drawn.
+  tab(page, "#tabNeeds");
+  page.document.width = 390;
+  page.resized();
+  await page.tick(16);
+  tab(page, "#tabPic");
+  await page.tick(100);
+  assert.deepEqual(page.writes, []);
+});
+
+// A project's charter under Needs you (migration 132; docs/dev/agent-team.md, A charter's suggestions and changes): the
+// fixture's suggestion, from a chat on a login not marked as speaking for the person, and its change by a chat on a marked
+// login. Each card says who and from where, shows the words before and after, and sends its tap after five seconds with
+// Undo, as an answer does.
+const charterBlocks = (page) => page.$$(".team-decision").filter((b) => buttons(b, "Open the charter").length > 0);
+const chatOn = (by) => `a chat on ${by.login} (client ${by.client})`;
+test("a charter's suggestion under Needs you: who and from where, before and after; Apply sends it after five seconds, and a change has Undo and Seen", async () => {
+  const { page, team } = await agents();
+  tab(page, "#tabNeeds");
+  const [s] = team.charters.suggestions,
+    [n] = team.charters.notices;
+  assert.ok(s.current && n.canUndo, "the fixture's suggestion is at the charter's revision, and its change can be undone");
+  const [suggested, changed] = charterBlocks(page);
+  const words = page.words(suggested);
+  assert.ok(words.includes(`From ${chatOn(s.by)}`), words);
+  assert.ok(words.includes("Before") && words.includes("Ship: one bed at a time.") && words.includes("Ship: one bed at a time, beans first."), words);
+  assert.ok(page.words(changed).includes(`A chat on ${n.by.login} (client ${n.by.client}) changed its words`), page.words(changed));
+  click(suggested, "Apply");
+  await page.tick(4900);
+  assert.equal(page.writes.length, 0, "nothing before the five seconds");
+  await page.tick(100);
+  assert.deepEqual(page.writes, [{ name: "answer", change: { suggestion: s.id, choice: "apply" } }]);
+  await page.tick(0);
+  assert.equal(charterBlocks(page).length, 1, "the suggestion applied leaves Needs you");
+  click(charterBlocks(page)[0], "Undo");
+  await page.tick(5000);
+  assert.deepEqual(page.writes.at(-1), { name: "answer", change: { notice: n.id, choice: "undo" } });
+  // Not now taken back with the toast's Undo sends nothing; Seen sends seen.
+  const again = await agents();
+  tab(again.page, "#tabNeeds");
+  click(charterBlocks(again.page)[0], "Not now");
+  click(again.page.$("#toast"), "Undo");
+  click(charterBlocks(again.page)[1], "Seen");
+  await again.page.tick(5000);
+  assert.deepEqual(again.page.writes, [{ name: "answer", change: { notice: n.id, choice: "seen" } }]);
+});
+
+// The standing rules for agents (migration 145; docs/dev/agent-team.md, A charter's suggestions and changes): a suggestion
+// for the core capsule's agent-rules slot has no project, shows on every view with the words before and after, applies
+// with the same answer, and one the rules moved past can only be let go.
+test("the standing rules' suggestion under Needs you: on every view, before and after; Apply sends it after five seconds; a stale one is only let go", async () => {
+  const id = "5b0e2d1c-7a43-4c1e-9f2a-6d8e1b3c4a50";
+  const rulesFeeds = (current = true) => {
+    const feeds = teamFeeds();
+    const [s] = feeds.team.charters.suggestions;
+    feeds.team.charters.suggestions = [Object.assign({}, s, { id, slot: "agent-rules", project: null, current,
+      before: "# Quick checks\nDEMO: a worker runs the quick checks.", words: "# Quick checks\nDEMO: a worker runs the quick checks only." })];
+    feeds.team.charters.notices = [];
+    return feeds;
+  };
+  const rulesBlocks = (page) => page.$$(".team-decision").filter((b) => buttons(b, "Open the memory").length > 0);
+  const page = load("agents");
+  await page.data(rulesFeeds());
+  tab(page, "#tabNeeds");
+  const [block] = rulesBlocks(page);
+  const words = page.words(block);
+  assert.ok(words.includes("Standing rules for agents: new words suggested for them"), words);
+  assert.ok(words.includes("DEMO: a worker runs the quick checks.") && words.includes("DEMO: a worker runs the quick checks only."), words);
+  click(block, "Apply");
+  await page.tick(5000);
+  assert.deepEqual(page.writes, [{ name: "answer", change: { suggestion: id, choice: "apply" } }]);
+  const stale = load("tower");
+  await stale.data(rulesFeeds(false));
+  tab(stale, "#tabNeeds");
+  const [moved] = rulesBlocks(stale);
+  assert.equal(buttons(moved, "Apply")[0].disabled, true);
+  assert.equal(buttons(moved, "Not now")[0].disabled, false);
+  assert.ok(stale.words(moved).includes("The standing rules changed since this was suggested"));
+});
+
+test("a charter's cards with edits off are drawn but not used, and one the charter moved past can only be let go", async () => {
+  const page = load("agents");
+  await page.data(teamFeeds(), { edits: false });
+  tab(page, "#tabNeeds");
+  for (const b of charterBlocks(page))
+    for (const x of [...b.querySelectorAll("button")].filter((x) => x.textContent !== "Open the charter")) assert.equal(x.disabled, true, x.textContent);
+  const stale = load("agents");
+  const moved = teamFeeds();
+  moved.team.charters.suggestions[0].current = false;
+  await stale.data(moved);
+  tab(stale, "#tabNeeds");
+  const [block] = charterBlocks(stale);
+  assert.equal(buttons(block, "Apply")[0].disabled, true);
+  assert.equal(buttons(block, "Not now")[0].disabled, false);
+  assert.ok(stale.words(block).includes("The charter changed since this was suggested"));
+});
+
+// ---- Back where it was left (version 30; rhythm.place, docs/dev/screens.md 10.9, Place) ----
+
+const PAGES = ["agents", "tower", "planets"];
+const KEYS = { agents: "#keyButton", tower: "#twKeyButton", planets: "#plKeyButton" };
+const shownTab = (page) => ["tabPic", "tabNeeds", "tabPick", "tabModels"].find((id) => page.$(`#${id}`).getAttribute("aria-selected") === "true");
+// What a person sees of where they are: the tab, the level and the timeline under the picture, without the clock's words.
+const here = (page) => ({ tab: shownTab(page), crumbs: page.$("#crumbs").textContent, detail: timeless(page.$("#detail").textContent), title: page.$("#tlTitle").textContent,
+  rows: page.$("#tl").children.length, filter: [...page.$("#filters").children].find((b) => b.getAttribute("aria-pressed") === "true").textContent });
+// Two levels down from Everything: the project agent-demo, then its first agent.
+const PROJECT = "agent-demo";
+function goDown(page) {
+  team(page).view = { level: 1, p: PROJECT, a: null };
+  tab(page, "#tabPic");
+  const project = here(page);
+  page.$("#detail").querySelector(".team-go").click();
+  assert.equal(team(page).view.level, 2);
+  return { project, a: team(page).view.a };
+}
+
+test("return: each view says its tab, its level, its timeline and its open key, and opens there again; afresh it opens at its start", async () => {
+  for (const name of PAGES) {
+    const { page, feeds } = await agents({}, name), start = here(page), last = () => page.places.at(-1);
+    assert.deepEqual(page.places, [], `${name}: a page as it opens has nothing to say`);
+    const { a } = goDown(page);
+    assert.deepEqual(page.places, [{ p: PROJECT }, { p: PROJECT, a }], name);
+    click(page.$("#filters"), "Dispatch");
+    page.$(KEYS[name]).click();
+    const at = { p: PROJECT, a, filter: "dispatch", key: true };
+    assert.deepEqual(last(), at, name);
+    const times = page.places.length, was = here(page);
+    await page.data(feeds);
+    assert.equal(page.places.length, times, `${name}: a refresh moves nobody`);
+    const { page: back } = await agents({ returning: true, place: at }, name);
+    assert.deepEqual([here(back), back.$(KEYS[name]).getAttribute("aria-expanded")], [was, "true"], name);
+    assert.deepEqual(back.places, [], `${name}: the same place is not said again`);
+    for (const [id, key] of [["tabNeeds", "needs"], ["tabPick", "pick"], ["tabModels", "models"]]) {
+      tab(page, `#${id}`);
+      assert.deepEqual(last(), { tab: key, ...at }, `${name} ${key}`);
+      const { page: other } = await agents({ returning: true, place: last() }, name);
+      assert.equal(shownTab(other), id, name);
+      tab(other, "#tabPic");
+      assert.deepEqual(here(other), was, `${name}: the level is kept behind ${key}`);
+    }
+    const { page: fresh } = await agents({}, name);
+    assert.deepEqual([here(fresh), fresh.places], [start, []], `${name}: without the mark it opens at its start`);
+  }
+});
+
+test("return: Needs you comes back for the project it showed, and the timeline as long as it was", async () => {
+  const { page } = await agents({ returning: true, place: { tab: "needs", needs: PROJECT, shown: 14 } });
+  assert.deepEqual([shownTab(page), page.$("#needFilter").hidden, team(page).needProject, team(page).shown], ["tabNeeds", false, PROJECT, 14]);
+  assert.deepEqual(page.places, []);
+  click(page.$("#needFilter"), "Show all");
+  assert.deepEqual(page.places, [{ tab: "needs", shown: 14 }]);
+  const { page: gone } = await agents({ returning: true, place: { tab: "needs", needs: "a-project-that-left" } });
+  assert.deepEqual([shownTab(gone), gone.$("#needFilter").hidden], ["tabNeeds", true], "a project that is gone: everything that needs you");
+});
+
+test("return: an agent that is gone leaves its project, a project that is gone Everything, and what is no place is dropped", async () => {
+  for (const name of PAGES) {
+    const { page } = await agents({}, name), start = here(page), { project } = goDown(page), a = "a-thread-that-left";
+    const { page: gone } = await agents({ returning: true, place: { p: PROJECT, a, open: a } }, name);
+    assert.deepEqual([here(gone), gone.places], [project, [{ p: PROJECT }]], `${name}: its project, which is where the person is now`);
+    const { page: beside } = await agents({ returning: true, place: { tab: "models", p: PROJECT, a } }, name);
+    assert.equal(shownTab(beside), "tabModels", `${name}: on another tab the person stays there`);
+    for (const place of [{ p: "a-project-that-left", a: "x" }, { p: 7, a: {}, open: [] }, { tab: "toString", filter: "constructor", shown: -4, key: "yes", needs: 9 }, null, undefined, "needs", 7, [], ["needs"]]) {
+      const { page: odd } = await agents({ returning: true, place }, name);
+      assert.deepEqual([here(odd), !!team(odd).key], [start, false], `${name} ${JSON.stringify(place)}`);
+    }
+  }
+});
+
+test("return: the Tower's open card comes back beside its robot, with no hop, and goes when its robot did", async () => {
+  const { page } = await tower();
+  const b = robots(page).find((r) => r.dataset.role !== "Orchestrator"), open = b.dataset.key;
+  tapRobot(page, b);
+  assert.deepEqual(page.places, [{ open }]);
+  const { page: back } = await tower({ returning: true, place: { open } });
+  assert.deepEqual([back.$("#twCard").hidden, timeless(back.$("#twCard").textContent)], [false, timeless(page.$("#twCard").textContent)]);
+  assert.deepEqual([back.places, team(back).tower.played], [[], []], "nothing plays, and nothing is said again");
+  assert.ok(!back.document.activeElement || back.document.activeElement === back.document.body, "no focus is taken");
+  back.document.dispatch("keydown", { key: "Escape" });
+  assert.deepEqual([back.$("#twCard").hidden, back.places], [true, [null]]);
+  const { page: gone } = await tower({ returning: true, place: { open: "a-thread-that-left" } });
+  assert.deepEqual([gone.$("#twCard").hidden, gone.places], [true, [null]]);
+});
+
+test("return: the level and the card wait for the team and T3's sessions, unless the person goes somewhere first", async () => {
+  const { page: first, feeds } = await tower();
+  const open = robots(first).find((r) => r.dataset.role !== "Orchestrator").dataset.key, place = { p: PROJECT, open };
+  for (const moves of [false, true]) {
+    const page = load("tower");
+    await page.data({ ...feeds, sessions: { status: "unavailable", reason: "Not now." } }, { returning: true, place });
+    assert.deepEqual([page.places, team(page).view.level], [[], 0], "its place is not given up");
+    if (moves) tab(page, "#tabModels");
+    await page.data(feeds);
+    assert.deepEqual([shownTab(page), team(page).view.level, page.$("#twCard").hidden], moves ? ["tabModels", 0, true] : ["tabPic", 1, false]);
+  }
+});
+
+test("return: put away with a card open, the place is still that card; the card on Home and an app before rhythm.place have none", async () => {
+  const { page, feeds } = await tower();
+  const b = robots(page).find((r) => r.dataset.role !== "Orchestrator");
+  tapRobot(page, b);
+  page.document.hidden = true;
+  page.document.dispatch("visibilitychange");
+  await page.data({ ...feeds, team: { ...feeds.team, doneThisWeek: 99 } });
+  assert.equal(page.$("#twCard").hidden, true, "the Tower rests with its card shut");
+  assert.deepEqual(page.places, [{ open: b.dataset.key }]);
+  for (const name of PAGES) {
+    const { page: old } = await agents({ keep: false }, name);
+    goDown(old);
+    assert.equal(team(old).view.level, 2);
+    const card = load(name, { card: true });
+    await card.data(teamFeeds(), { mode: "card" });
+    assert.deepEqual([old.places, card.places], [[], []], name);
+  }
 });

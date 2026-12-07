@@ -11,6 +11,7 @@ import { autoLinked, pluginLinked } from "../src/graphView";
 import type { KnowledgeController } from "../src/useKnowledge";
 import type { GraphEdge, GraphNode, GraphPage } from "../src/knowledge";
 import { record, relation } from "./synthetic";
+import { fromView, openPart } from "./phoneSky";
 
 const sizes = {
   phone: (query: string) => query.includes("max-width: 760px"),
@@ -144,6 +145,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
     const panel = screen.getByRole("complementary", {
       name: "Selected knowledge details",
     });
+    await openPart("Connections");
     expect(
       await within(
         within(panel).getByRole("list", { name: "Connected items" }),
@@ -152,9 +154,7 @@ describe.each(["phone", "desktop"] as const)("at a %s's size", (size) => {
       }),
     ).toBeInTheDocument();
     // In Discover: the plugin named, and its own words in the evidence.
-    await user.click(
-      screen.getByRole("button", { name: "Discover", exact: true }),
-    );
+    await user.click(await fromView("Discover"));
     const card = screen
       .getAllByRole("article")
       .find((x) => x.textContent?.includes(s.march.title))!;

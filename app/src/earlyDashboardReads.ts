@@ -24,7 +24,7 @@ export function earlyDashboardReads<S extends Reads>(
     version &&
     session.dashboardData &&
     version.then((d) =>
-      d ? session.dashboardData!(id, d.version, undefined, preview) : null,
+      d?.id === id ? session.dashboardData!(id, d.version, undefined, preview) : null,
     );
   // Each is awaited later or never; a failure here is the caller's to see on its own read.
   void version?.catch(() => undefined);
@@ -69,13 +69,13 @@ export function earlyDashboardReads<S extends Reads>(
           at !== undefined
         ) {
           dataTaken = true;
-          const read = await own(
-            data!.catch(() => null),
-            signal,
-          );
-          // Only the version asked for: one the early version did not name is read for itself.
-          if (read && read.dashboard.id === id && read.dashboard.version === at)
-            return read;
+          const opened = await own(version!, signal);
+          // Preserve the failure from this exact read. A denied or transient response must
+          // reach the page, not trigger a second immediate request behind its retry policy.
+          if (opened?.id === id && opened.version === at) {
+            const read = await own(data!, signal);
+            return read?.dashboard.id === id && read.dashboard.version === at ? read : null;
+          }
         }
         return session.dashboardData!(asked, at, signal, small);
       }),

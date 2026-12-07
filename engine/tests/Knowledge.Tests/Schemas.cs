@@ -25,10 +25,17 @@ public static class Schemas
     // One of a schema file's own definitions ($defs), checked alone.
     public static void ValidDef(string folder, string file, string def, JsonNode? value) => Assert.Empty(Check(folder, file, value, def));
 
-    public static IReadOnlyList<string> Check(string folder, string file, JsonNode? value, string? def = null)
+    public static IReadOnlyList<string> Check(string folder, string file, JsonNode? value, string? def = null) =>
+        Check(name => JsonNode.Parse(File.ReadAllText(Path.Combine(folder, name)))!, file, value, def);
+
+    // A schema held in memory, such as an outputSchema tools/list lists (AnswerCompatibilityTests): its references are
+    // "#/<pointer>" into itself.
+    public static IReadOnlyList<string> Listed(JsonNode schema, JsonNode? value) => Check(_ => schema, "listed", value, null);
+
+    static IReadOnlyList<string> Check(Func<string, JsonNode> load, string file, JsonNode? value, string? def)
     {
         var docs = new Dictionary<string, JsonNode>();
-        JsonNode Doc(string name) => docs.TryGetValue(name, out var d) ? d : docs[name] = JsonNode.Parse(File.ReadAllText(Path.Combine(folder, name)))!;
+        JsonNode Doc(string name) => docs.TryGetValue(name, out var d) ? d : docs[name] = load(name);
         (JsonNode, string) Resolve(string reference, string from)
         {
             var parts = reference.Split('#', 2);
@@ -204,6 +211,8 @@ public sealed class SchemaTests
     // A person's share (run 14, with memory.share on): a move into Family, and the refusal while memory scopes are off.
     [InlineData("app_memories.share.example.json", "app_memories.output.schema.json")]
     [InlineData("app_memories.share.refused.example.json", "app_memories.output.schema.json")]
+    // Make it mine (migration 127, with memory.share and memory.scopes on): a Family memory nobody wrote made Sam's own.
+    [InlineData("app_memories.make_private.example.json", "app_memories.output.schema.json")]
     // A memory's truth state and a write's retraction cascade (SB-P4-11, D-192's app half), and a replaced fact's star.
     [InlineData("app_memories.replaced.example.json", "app_memories.output.schema.json")]
     [InlineData("app_memories.cascade.example.json", "app_memories.output.schema.json")]

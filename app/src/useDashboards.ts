@@ -13,8 +13,9 @@ import { retryDelay } from "./retry";
 // `complete` says whether the list is the engine's whole answer (read, and
 // shorter than the most it lists), so a dashboard missing from it is one that
 // is gone. reload() answers once the read under way, its own or one already
-// going, ends.
-export function useDashboards(session: GraphSession | null) {
+// going, ends. `stays` is the launcher's reader, whose page stays without signal (useHealthRefresh.ts): offline, the
+// reads only stop.
+export function useDashboards(session: GraphSession | null, stays = false) {
   const [list, setList] = useState<DashboardSummary[]>([]);
   const [complete, setComplete] = useState(false);
   const [cards, setCards] = useState<DashboardCards>({});
@@ -99,7 +100,7 @@ export function useDashboards(session: GraphSession | null) {
     const events = {
       pagehide: pause,
       pageshow: resume,
-      offline: clear,
+      offline: stays ? pause : clear,
       online: resume,
       "observatory-access-lost": accessLost,
     };
@@ -115,7 +116,7 @@ export function useDashboards(session: GraphSession | null) {
       for (const [event, handler] of Object.entries(events))
         window.removeEventListener(event, handler);
     };
-  }, [reload]);
+  }, [reload, stays]);
   // Shows a dashboard's card in a corner, or (null) its stat card again.
   const setCard = useCallback(
     async (corner: Corner, dashboard: string | null) => {

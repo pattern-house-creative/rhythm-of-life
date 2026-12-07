@@ -1,0 +1,18 @@
+/* Locked things (Vault.tsx): Settings > Locked things, and a locked row in Memories. */
+.vault h3 { margin-block: 20px 8px; }
+.vault-owner-note { margin: 8px 0 12px; padding: 10px 12px; border-radius: 12px; background: var(--ui-surface); font-size: var(--ui-text-small); line-height: 1.5; }
+.vault-open { display: grid; gap: 6px; max-width: 32rem; margin-block: 8px; }
+.vault-open label, .vault-label { font-weight: 600; }
+.vault-open input, .vault-open select, .vault-open textarea, .vault-label + input {
+  min-height: 44px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--ui-faint);
+  background: transparent; color: inherit; font: inherit;
+}
+.vault-open textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.vault-open button { justify-self: start; min-height: 44px; }
+.vault-kit { display: grid; gap: 10px; justify-items: start; margin-block: 10px; }
+.vault-qr { width: min(240px, 100%); height: auto; border-radius: 8px; }
+.vault-kit-text code { font: 600 0.95rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; user-select: all; }
+.memory-list > .memory-locked > .memory-pick-space { width: 22px; }
+.memory-list > .memory-locked > button > .memory-preview { display: inline-flex; align-items: center; gap: 6px; font-style: italic; }
+.memory-locked-open { grid-column: 2; display: grid; gap: 8px; padding: 4px 2px 10px; }
+.memory-locked-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24rem; overflow: auto; margin: 0; }

@@ -255,6 +255,11 @@ public sealed partial class AgentSessionDatabaseTests(DatabaseFixture fixture) :
         Assert.True((bool)manual["unlinked"]!);
         Assert.Equal(("user", "app", "running"), ((string?)manual["createdBy"], (string?)manual["creationSource"], (string?)manual["status"]));
         Assert.Equal($"https://app.t3.codes/threads/{t3.Environment}/{FakeT3.Manual}", (string?)manual["link"]);
+        // Connections lists where every one of its links starts, the launcher's whole rule for opening one outside itself.
+        var overview = await ConnectorStatus.Overview(fixture.Source, TestSettings.Use(), null, default);
+        var row = overview["connections"]!.AsArray().Single(r => (string?)r!["id"] == c.Id.ToString("D"));
+        Assert.Equal($"https://app.t3.codes/threads/{t3.Environment}/", (string?)row!["runtime"]!["linkPrefix"]);
+        Assert.StartsWith((string)row["runtime"]!["linkPrefix"]!, (string)manual["link"]!);
         Assert.Equal(("model-demo", "t3/demo-branch"), ((string?)manual["model"], (string?)manual["branch"]));
         Assert.Null(manual["effort"]);
         // The lead and its worker: T3's own parent link, both ways.

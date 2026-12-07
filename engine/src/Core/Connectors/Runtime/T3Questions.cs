@@ -101,8 +101,10 @@ public sealed partial class T3Runtime
     // The questions T3 holds in this connection's observed threads, as the last pass read them.
     public IReadOnlyList<HeldQuestion> Held(Guid connection) => [.. held.Where(h => h.Key.Connection == connection).SelectMany(h => h.Value)];
 
-    // The threads that wait on a question now: Projects says a person owns the next action of their work.
-    public IReadOnlySet<(Guid Connection, string Thread)> Asking() => held.Where(h => h.Value.Count > 0).Select(h => h.Key).ToHashSet();
+    // The threads that wait on a question or a key card now (T3KeyCards.cs): Projects says a person owns the next action of
+    // their work, dispatch holds its notices to them, and Agent Team counts them as needing the owner.
+    public IReadOnlySet<(Guid Connection, string Thread)> Asking() =>
+        held.Where(h => h.Value.Count > 0).Select(h => h.Key).Concat(cards.Where(c => c.Value.Count > 0).Select(c => c.Key)).ToHashSet();
 
     // One request leaves the snapshot (answered from Agent Team, or T3 says it no longer waits).
     public void Forget(Guid connection, string thread, string request)

@@ -5,6 +5,14 @@
 .memory-view .reader-bar {
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
+/* What a phone lays out (Memories on a phone, below) draws nothing of its own on a wider screen: its one scroller, the strip's ground,
+   the room round a row's box, and what More folds. */
+.memory-scroll,
+.memory-strip,
+.memory-pick-room,
+.memory-fold:not([hidden]) {
+  display: contents;
+}
 /* The sections: one strip, the chosen one filled and bordered as the app's other choices are, so it reads without colour. */
 .memory-tabs {
   display: inline-flex;
@@ -423,6 +431,29 @@
 .memory-ticket-ask button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+}
+/* The public release call (migration 149): three presses beside the line, the picked one in mint, and what it means. */
+.memory-ticket-call {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  flex-basis: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--ui-text-small);
+  color: var(--ui-soft);
+}
+.memory-ticket-call legend {
+  padding: 0;
+  margin-bottom: var(--ui-space-1);
+}
+.memory-ticket-call button[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--ui-sky);
+  background: var(--ui-mint);
+  border-color: var(--ui-mint);
 }
 .memory-view .memory-text.source-content {
   margin: 0;
@@ -942,6 +973,7 @@
   .memory-view .memory-more,
   .memory-row button:not(.primary-action),
   .memory-version .memory-meta button,
+  .memory-version > button,
   .memory-change-items button,
   .memory-choose,
   .memory-filter-clear,
@@ -986,10 +1018,41 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
   }
+  /* With large text a pick's choice goes under its name rather than off its end. */
+  .memory-status-pick {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
   .memory-filters .memory-status-pick select {
-    flex: 1;
+    flex: 1 1 3.5rem;
     min-width: 0;
     max-width: none;
+  }
+  /* In the phone's Filter each pick's name is over its choice, which then has the pick's whole width. The columns are as
+     wide as their letters ask for, so enlarged text has one. */
+  .memory-phone .memory-filters {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13ch), 1fr));
+    font-size: 16px;
+  }
+  .memory-phone .memory-filters .memory-status-pick {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: 0;
+    padding: var(--ui-space-1) 3px 3px;
+  }
+  .memory-phone .memory-filters .memory-status-pick > span {
+    padding-inline: 10px;
+  }
+  .memory-phone .memory-filters .memory-status-pick select {
+    flex: none;
+    width: 100%;
+  }
+  .memory-status-pick > .memory-input {
+    flex: 1 1 7rem;
+    width: auto;
+    min-width: 0;
   }
   /* On a phone a row's time sits on its metadata's line, at the right edge, so its words keep the row's width. */
   .memory-list > li > button > .memory-preview:has(+ .memory-when),
@@ -1013,6 +1076,349 @@
   .memory-held-item,
   .memory-project-head {
     padding: 12px;
+  }
+}
+/* Memories on a phone (docs/dev/design-system.md): the memories first. Title, search, sections and list scroll as one, with the strip
+   staying at the top; the bottom line stands in the view's own flow, over the app's bar and the keyboard (memoryPhone.ts says how much it
+   covers), so it never covers a row. */
+@media (max-width: 760px), (max-height: 500px) {
+  section.explorer-reader.memory-view.memory-phone {
+    gap: 0;
+    overflow: hidden;
+    /* Under the status bar, and over the app's bar, the phone's own bottom edge or its keyboard, whichever takes most. */
+    padding: calc(4px + env(safe-area-inset-top, 0px)) 0
+      max(
+        var(--phone-bar, 0px),
+        env(safe-area-inset-bottom, 0px),
+        var(--memory-keyboard, 0px)
+      );
+    background: var(--ui-night);
+    backdrop-filter: none;
+  }
+  .memory-phone > .memory-scroll {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    align-items: center;
+    min-height: 0;
+    padding-inline: max(16px, env(safe-area-inset-left, 0px))
+      max(16px, env(safe-area-inset-right, 0px));
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ui-line) transparent;
+  }
+  /* The title row, the search row and the strip are the scroller's own rows, so the strip stays while the others go. */
+  .memory-phone .memory-scroll > .reader-bar {
+    display: contents;
+  }
+  .memory-phone .reader-bar .back-link {
+    flex: none;
+    justify-content: center;
+    min-width: var(--ui-target);
+    margin: 0 0 0 -14px;
+    padding: 0;
+  }
+  .memory-phone .reader-bar .reader-label,
+  .memory-phone .reader-bar .eyebrow {
+    display: none;
+  }
+  .memory-phone .reader-title {
+    flex: 1 1 8rem;
+    padding: 0;
+    border: 0;
+  }
+  .memory-phone .reader-title h2 {
+    overflow-wrap: anywhere;
+    white-space: normal;
+    font-size: var(--ui-text-page);
+    line-height: 1.2;
+  }
+  /* The title takes focus so a screen reader starts there; opened by its address, as the launcher does, it would have a ring. */
+  .memory-view.memory-phone .reader-title h2:focus-visible {
+    outline: none;
+  }
+  .memory-phone .memory-top {
+    display: flex;
+    flex: 0 0 100%;
+    gap: var(--ui-space-2);
+    min-width: 0;
+    padding-block: var(--ui-space-1);
+  }
+  /* Find is the search box's own end, so the box is the row's width. */
+  .memory-phone .memory-find {
+    position: relative;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .memory-phone .memory-find label,
+  .memory-phone .memory-capture label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .memory-phone .memory-find .memory-input {
+    flex: 1 1 0;
+    min-width: 0;
+    padding-right: var(--ui-target);
+    text-overflow: ellipsis;
+  }
+  .memory-phone .memory-find button {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: var(--ui-target);
+    min-height: var(--ui-target);
+    padding: 0;
+    border: 0;
+    color: var(--ui-soft);
+    background: none;
+  }
+  .memory-filter-open,
+  .memory-filter-off {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: var(--ui-target);
+    min-height: var(--ui-target);
+    padding: 0 12px;
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius-control);
+    font-size: var(--ui-text-body);
+    color: var(--ui-ink);
+    background: var(--ui-raised);
+  }
+  .memory-filter-off {
+    padding: 0;
+    color: var(--ui-mint);
+    border-color: transparent;
+    background: none;
+  }
+  /* Filters in force are on the button too: filled and bordered as a chosen control, with how many. */
+  .memory-filter-open[data-on] {
+    background: var(--ui-mint-fill);
+    border-color: var(--ui-mint-edge);
+  }
+  .memory-filter-fold:not([hidden]) {
+    display: flex;
+    flex: 0 0 100%;
+    flex-direction: column;
+    gap: var(--ui-space-2);
+    min-width: 0;
+    padding-block: var(--ui-space-2);
+  }
+  /* The strip runs from edge to edge on a ground of its own, so rows pass under it and not through its fading ends. */
+  .memory-phone .memory-strip {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: block;
+    flex: 0 0 calc(100% + 32px);
+    min-width: 0;
+    margin-inline: -16px;
+    padding-block: var(--ui-space-1);
+    background: var(--ui-night);
+  }
+  .memory-phone .memory-strip > .memory-tabs {
+    display: flex;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 0;
+  }
+  .memory-phone .memory-tabs button {
+    padding: 0 10px;
+    font-size: var(--ui-text-body);
+  }
+  .memory-phone .memory-body {
+    flex: 0 0 100%;
+    min-width: 0;
+    gap: var(--ui-space-3);
+    padding-block: var(--ui-space-1) var(--ui-space-4);
+    overflow: visible;
+  }
+  /* What takes focus comes clear of the strip over it. */
+  .memory-phone
+    .memory-body
+    :where(button, a, input, select, textarea, summary, [tabindex]) {
+    scroll-margin-block: 60px 12px;
+  }
+  /* A memory in the list: its words and one line, on the page itself, a rule between one and the next. */
+  .memory-phone .memory-list:has(> .memory-listed) {
+    gap: 0;
+  }
+  .memory-phone .memory-list > .memory-listed {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    border-bottom: 1px solid var(--ui-divider);
+  }
+  .memory-phone .memory-list[data-choosing="true"] > .memory-listed {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .memory-phone .memory-list > .memory-listed > button {
+    padding: 12px 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .memory-phone .memory-listed > button > .memory-preview {
+    font-size: var(--ui-text-title);
+    line-height: 1.45;
+  }
+  .memory-phone .memory-bulk {
+    background: var(--ui-night);
+  }
+  .memory-phone .memory-pick-room {
+    display: grid;
+    place-items: center;
+    width: var(--ui-target);
+    min-height: var(--ui-target);
+    margin-left: -10px;
+  }
+  .memory-phone
+    .memory-list:not([data-choosing="true"])
+    > .memory-locked
+    > .memory-pick-space {
+    display: none;
+  }
+  .memory-phone .memory-locked > .memory-locked-open {
+    grid-column: 1 / -1;
+  }
+  /* An open memory: the way back stays at the top, then its words at reading size and two short lines. */
+  .memory-phone .memory-scroll > .reader-bar:has(> .memory-up) {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    flex: 0 0 100%;
+    margin: 0;
+    background: var(--ui-night);
+  }
+  .memory-phone .reader-bar .memory-up {
+    gap: 2px;
+    margin-left: -6px;
+    padding-right: 12px;
+    font-size: var(--ui-text-body);
+    color: var(--ui-mint);
+  }
+  .memory-phone .memory-up + .reader-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .memory-phone .memory-open > .memory-text.source-content {
+    max-width: none;
+    font-size: var(--ui-text-lead);
+    line-height: 1.6;
+    color: var(--ui-ink);
+  }
+  .memory-phone .memory-facts .memory-meta {
+    font-size: var(--ui-text-small);
+    line-height: 1.6;
+  }
+  /* What More unfolds: the rest of its facts, then everything else it offers, in even columns. */
+  .memory-phone .memory-fold:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-3);
+  }
+  .memory-phone #memory-more-facts.memory-fold:not([hidden]) {
+    padding-top: var(--ui-space-3);
+    border-top: 1px solid var(--ui-divider);
+  }
+  .memory-phone .memory-fold > .memory-actions:not(.memory-ticket-row) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  }
+  .memory-phone .memory-fold > .memory-actions > button {
+    justify-content: center;
+  }
+  .memory-phone .memory-fold > .memory-actions > .memory-status-pick {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .memory-phone .memory-fold > .memory-actions > .memory-status-pick select {
+    flex: 1 1 7rem;
+    min-width: 0;
+  }
+  /* The bottom line. */
+  .memory-foot {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: calc(var(--ui-target) + 17px);
+    max-height: 82%;
+    padding: var(--ui-space-2) max(16px, env(safe-area-inset-right, 0px))
+      var(--ui-space-2) max(16px, env(safe-area-inset-left, 0px));
+    border-top: 1px solid var(--ui-divider);
+    background: var(--ui-night);
+  }
+  .memory-save-open {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+    min-height: var(--ui-target);
+    padding: 0 14px;
+    border: 1px solid var(--ui-mint-edge);
+    border-radius: var(--ui-radius-panel);
+    font-size: var(--ui-text-title);
+    text-align: left;
+    color: var(--ui-mint);
+  }
+  .memory-save-open > .lucide-chevron-down {
+    margin-left: auto;
+  }
+  .memory-save-open[aria-expanded="true"] {
+    padding-inline: 0;
+    border-color: transparent;
+  }
+  .memory-save-fold:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-space-1);
+    min-height: 0;
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+  .memory-foot-steps {
+    flex: none;
+    flex-flow: row wrap;
+    gap: var(--ui-space-2);
+  }
+  .memory-foot-steps > button {
+    flex: 1 1 auto;
+    min-height: var(--ui-target);
+    padding: 0 12px;
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius-control);
+    font-size: var(--ui-text-body);
+    color: var(--ui-ink);
+    background: var(--ui-raised);
+  }
+  .memory-foot-steps > button:first-child,
+  .memory-foot-steps > button[aria-expanded="true"] {
+    background: var(--ui-mint-fill);
+    border-color: var(--ui-mint-edge);
+  }
+  .memory-phone .memory-notice {
+    max-width: min(460px, calc(100% - 32px));
+    margin-block: var(--ui-space-2);
+  }
+}
+/* Sideways the title and the search share a row. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .memory-phone .memory-scroll > .reader-bar > .memory-top {
+    flex: 3 1 16rem;
   }
 }
 @media (prefers-reduced-motion: reduce) {

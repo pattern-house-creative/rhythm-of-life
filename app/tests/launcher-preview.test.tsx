@@ -20,6 +20,7 @@ import LauncherPreview, {
   previewDrawMs,
   previewRefreshMs,
 } from "../src/LauncherPreview";
+import { ReadFailed } from "../src/readDeadline";
 const board = {
   ...cleanDashboard(fixture)!,
   title: "Garden journal",
@@ -260,6 +261,188 @@ it("aborts an interrupted preview and rejects mismatched data versions", async (
   next.unmount();
   expect(signal?.aborted).toBe(true);
 });
+
+it("keeps a visibly stale reading only while the same login and version are confirmed", async () => {
+  vi.useFakeTimers();
+  const readScope = "a".repeat(32);
+  const session = {
+    dashboard: vi.fn(async () => ({ ...board, readScope })),
+    dashboardData: vi.fn(async () => ({ ...data, readScope })),
+  };
+  render(<LauncherPreview id={board.id} session={session} />);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  let unavailable!: (error: Error) => void;
+  session.dashboardData.mockImplementationOnce(() => new Promise((_resolve, reject) => { unavailable = reject; }));
+  await act(() => vi.advanceTimersByTimeAsync(previewRefreshMs));
+  expect(screen.getByText("21 °C")).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("Last reading");
+  await act(async () => unavailable(new ReadFailed(503)));
+  expect(screen.queryByText("21 °C")).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(2400));
+  expect(screen.queryByText(/Last reading/)).toBeNull();
+  session.dashboard.mockResolvedValue({ ...board, readScope: "b".repeat(32) });
+  await act(() => vi.advanceTimersByTimeAsync(previewRefreshMs));
+  expect(screen.queryByText("21 °C")).toBeNull();
+  session.dashboard.mockRejectedValue(new ReadFailed(404));
+  await act(() => vi.advanceTimersByTimeAsync(2400));
+  expect(screen.getByRole("status")).toHaveTextContent("Dashboard access unavailable");
+  expect(screen.queryByText("Garden journal")).toBeNull();
+});
+
+// A signed-in card can return from an off-screen pause without losing its reading.
+const hideThenShow = (hidden: { mockReturnValue(value: boolean): unknown }) => ({
+  hide: async () => {
+    hidden.mockReturnValue(true);
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  },
+  show: async () => {
+    hidden.mockReturnValue(false);
+    await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  },
+});
+it("keeps a signed-in card's reading off screen and reads nothing on a quick return", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { hide, show } = hideThenShow(hidden);
+  const readScope = "a".repeat(32);
+  const session = {
+    dashboard: vi.fn(async () => ({ ...board, readScope })),
+    dashboardData: vi.fn(async () => ({ ...data, readScope })),
+  };
+  try {
+    render(<LauncherPreview id={board.id} session={session} acceptsScope={async () => true} />);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("21 °C")).toBeVisible();
+    await hide();
+    expect(screen.getByText("21 °C")).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await show();
+    expect(screen.getByText("21 °C")).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(session.dashboard).toHaveBeenCalledTimes(1);
+    expect(session.dashboardData).toHaveBeenCalledTimes(1);
+  } finally {
+    hidden.mockRestore();
+  }
+});
+it("marks the last reading on a return after the refresh interval, and drops it for another login or a refusal", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { hide, show } = hideThenShow(hidden);
+  const readScope = "a".repeat(32);
+  const session = {
+    dashboard: vi.fn(async () => ({ ...board, readScope })),
+    dashboardData: vi.fn(async (): Promise<DashboardData> => ({ ...data, readScope })),
+  };
+  try {
+    render(<LauncherPreview id={board.id} session={session} />);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await hide();
+    await act(() => vi.advanceTimersByTimeAsync(previewRefreshMs));
+    expect(session.dashboard).toHaveBeenCalledTimes(1);
+    let answer!: (read: DashboardData) => void;
+    session.dashboardData.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    await show();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText("21 °C")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Last reading");
+    await act(async () => answer({ ...data, readScope }));
+    expect(screen.getByText("21 °C")).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+    // Away again, and the household now answers for another login: nothing of the earlier one is drawn.
+    await hide();
+    await act(() => vi.advanceTimersByTimeAsync(previewRefreshMs));
+    session.dashboard.mockResolvedValueOnce({ ...board, readScope: "b".repeat(32) });
+    session.dashboardData.mockImplementationOnce(() => new Promise(() => {}));
+    await show();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.queryByText("21 °C")).toBeNull();
+  } finally {
+    hidden.mockRestore();
+  }
+});
+it("drops a kept reading when access is refused on return", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { hide, show } = hideThenShow(hidden);
+  const readScope = "a".repeat(32);
+  const session = {
+    dashboard: vi.fn(async () => ({ ...board, readScope })),
+    dashboardData: vi.fn(async () => ({ ...data, readScope })),
+  };
+  try {
+    render(<LauncherPreview id={board.id} session={session} />);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await hide();
+    await act(() => vi.advanceTimersByTimeAsync(previewRefreshMs));
+    session.dashboard.mockRejectedValue(new ReadFailed(403));
+    await show();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.queryByText("21 °C")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Dashboard access unavailable");
+  } finally {
+    hidden.mockRestore();
+  }
+});
+it("lets a read on its way finish while the card is off screen", async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const { hide, show } = hideThenShow(hidden);
+  let answer!: (read: DashboardData) => void;
+  let signal: AbortSignal | undefined;
+  const session = {
+    dashboard: vi.fn(async () => board),
+    dashboardData: vi.fn(
+      (_id: string, _version?: number, s?: AbortSignal) =>
+        new Promise<DashboardData>((resolve) => {
+          signal = s;
+          answer = resolve;
+        }),
+    ),
+  };
+  try {
+    render(<LauncherPreview id={board.id} session={session} />);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await hide();
+    expect(signal?.aborted).toBe(false);
+    await act(async () => answer(data));
+    await show();
+    expect(screen.getByText("21 °C")).toBeVisible();
+    expect(session.dashboardData).toHaveBeenCalledTimes(1);
+  } finally {
+    hidden.mockRestore();
+  }
+});
+
+it("backs off three times then waits for the ordinary refresh after a sustained outage", async () => {
+  vi.useFakeTimers();
+  const session = { dashboard: vi.fn(async () => { throw new ReadFailed(503); }) };
+  render(<LauncherPreview id={board.id} session={session} />);
+  await act(() => vi.advanceTimersByTimeAsync(20_000));
+  expect(session.dashboard).toHaveBeenCalledTimes(4);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(session.dashboard).toHaveBeenCalledTimes(4);
+});
+
+it("replaces a removed feed with the remaining readable feed and retries the partial snapshot", async () => {
+  vi.useFakeTimers();
+  const garden = board.feeds[0];
+  const dashboard = { ...board, feeds: [garden, { ...garden, name: "orchard" }] };
+  const orchard = { ...feed, rows: [{ metric: "temperature", unit: "°C", date: "2026-11-13", mean: 12 }] };
+  const complete = { ...data, feeds: { garden: feed, orchard } };
+  const session = { dashboard: async () => dashboard, dashboardData: vi.fn(async (): Promise<DashboardData> => complete) };
+  render(<LauncherPreview id={board.id} session={session} />);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByText("21 °C")).toBeVisible();
+  session.dashboardData.mockResolvedValueOnce({ ...data, feeds: { orchard } });
+  await act(() => vi.advanceTimersByTimeAsync(previewRefreshMs));
+  expect(screen.queryByText("21 °C")).toBeNull();
+  expect(screen.getByText("12 °C")).toBeVisible();
+  expect(screen.getByText(/partial/)).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(2400));
+  expect(screen.getByText("21 °C")).toBeVisible();
+  expect(screen.queryByText(/partial/)).toBeNull();
+});
 it("falls back to the generated summary if an authored preview never draws", async () => {
   vi.useFakeTimers();
   const session = {
@@ -312,6 +495,9 @@ it("keeps authored messages isolated: read-only launcher shape, no native open, 
         mode: "card",
         shape: "launcher",
         edits: false,
+        kept: null,
+        returning: false,
+        place: null,
       }),
     }),
   );

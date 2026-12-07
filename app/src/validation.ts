@@ -445,3 +445,6 @@ export function assertInsightList(
 export function assertInsight(value: unknown): asserts value is DailyInsight {
   if (!insightValid(value)) throw new Error("Invalid insight response");
 }
+// Optional, opaque binding attached by the app facade to viewer-scoped reads.
+export const readScopeOf = (value: unknown): { readScope?: string } =>
+  typeof value === "string" && /^(?:household|[0-9a-f]{32})$/.test(value) ? { readScope: value } : {};

@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "person": "alex",
+  "vault": {
+    "iterations": 600000,
+    "salt": "AAsWISw3Qk1YY255hI+apQ==",
+    "wrapped": "AQcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpA==",
+    "recoveryKey": "6f1c2b7e-3d4a-4f5b-9c8d-1e2f3a4b5c6d",
+    "revision": 1,
+    "since": "2026-12-01T09:15:00+00:00",
+    "changed": "2026-12-01T09:15:00+00:00"
+  },
+  "recovery": {
+    "id": "6f1c2b7e-3d4a-4f5b-9c8d-1e2f3a4b5c6d",
+    "publicKey": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "BxQhLjtIVWJvfImWo7C9ytfk8f4LGCUyP0xZZnOAjZo",
+      "y": "ByRBXnuYtdLvDClGY4Cdutf0ES5LaIWiv9z5FjNQbYo"
+    },
+    "since": "2026-12-01T09:15:00+00:00"
+  },
+  "mayMakeKit": false,
+  "mayRecover": true,
+  "waiting": null,
+  "items": 2
+}

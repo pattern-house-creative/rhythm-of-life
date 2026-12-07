@@ -1,0 +1,12 @@
+/* Memories as a place of its own (MemoriesPlace.tsx): no explorer panel beside it, so a sideways phone gives it the whole
+   screen too, clear of the notch. Upright, the reader already takes it (Explorer.css). */
+@media (max-height: 500px) {
+  .memories-place > .explorer-reader {
+    inset: 0;
+    z-index: 6;
+    border: 0;
+    border-radius: 0;
+    padding: calc(8px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      calc(8px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+}

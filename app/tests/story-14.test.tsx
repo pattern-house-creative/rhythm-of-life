@@ -23,6 +23,7 @@ import type { KnowledgeController } from "../src/useKnowledge";
 import type { GraphNode, GraphPage } from "../src/knowledge";
 import { record, relation } from "./synthetic";
 import { withSampleHealth } from "./sampleHealth";
+import { openPart } from "./phoneSky";
 
 // A household with a fictional glucose source connected and the glucose tile in the main slot, as
 // tests/glucose-panel.test.tsx has it: the demo itself connects none.
@@ -163,27 +164,30 @@ describe.each(["phone", "desktop"] as const)("story 14 on a %s", (size) => {
     const s = sky();
     const { unmount } = explore(s.page, s.doc.id);
     expect(within(details()).getByRole("heading", { name: "Fictional heating quote" })).toBeInTheDocument();
+    await openPart("More");
     expect(within(details()).getByRole("link", { name: /Open in Google Drive/ })).toHaveAttribute(
       "href",
       s.doc.resource.canonicalUrl,
     );
     // The memory that cites it leads to it.
+    await openPart("Connections");
     expect(within(details()).getByRole("list", { name: "Connected items" })).toHaveTextContent("Fictional install day");
     // Its reader opens at both sizes: beside the details on a desktop, which stay in use, and over them on a phone,
     // which sets them aside.
     const panel = details();
     expect(screen.queryByRole("region", { name: "Source reader" })).toBeNull();
-    await userEvent.setup().click(panel.querySelector<HTMLButtonElement>(".item-actions .primary-action")!);
+    await userEvent.setup().click(panel.querySelector<HTMLButtonElement>(".star-open, .item-actions .primary-action")!);
     expect(await screen.findByRole("region", { name: "Source reader" })).toBeInTheDocument();
     await waitFor(() => expect(panel.hasAttribute("inert")).toBe(size === "phone"));
     if (size === "desktop") expect(panel).toBeVisible();
     unmount();
     const data = explore(s.page, s.data.id);
-    expect(within(details()).getByRole("button", { name: /Show readings/ })).toBeInTheDocument();
+    expect(within(details()).getByRole("button", { name: size === "phone" ? "Open" : /Show readings/ })).toBeInTheDocument();
     data.unmount();
     // A star that may not be opened offers no link to its original.
     s.doc.resource.access.canOpen = false;
     explore(s.page, s.doc.id);
+    await openPart("More");
     expect(within(details()).queryByRole("link", { name: /Open in Google Drive/ })).toBeNull();
   });
 
