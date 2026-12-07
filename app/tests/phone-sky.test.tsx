@@ -533,6 +533,16 @@ describe("search", () => {
     expect(field).toHaveFocus();
   });
 
+  it("cancels the keyboard check when the sky closes after focus leaves", () => {
+    vi.useFakeTimers();
+    const { unmount } = show(sky().page);
+    act(() => void vi.advanceTimersByTime(1000));
+    fireEvent.focusOut(screen.getByRole("textbox", { name: "Search the sky" }));
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("stays a phone's while the keyboard makes the page too short for one", () => {
     vi.useFakeTimers();
     const s = sky();

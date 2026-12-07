@@ -377,7 +377,11 @@ function usePhone() {
             !!document.activeElement?.matches(".explorer-dock input")),
       );
     // The keyboard folds a moment after the field loses focus.
-    const left = () => setTimeout(update, 500);
+    let keyboardTimer: number | undefined;
+    const left = () => {
+      window.clearTimeout(keyboardTimer);
+      keyboardTimer = window.setTimeout(update, 500);
+    };
     upright.addEventListener?.("change", update);
     narrow.addEventListener?.("change", update);
     window.addEventListener("focusout", left);
@@ -385,6 +389,7 @@ function usePhone() {
       upright.removeEventListener?.("change", update);
       narrow.removeEventListener?.("change", update);
       window.removeEventListener("focusout", left);
+      window.clearTimeout(keyboardTimer);
     };
   }, []);
   return phone;

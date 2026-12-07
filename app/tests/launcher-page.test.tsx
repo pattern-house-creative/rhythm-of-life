@@ -1,4 +1,5 @@
 import { act, screen, waitFor } from "@testing-library/react";
+import type { Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { dashboardCache } from "../src/dashboardCache";
 import type { Dashboard, DashboardData } from "../src/dashboards";
@@ -17,6 +18,23 @@ const session = vi.hoisted(() => ({
 }));
 vi.mock("../src/apiClient", () => ({ createApiSession: () => session }));
 vi.mock("../src/App", () => ({ default: () => <p>Home app</p> }));
+
+// The launcher entry creates its own React root each time Android opens a WebView.
+let mountedRoot: Root | undefined;
+vi.mock(import("react-dom/client"), async (importOriginal) => {
+  const client = await importOriginal();
+  return {
+    ...client,
+    createRoot(...args: Parameters<typeof client.createRoot>) {
+      mountedRoot = client.createRoot(...args);
+      return mountedRoot;
+    },
+  };
+});
+async function closePage() {
+  await act(async () => mountedRoot?.unmount());
+  mountedRoot = undefined;
+}
 
 // What GET /api/instance says now: a read scope, an HTTP status, or nobody answering.
 let household: string | number | "gone";
@@ -53,9 +71,8 @@ beforeEach(async () => {
   vi.resetModules();
   await act(async () => void (await import("../src/launcherPage")));
 }, 30000);
-afterEach(() => {
-  // The entry mounts a root of its own and never leaves: end it, so no page listens through the next test.
-  window.dispatchEvent(new Event("observatory-access-lost"));
+afterEach(async () => {
+  await closePage();
   dashboardCache.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -187,7 +204,7 @@ it("drops the page when its dashboard is no longer readable", async () => {
 // dashboard navigation): two dashboards' places are kept, this one's with the scroll of its column.
 const kept = () => Object.keys(localStorage).filter((key) => key.startsWith("rhythm-of-life.place.")).length;
 async function broughtBack(answer: typeof household) {
-  window.dispatchEvent(new Event("observatory-access-lost"));
+  await closePage();
   document.body.innerHTML = '<div id="root"></div>';
   household = answer;
   localStorage.setItem("rhythm-of-life.place-of", alex);
